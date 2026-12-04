@@ -236,6 +236,11 @@ static int wpa2(const char *a, const char *b, char *out, size_t out_size) {
 	return wpa(args, 2, out, out_size);
 }
 
+static int wpa3(const char *a, const char *b, const char *c, char *out, size_t out_size) {
+	char *args[3] = {(char *)a, (char *)b, (char *)c};
+	return wpa(args, 3, out, out_size);
+}
+
 static int wpa4(const char *a, const char *b, const char *c, const char *d, char *out, size_t out_size) {
 	char *args[4] = {(char *)a, (char *)b, (char *)c, (char *)d};
 	return wpa(args, 4, out, out_size);
@@ -753,6 +758,99 @@ static bool set_psk(const char *id_text, const char *psk) {
 	return true;
 }
 
+// Whether the driver lets wpa_supplicant do WPA3-Personal (SAE). wpa_supplicant
+// is built with it, but it only lists SAE among the key_mgmt capabilities when
+// the driver can carry it out: the R1's brcmfmac on 6.6 cannot (its BCM43430
+// firmware only does SAE in the host, through external auth, which 6.6 lacks).
+// Asked again on every join, since the answer belongs to the radio that is up.
+static bool driver_has_sae(void) {
+	char out[512];
+	if (wpa2("get_capability", "key_mgmt", out, sizeof(out)) != 0 || !wpa_ok(out)) {
+		return false;
+	}
+	char *save = NULL;
+	for (char *tok = strtok_r(out, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
+		if (strcmp(tok, "SAE") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// What the last scan says this network offers: the old WPA(2) passphrase
+// handshake (PSK), WPA3's SAE, or both (transition mode). Every access point of
+// the name counts, so a mesh with one WPA2 radio is still joinable by WPA2.
+typedef struct {
+	bool seen; // the name was in the scan at all
+	bool psk;
+	bool sae;
+} scan_security_t;
+
+static scan_security_t scan_security(const char *ssid) {
+	static char buf[16384];
+	scan_security_t sec = {0};
+
+	read_scan_results(buf, sizeof(buf));
+	char *save_line = NULL;
+	for (char *line = strtok_r(buf, "\n", &save_line); line; line = strtok_r(NULL, "\n", &save_line)) {
+		char *fields[5];
+		int n = 0;
+		fields[n++] = line;
+		for (char *p = line; *p && n < 5; p++) {
+			if (*p == '\t') {
+				*p = '\0';
+				fields[n++] = p + 1;
+			}
+		}
+		if (n < 5 || strncmp(fields[0], "bssid", 5) == 0) {
+			continue;
+		}
+		ssid_unescape(fields[4]);
+		if (strcmp(fields[4], ssid) != 0) {
+			continue;
+		}
+		sec.seen = true;
+		// "[WPA2-PSK-CCMP]", "[WPA2-PSK+SAE-CCMP]", "[WPA2-SAE-CCMP]"; FT-PSK
+		// and PSK-SHA256 are PSK as far as the passphrase goes.
+		if (strstr(fields[3], "PSK")) {
+			sec.psk = true;
+		}
+		if (strstr(fields[3], "SAE")) {
+			sec.sae = true;
+		}
+	}
+	return sec;
+}
+
+// key_mgmt for a network with a passphrase. Both handshakes when the driver can
+// do SAE, so a WPA3 or transition-mode network gets WPA3 and a WPA2 one still
+// works; WPA3 needs management frame protection, offered (not required) so
+// WPA2 access points without it are not turned away. sae_pwe 2 takes both of
+// SAE's password-element methods, hunting-and-pecking and hash-to-element:
+// the global default is the first only, which an H2E-only access point refuses.
+// The two extras are best effort: an older supplicant without them still joins
+// a network that does not insist on them.
+static bool set_key_mgmt(const char *id_text, bool sae) {
+	char out[256];
+	wpa4("set_network", id_text, "key_mgmt", sae ? "WPA-PSK SAE" : "WPA-PSK", out, sizeof(out));
+	if (!wpa_ok(out)) {
+		printf("wifi: key_mgmt refused (%s)\n", out[0] ? out : "no reply");
+		return false;
+	}
+	if (sae) {
+		wpa4("set_network", id_text, "ieee80211w", "1", out, sizeof(out));
+		wpa4("set_network", id_text, "sae_pwe", "2", out, sizeof(out));
+	}
+	return true;
+}
+
+// Whether saved network `id_text` was joined as an open one.
+static bool network_is_open(const char *id_text) {
+	char out[128];
+	wpa3("get_network", id_text, "key_mgmt", out, sizeof(out));
+	return strncmp(out, "NONE", 4) == 0;
+}
+
 // What the direct route managed: joined, refused by wpa_supplicant, or no
 // wpa_cli to ask at all. The log says which.
 typedef enum {
@@ -761,7 +859,7 @@ typedef enum {
 	DIRECT_UNAVAILABLE, // wpa_cli did not run
 } direct_result_t;
 
-static direct_result_t connect_direct(const char *ssid, const char *psk) {
+static direct_result_t connect_direct(const char *ssid, const char *psk, bool sae) {
 	char out[256];
 	char id_text[16];
 	char quoted_value[2 * WIFI_SSID_MAX + 3];
@@ -795,6 +893,11 @@ static direct_result_t connect_direct(const char *ssid, const char *psk) {
 				set_fail(WIFI_FAIL_WRONG_KEY);
 				return DIRECT_REFUSED;
 			}
+			// Not left at wpa_supplicant's default, WPA-PSK WPA-EAP, which
+			// never matches a WPA3-only access point.
+			if (!set_key_mgmt(id_text, sae)) {
+				return DIRECT_REFUSED;
+			}
 		} else {
 			wpa4("set_network", id_text, "key_mgmt", "NONE", out, sizeof(out));
 		}
@@ -808,7 +911,14 @@ static direct_result_t connect_direct(const char *ssid, const char *psk) {
 				set_fail(WIFI_FAIL_WRONG_KEY);
 				return DIRECT_REFUSED;
 			}
-			wpa4("set_network", id_text, "key_mgmt", "WPA-PSK", out, sizeof(out));
+			if (!set_key_mgmt(id_text, sae)) {
+				return DIRECT_REFUSED;
+			}
+		} else if (!network_is_open(id_text)) {
+			// Joined again with the stored passphrase. Its key_mgmt may predate
+			// WPA3 (saved by an older build, or by HiBy's firmware), so it is
+			// brought up to what the radio can do now.
+			set_key_mgmt(id_text, sae);
 		}
 	}
 
@@ -914,9 +1024,24 @@ static void do_connect(const char *ssid, const char *psk) {
 	printf("wifi: joining \"%s\" (%d characters, %s)\n", ssid, (int)strlen(ssid),
 		   has_psk ? "with a passphrase" : "open");
 
+	// A WPA3-only network and a radio without SAE will never meet: the
+	// supplicant scans for ever and nothing in its state says why. The scan
+	// says so already, so the answer is given now instead of after the wait.
+	// A name not in the scan (out of range, or hidden) goes ahead as before.
+	bool sae = driver_has_sae();
+	scan_security_t sec = scan_security(ssid);
+	printf("wifi: scan: %s, psk=%d sae=%d; radio sae=%d\n", sec.seen ? "found" : "not found", sec.psk, sec.sae,
+		   sae);
+	if (sec.seen && sec.sae && !sec.psk && !sae) {
+		printf("wifi: \"%s\" is WPA3-only, which this radio cannot join\n", ssid);
+		set_fail(WIFI_FAIL_WPA3_ONLY);
+		set_op(WIFI_OP_FAILED, ssid);
+		return;
+	}
+
 	// To wpa_cli through execv, with no shell anywhere and the quoting done
 	// here, so a name with a #, a space or an accent survives it.
-	direct_result_t direct = connect_direct(ssid, psk);
+	direct_result_t direct = connect_direct(ssid, psk, sae);
 	sent = direct == DIRECT_OK;
 
 	if (!sent) {

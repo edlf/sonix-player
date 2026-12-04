@@ -72,6 +72,7 @@ typedef enum {
 	WIFI_FAIL_OTHER,	 // no association, and nothing to say about why
 	WIFI_FAIL_WRONG_KEY, // the passphrase was refused or is malformed
 	WIFI_FAIL_REFUSED,	 // the command never reached wpa_supplicant
+	WIFI_FAIL_WPA3_ONLY, // the network is WPA3-only and the radio cannot do WPA3
 } wifi_fail_t;
 
 // Starts the worker thread and, if the switch was left on, brings the radio

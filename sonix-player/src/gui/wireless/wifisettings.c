@@ -661,6 +661,9 @@ static void poll_cb(lv_timer_t *timer) {
 			if (ssid[0]) {
 				ask_for_password(ssid);
 			}
+		} else if (wifi_last_failure() == WIFI_FAIL_WPA3_ONLY) {
+			// Not the password, and asking for it again would say it was.
+			toast_error("wifi_wpa3_unsupported");
 		} else {
 			toast_error("wifi_connection_failed");
 		}

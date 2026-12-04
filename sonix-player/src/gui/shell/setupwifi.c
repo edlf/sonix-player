@@ -221,8 +221,11 @@ static void poll_cb(lv_timer_t *t) {
 	}
 	if (op == WIFI_OP_FAILED) {
 		joining = false;
-		bool wrong_key = wifi_last_failure() == WIFI_FAIL_WRONG_KEY;
-		const char *why = wrong_key ? "wifi_incorrect_password" : "wifi_connection_failed";
+		wifi_fail_t fail = wifi_last_failure();
+		bool wrong_key = fail == WIFI_FAIL_WRONG_KEY;
+		const char *why = wrong_key						 ? "wifi_incorrect_password"
+						  : fail == WIFI_FAIL_WPA3_ONLY ? "wifi_wpa3_unsupported"
+														 : "wifi_connection_failed";
 		status_set(tr(why));
 		if (wrong_key && pending_ssid[0]) {
 			ask_password(pending_ssid);
