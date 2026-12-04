@@ -53,7 +53,7 @@
 // by aic8800_bsp when the rfkill is switched on; the UART is then attached as
 // it comes, at 1.5 Mbaud, which is what the stock bt_enable_aic.sh does.
 #define BT_AIC_BTLPM "/sys/module/aic8800_btlpm"
-#define BT_AIC_UART_SETUP_BIN "/usr/bin/bt_test"
+#define BT_AIC_UART_SETUP_BIN "/usr/bin/bt_uart_setup"
 #define BT_AIC_TRANSPORT_BIN "/usr/bin/hciattach"
 
 #define BLUETOOTHD_BIN "/usr/libexec/bluetooth/bluetoothd"
@@ -844,9 +844,9 @@ static bool wait_for_controller(void) {
 }
 
 // The AIC8800: the switch has aic8800_bsp power the chip and load the
-// Bluetooth patches (the write returns once they are in), bt_test sets the
-// UART up and leaves, and hciattach attaches it. The controller keeps the
-// address the chip has.
+// Bluetooth patches (the write returns once they are in), bt_uart_setup sets
+// the UART up and leaves (as the stock bt_test did), and hciattach attaches
+// it. The controller keeps the address the chip has.
 static bool ensure_transport_aic(void) {
 	radio_switch("1");
 	wait_out_stock_bringup();
@@ -854,9 +854,9 @@ static bool ensure_transport_aic(void) {
 		return true;
 	}
 
-	char *setup[] = {(char *)"bt_test", (char *)"-s", (char *)"uart", (char *)"115200", (char *)BT_TRANSPORT_TTY, NULL};
+	char *setup[] = {(char *)"bt_uart_setup", (char *)"-s", (char *)"uart", (char *)"115200", (char *)BT_TRANSPORT_TTY, NULL};
 	if (run_and_wait(BT_AIC_UART_SETUP_BIN, setup, 5000) != 0) {
-		fprintf(stderr, "bluetooth: bt_test could not set %s up\n", BT_TRANSPORT_TTY);
+		fprintf(stderr, "bluetooth: bt_uart_setup could not set %s up\n", BT_TRANSPORT_TTY);
 		return false;
 	}
 

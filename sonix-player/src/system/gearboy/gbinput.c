@@ -151,7 +151,7 @@ static uint16_t keys_at(int x, int y) {
 //
 // Two protocols, because which one the driver speaks is not guaranteed.
 //
-// Type A (what the patched GT967 uses) sends contacts one after another,
+// Type A (what HiBy's GT967 driver used) sends contacts one after another,
 // separated by SYN_MT_REPORT, and closes the packet with SYN_REPORT: there is
 // no identity, only how many there are and where. That is exactly what a
 // button pad needs, since a finger on a button need not be tracked as the same

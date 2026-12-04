@@ -20,6 +20,7 @@
 #include "src/system/net/mdns.h"
 #include "src/system/device/system.h"
 #include "src/system/net/webpage.h"
+#include "src/system/net/webcgi.h"
 #include "src/system/net/wifi.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/logging.h"
@@ -39,7 +40,6 @@
 #define WT_MDNS_NAME "sonix-transfer"
 
 #define THTTPD_BIN "/usr/bin/thttpd"
-#define CGIC_DISABLE "/usr/bin/cgic_disable"
 
 #define WEB_SRC "/usr/share/web"	   // read-only, as shipped
 #define WEB_PARENT "/usr/data/share"   // where the stock script puts its copy
@@ -194,7 +194,8 @@ static void unbind_card(void) {
 //
 // There are two places the stock page lives, which is worth being clear about:
 //
-//   /usr/share/web        as shipped, read-only, with the six CGI programs
+//   /usr/share/web        as shipped, read-only, with the CGI names linked
+//                         to the player (see link_self_as_cgi below)
 //   /usr/data/share/web   the copy thttpd is actually pointed at
 //                         (dir= in /etc/thttpd.conf), made once by cgic_enable
 //
@@ -204,8 +205,8 @@ static void unbind_card(void) {
 // had the feature on keeps whatever tree it got the first time -- which is why
 // the stock page can be several firmware versions old.
 //
-// The copy still has to happen here, because the CGI programs must sit in the
-// document root and the shipped directory is where they are. What does not
+// The copy still happens here, because the page is written into the document
+// root every start and the shipped directory cannot be written. What does not
 // happen here is the language dance: the page written into the root is this
 // player's own (webpage.h, generated from web/index.html), every start. It has
 // no CSS or JS files of its own -- everything is in the one file -- so the
@@ -217,7 +218,7 @@ static void unbind_card(void) {
 //
 // If the copy will not go -- a full userdata partition being the realistic
 // reason -- the shipped tree is served read-only instead, and then the page is
-// whatever HiBy shipped, in Chinese. Everything still works.
+// whatever HiBy shipped, in Chinese, answered by the links the image has.
 // ---------------------------------------------------------------------------
 
 // The player draws with /usr/resource/sonix/fonts/default.otf (MiSans Regular, see
@@ -237,53 +238,85 @@ static void unbind_card(void) {
 // typeface and nothing else.
 #define FIRMWARE_FONT_DIR SONIX_RESOURCE_DIR "/fonts"
 
-// The player, linked into the document root as a CGI.
+// The player, linked into the document root as every one of the page's CGI
+// programs (see webcgi.h): it recognises the name it was run under and
+// answers that request instead of starting up.
 //
-// The firmware's list.cgi drops every entry whose name starts with a dot -- it
-// is a byte compare on d_name[0] in a compiled MIPS binary, so "show hidden
-// files" cannot be answered by the page. This gives thttpd a listing program
-// that can: the player itself, which recognises the name and prints JSON
-// instead of starting up (see src/system/webcgi.h).
+// The image already has these links in /usr/share/web, pointing at
+// /usr/bin/sonix_player. They are made again here on every start because the
+// copy thttpd serves was taken once, possibly by an older firmware -- where
+// the same names are links into its cgi-bin/ of HiBy's programs -- and so that
+// a build run from somewhere else is the one that answers.
 //
-// Symlinked, so it is always the running build, and named distinctly so it
-// never shadows the firmware's own.
+// That old cgi-bin/ goes too: half a megabyte of userdata, and programs that
+// would still answer to cgi-bin/list.cgi and the rest.
+static void remove_tree(const char *path) {
+	struct stat st;
+	if (lstat(path, &st) != 0) {
+		return;
+	}
+	if (S_ISDIR(st.st_mode)) {
+		DIR *dir = opendir(path);
+		if (dir) {
+			struct dirent *de;
+			while ((de = readdir(dir)) != NULL) {
+				if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
+					continue;
+				}
+				char child[PATH_MAX];
+				if (snprintf(child, sizeof(child), "%s/%s", path, de->d_name) < (int)sizeof(child)) {
+					remove_tree(child);
+				}
+			}
+			closedir(dir);
+		}
+		rmdir(path);
+	} else {
+		unlink(path);
+	}
+}
+
 static void link_self_as_cgi(const char *web_root) {
 	char exe[PATH_MAX];
 	ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
 	if (len <= 0) {
-		printf("wifitransfer: cannot find my own path; the listing falls back to the firmware's\n");
+		printf("wifitransfer: cannot find my own path; the page's buttons answer from whatever links are there\n");
 		return;
 	}
 	exe[len] = '\0';
 
-	char to[PATH_MAX];
-	snprintf(to, sizeof(to), "%s/sonix-list", web_root);
+	char path[PATH_MAX];
 
-	// Always point it at this build, never at a link left behind by another.
-	unlink(to);
+	// The firmware's programs, and the listing's name from an earlier build.
+	snprintf(path, sizeof(path), "%s/cgi-bin", web_root);
+	if (exists(path)) {
+		remove_tree(path);
+		printf("wifitransfer: %s removed (the firmware's CGI programs)\n", path);
+	}
+	snprintf(path, sizeof(path), "%s/ohp-list", web_root);
+	unlink(path);
 
-	// And the older name for the same thing, so a document root that has seen
-	// an earlier build is not left with a link to a binary that is not there.
-	char legacy[PATH_MAX];
-	if (snprintf(legacy, sizeof(legacy), "%s/ohp-list", web_root) < (int)sizeof(legacy)) {
-		unlink(legacy);
+	int linked = 0;
+	for (unsigned i = 0; webcgi_names[i]; i++) {
+		snprintf(path, sizeof(path), "%s/%s", web_root, webcgi_names[i]);
+
+		// Always this build, never a link left behind by another.
+		unlink(path);
+
+		// A hard link if the two are on the same filesystem, because then there
+		// is no symlink for thttpd to resolve and refuse (see write_config
+		// below). Usually they are not, so the symlink is the normal case and
+		// the config line is what makes it work.
+		if (link(exe, path) == 0 || symlink(exe, path) == 0) {
+			linked++;
+		} else if (errno != EROFS) { // the shipped tree, which has its own
+			printf("wifitransfer: cannot link %s -> %s: %s\n", path, exe, strerror(errno));
+		}
 	}
 
-	// A hard link if the two are on the same filesystem, because then there is
-	// no symlink for thttpd to resolve and refuse (see write_config below).
-	// Usually they are not, so the symlink is the normal case and the config
-	// line is what makes it work.
-	if (link(exe, to) == 0) {
-		printf("wifitransfer: %s == %s (directory listing)\n", to, exe);
-		return;
+	if (linked > 0) {
+		printf("wifitransfer: %d CGI name(s) in %s -> %s\n", linked, web_root, exe);
 	}
-
-	if (symlink(exe, to) != 0) {
-		printf("wifitransfer: cannot link %s -> %s: %s\n", to, exe, strerror(errno));
-		return;
-	}
-
-	printf("wifitransfer: %s -> %s (directory listing)\n", to, exe);
 }
 
 static void link_fonts(const char *web_root) {
@@ -589,9 +622,9 @@ static const char *prepare_web_root(void) {
 	return WEB_DIR;
 }
 
-// Everything /etc/thttpd.conf says, plus a cgipat that also matches the six
-// extension-less programs the page actually asks for. Without that last line
-// every button on the page answers 403.
+// Everything /etc/thttpd.conf says, with a cgipat of the extension-less names
+// the page asks for (webcgi.h) in place of its **.cgi. Without it every button
+// on the page answers 403.
 //
 // One of these per port, because thttpd binds one port per process.
 static bool write_config(const char *web_root, int port, const char *conf_path, const char *pidfile) {
@@ -606,7 +639,7 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	fprintf(f, "port=%d\n", port);
 	fprintf(f, "pidfile=%s\n", pidfile);
 	fprintf(f, "logfile=/dev/null\n");
-	fprintf(f, "cgipat=**.cgi|list|upload|download|create|move|delete|sonix-list\n");
+	fprintf(f, "cgipat=list|upload|download|create|move|delete|sonix-list\n");
 
 	// Nothing served here may be cached without asking first.
 	//
@@ -631,7 +664,7 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	//
 	// Nothing is given away by switching it off here that the server does not
 	// already give away: it runs as root, without chroot, without a password,
-	// and its own CGIs hand request paths to system(). It also only exists
+	// and lets anyone on the network change the card. It also only exists
 	// while the transfer page is open.
 	fprintf(f, "nosymlinkcheck\n");
 
@@ -767,19 +800,19 @@ static void stop_server(void) {
 	mdns_stop();
 	beacon_end();
 
-	// The firmware's own teardown, which also reaps the CGI programs a browser
-	// may have left running. It kills thttpd by name, so both instances go.
-	// Doing it by hand otherwise.
-	if (exists(CGIC_DISABLE)) {
-		char *const argv[] = {(char *)"cgic_disable", NULL};
-		run(CGIC_DISABLE, argv);
-	} else {
-		static const char *const names[] = {"thttpd",		"list.cgi", "upload.cgi",
-											"download.cgi", "create.cgi", "move.cgi", "delete.cgi"};
-		for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-			char *const argv[] = {(char *)"killall", (char *)names[i], NULL};
-			run("/usr/bin/killall", argv);
-		}
+	// thttpd by name, so both instances go, and then any CGI a browser left
+	// running -- an upload in the middle of a file, say, which takes its
+	// half-written copy away when it is told to stop. They run under their
+	// URL's name ("upload"), which is also how killall finds them; nothing else
+	// on the device is called that. (The firmware's cgic_disable did the same
+	// for its own programs' names.)
+	{
+		char *const argv[] = {(char *)"killall", (char *)"thttpd", NULL};
+		run("/usr/bin/killall", argv);
+	}
+	for (unsigned i = 0; webcgi_names[i]; i++) {
+		char *const argv[] = {(char *)"killall", (char *)webcgi_names[i], NULL};
+		run("/usr/bin/killall", argv);
 	}
 
 	// After the programs that were reading through it, not before.

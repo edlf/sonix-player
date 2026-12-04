@@ -6,13 +6,12 @@
 
 // TLS for http.c, on top of the OpenSSL the device already ships.
 //
-// The rootfs carries /usr/lib/libssl.so.1.1 and libcrypto.so.1.1 (OpenSSL
-// 1.1.1w from the assets, see tools/system-libs). The cross toolchain has no
-// headers for them and nothing to link against, so they are opened at run time
-// with dlopen() and the two dozen functions needed are looked up by name. That
-// is the only way to use a library present on the target and absent from the
-// build host, and it has a second virtue: a device whose rootfs lacks them
-// still runs the player, it just cannot open an https:// station and says so.
+// The rootfs carries /usr/lib/libssl.so.3 and libcrypto.so.3 (Buildroot's
+// OpenSSL). They are opened at run time with dlopen() and the two dozen
+// functions needed are looked up by name, so the player does not depend on
+// them at link time: a rootfs that lacks them still runs the player, it just
+// cannot open an https:// station and says so. The 1.1 names are tried first,
+// for an image that still carries that OpenSSL.
 //
 // Verification is not optional: the certificate chain is checked against a CA
 // bundle and the hostname against the certificate. A TLS connection that

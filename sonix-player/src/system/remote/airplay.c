@@ -27,7 +27,7 @@
 // Almost none of this is what a stock shairport build does; it is the layout of
 // /usr/bin/shairport and /usr/bin/hiby_player as HiBy ships them. The
 // shairport in the assets is Shairport 1.x built with an output for this same
-// protocol (tools/system-libs/shairport/audio_ot.c).
+// protocol (tools/system-programs/shairport/audio_ot.c).
 //
 //   PCM  -> /var/run/airplay_socket_server
 //           AF_UNIX SOCK_STREAM. Raw interleaved S16_LE, 44100 Hz, stereo, no

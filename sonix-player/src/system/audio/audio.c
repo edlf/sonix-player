@@ -1624,6 +1624,24 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 		return NULL;
 	}
 
+	// An underrun plays silence, not the stale buffer going round again. The
+	// 4.4 kernel's soc_aic zeroed every period once played; the 6.6 driver
+	// leaves it to ALSA, whose silence top-up mode (threshold 0, size the
+	// boundary) does the same. Harmless on 4.4, and on Bluetooth not wanted.
+	if (!bluetooth) {
+		snd_pcm_sw_params_t *sw_params;
+		snd_pcm_uframes_t boundary = 0;
+
+		snd_pcm_sw_params_alloca(&sw_params);
+		if (snd_pcm_sw_params_current(pcm_handle, sw_params) == 0 &&
+			snd_pcm_sw_params_get_boundary(sw_params, &boundary) == 0 &&
+			snd_pcm_sw_params_set_silence_threshold(pcm_handle, sw_params, 0) == 0 &&
+			snd_pcm_sw_params_set_silence_size(pcm_handle, sw_params, boundary) == 0 &&
+			snd_pcm_sw_params(pcm_handle, sw_params) < 0) {
+			fprintf(stderr, "audio: silence on underrun not set\n");
+		}
+	}
+
 	// Read back what the hardware actually settled on, not what was asked for:
 	// this line is the answer to "is the DAC really following the track?" --
 	// play a 24/96 FLAC after a 16/44.1 MP3 and the log has to change.

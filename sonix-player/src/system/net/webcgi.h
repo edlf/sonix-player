@@ -3,32 +3,39 @@
 
 #include <stdbool.h>
 
-// The player, wearing a second hat: a CGI program that lists a directory.
+// The player, wearing a second hat: the transfer page's CGI programs.
 //
-// Why this exists at all. The firmware's own list.cgi refuses to show anything
-// whose name starts with a dot. It is not configurable and it is not a mistake
-// on their side, it is simply what the code does -- from the MIPS disassembly
-// of the readdir loop, at 0x400f34:
+// The firmware shipped six closed ones in /usr/share/web/cgi-bin -- list,
+// upload, download, create, move and delete, built by Ingenic from sources
+// that were never published, which built shell commands out of request paths
+// and handed them to system(). And its list.cgi hid every name that starts
+// with a dot, a byte compare on d_name[0] in the readdir loop that the page
+// could do nothing about.
 //
-//     lw    v0,48(s8)      ; entry->d_name
-//     lbu   v1,0(v0)       ; d_name[0]
-//     lbu   v0,0(v0)       ; '.'  (the literal at 0x409738)
-//     beq   v1,v0,401194   ; equal -> straight on to the next readdir
+// So the player answers all six itself, busybox-style: it is linked into
+// thttpd's document root under each name (the packer puts the links in
+// /usr/share/web, wifitransfer.c re-makes them in the copy thttpd serves),
+// and main() checks whether it was run as one of them before it does anything
+// else. If it was, it answers the one request and exits without ever opening
+// a display.
 //
-// So "show hidden files" cannot be done in the page: the entries never leave
-// the device. The listing has to come from something else, and the only C
-// program on the device this project controls is the player itself.
+//     GET  list?path=<dir>[&hidden=1]   [{"path","name","ctime"[,"size"]}, ...]
+//     GET  download?path=<file>         the file, as an attachment
+//     POST create   path=<folder>       mkdir, one level
+//     POST move     oldPath=&newPath=   rename(), never over another file
+//     POST delete   path=<file|folder>  a folder with everything in it
+//     POST upload   multipart: path=<folder>, files[]=<file>
 //
-// So the player symlinks itself into thttpd's document root as "sonix-list" and
-// answers that one URL, busybox-style: main() checks whether it was run as a
-// CGI before it does anything else, and if it was, prints a listing and exits
-// without ever opening a display.
+// The forms are url-encoded. Success is 200 with {"path":...}; failure is a
+// 4xx/5xx status with {"error":...}. The same requests and the same listing
+// as the programs these replace, and the same rule about where: below
+// /data/mnt, and nothing that changes the card's own mount point.
 //
-//     GET sonix-list?path=<dir>[&hidden=1]
-//         -> [{"path","name","ctime"[,"size"]}, ...]
-//
-// which is the shape the firmware's list.cgi returns, so the page can fall
-// back to the stock one if this is somehow not there.
+// "sonix-list" is the listing's name from when the firmware's programs still
+// answered the rest; it is kept for a page cached from then.
+
+// The names, NULL-terminated, for whoever makes the links.
+extern const char *const webcgi_names[];
 
 // True when this process was started by a web server rather than by the user.
 // Call it first thing in main(); everything else in the player assumes it is
