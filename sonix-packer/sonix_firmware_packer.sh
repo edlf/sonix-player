@@ -160,6 +160,12 @@ STOCK_UI_DIRS=(usr/resource/litegui usr/resource/layout usr/resource/str usr/res
 #                                mounts the card itself. Its init script also
 #                                emptied /mnt with rm -rf, which nothing needs
 #   libwpa_client                linked only by sys_server
+#   udp_server                   HiBy's closed beacon for its phone app:
+#                                Sonix Player sends it itself
+#                                (src/system/net/wifitransfer.c). cgic_enable,
+#                                which nothing runs, would start it, and
+#                                cgic_disable kills it by name: both cope with
+#                                it missing
 #   usr/lib/...                  the stock player's codecs and libraries,
 #                                linked by nothing that is left (libpcrecpp,
 #                                PCRE's C++ wrapper, needs libstdc++ and goes
@@ -193,6 +199,7 @@ STOCK_UNUSED=(
 	usr/bin/cmd_jpeg_display usr/lib/libhardware2.so usr/lib/libutils2.so
 	lib/firmware/aic8800d40_sdio_fw/lbh_server
 	usr/bin/sys_server etc/init.d/S50sys_server usr/lib/libwpa_client.so
+	usr/bin/udp_server
 )
 
 # The stock debugging tools, removed only with --strip-debug-tools: about

@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -21,6 +23,7 @@
 #include "src/system/net/wifi.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/logging.h"
+#include "src/system/core/utils.h"
 
 // The port is the stock player's, and it is not arbitrary: HiBy's phone app
 // looks for the beacon on it, and the address printed on screen has to be the
@@ -36,7 +39,6 @@
 #define WT_MDNS_NAME "sonix-transfer"
 
 #define THTTPD_BIN "/usr/bin/thttpd"
-#define UDP_SERVER_BIN "/usr/bin/udp_server"
 #define CGIC_DISABLE "/usr/bin/cgic_disable"
 
 #define WEB_SRC "/usr/share/web"	   // read-only, as shipped
@@ -652,11 +654,118 @@ static bool start_thttpd(const char *web_root, int port, const char *conf_path, 
 }
 
 // ---------------------------------------------------------------------------
+// the beacon HiBy's phone app looks for
+//
+// What the firmware's closed /usr/bin/udp_server did, and all it did: from
+// port 4399, to 255.255.255.255:4399, every two seconds,
+//
+//     {"deviceName":"<name>","version":"1.2"}
+//
+// <name> being the first word of /usr/share/web/hostname (at most 32
+// characters; "HiBy-dirty" when the file is missing or empty). It never
+// read anything back. A thread here instead of a program: no process to start,
+// find again or kill by name.
+// ---------------------------------------------------------------------------
+
+#define BEACON_NAME_PATH WEB_SRC "/hostname"
+#define BEACON_NAME_FALLBACK "HiBy-dirty"
+#define BEACON_VERSION "1.2"
+#define BEACON_EVERY_SECS 2
+
+static pthread_mutex_t beacon_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t beacon_wake = PTHREAD_COND_INITIALIZER;
+static pthread_t beacon_thread;
+static bool beacon_live;
+static bool beacon_stop;
+
+static void beacon_name(char *out, size_t size) {
+	char name[33] = "";
+	FILE *f = fopen(BEACON_NAME_PATH, "r");
+	if (f) {
+		if (fscanf(f, "%32s", name) != 1) {
+			name[0] = '\0';
+		}
+		fclose(f);
+	}
+	snprintf(out, size, "%s", name[0] ? name : BEACON_NAME_FALLBACK);
+}
+
+static void *beacon_worker(void *unused) {
+	(void)unused;
+	thread_be_background("wt beacon");
+
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0) {
+		perror("wifitransfer: beacon socket");
+		return NULL;
+	}
+	int on = 1;
+	setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+	// Bound to the port as the stock one was, so the app sees it come from
+	// 4399. SO_REUSEADDR so that a beacon just stopped does not keep the next
+	// one off it; failing to bind only changes the source port.
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons(WT_PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
+	if (bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+		perror("wifitransfer: beacon bind");
+	}
+
+	char name[40];
+	beacon_name(name, sizeof(name));
+	char message[128];
+	int len = snprintf(message, sizeof(message), "{\"deviceName\":\"%s\",\"version\":\"" BEACON_VERSION "\"}", name);
+	printf("wifitransfer: beacon as \"%s\"\n", name);
+
+	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(WT_PORT), .sin_addr.s_addr = htonl(INADDR_BROADCAST)};
+
+	pthread_mutex_lock(&beacon_lock);
+	while (!beacon_stop) {
+		pthread_mutex_unlock(&beacon_lock);
+		// No route yet (Wi-Fi still associating) is not worth a line every
+		// two seconds: the next one goes out regardless.
+		sendto(fd, message, (size_t)len, 0, (struct sockaddr *)&to, sizeof(to));
+		pthread_mutex_lock(&beacon_lock);
+
+		struct timespec until;
+		clock_gettime(CLOCK_REALTIME, &until);
+		until.tv_sec += BEACON_EVERY_SECS;
+		while (!beacon_stop && pthread_cond_timedwait(&beacon_wake, &beacon_lock, &until) == 0) {
+		}
+	}
+	pthread_mutex_unlock(&beacon_lock);
+
+	close(fd);
+	return NULL;
+}
+
+// Both called with `lock` held, from start_server()/stop_server().
+static void beacon_start(void) {
+	if (beacon_live) {
+		return;
+	}
+	beacon_stop = false;
+	beacon_live = pthread_create(&beacon_thread, NULL, beacon_worker, NULL) == 0;
+}
+
+static void beacon_end(void) {
+	if (!beacon_live) {
+		return;
+	}
+	pthread_mutex_lock(&beacon_lock);
+	beacon_stop = true;
+	pthread_cond_signal(&beacon_wake);
+	pthread_mutex_unlock(&beacon_lock);
+	pthread_join(beacon_thread, NULL);
+	beacon_live = false;
+}
+
+// ---------------------------------------------------------------------------
 // up and down
 // ---------------------------------------------------------------------------
 
 static void stop_server(void) {
 	mdns_stop();
+	beacon_end();
 
 	// The firmware's own teardown, which also reaps the CGI programs a browser
 	// may have left running. It kills thttpd by name, so both instances go.
@@ -665,8 +774,8 @@ static void stop_server(void) {
 		char *const argv[] = {(char *)"cgic_disable", NULL};
 		run(CGIC_DISABLE, argv);
 	} else {
-		static const char *const names[] = {"thttpd",		"udp_server", "list.cgi", "upload.cgi",
-											"download.cgi", "create.cgi", "move.cgi",  "delete.cgi"};
+		static const char *const names[] = {"thttpd",		"list.cgi", "upload.cgi",
+											"download.cgi", "create.cgi", "move.cgi", "delete.cgi"};
 		for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 			char *const argv[] = {(char *)"killall", (char *)names[i], NULL};
 			run("/usr/bin/killall", argv);
@@ -680,21 +789,16 @@ static void stop_server(void) {
 static bool start_server(void) {
 	bind_card();
 
+	// The beacon first, the way cgic_enable orders them. Only how HiBy's app
+	// finds the player: a typed address does not need it. Running already is
+	// fine, and so is a server that is already up.
+	beacon_start();
+
 	if (process_running("thttpd")) {
 		return true; // already up; nothing to do
 	}
 
 	const char *web_root = prepare_web_root();
-
-	// The beacon first, the way cgic_enable orders them. It daemonises itself,
-	// so this returns straight away. Not fatal if it is missing: it is only
-	// how HiBy's app finds the player, and a typed address does not need it.
-	if (exists(UDP_SERVER_BIN)) {
-		char port[16];
-		snprintf(port, sizeof(port), "%d", WT_PORT);
-		char *const argv[] = {(char *)"udp_server", (char *)"-p", port, NULL};
-		run(UDP_SERVER_BIN, argv);
-	}
 
 	// Two instances, and the reason is the name.
 	//
@@ -703,7 +807,7 @@ static bool start_server(void) {
 	// with nothing typed after it, something has to be on port 80.
 	//
 	// 4399 stays as well, because that is the port HiBy's own phone app expects
-	// after finding the udp_server beacon, and there is no reason to break it.
+	// after finding the beacon, and there is no reason to break it.
 	start_thttpd(web_root, WT_PORT_NAMED, CONF_NAMED, "/var/run/thttpd-80.pid");
 	start_thttpd(web_root, WT_PORT, CONF_PATH, "/var/run/thttpd.pid");
 

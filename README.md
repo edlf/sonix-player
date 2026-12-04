@@ -293,7 +293,7 @@ assets/R3PII/                           (and assets/R1/, the same shape)
 │   ├── dbus-1/                      sonix-player.conf, the D-Bus policy that lets the player talk to the Bluetooth stack
 │   └── ssl/                         cert.pem, the certificate list for HTTPS
 ├── usr/
-│   ├── bin/                         bluealsa, ntfs-3g, thttpd, wlbt-wifi, the launcher script and the Wi-Fi and AirPlay scripts
+│   ├── bin/                         bluealsa, dmrd, shairport, ntfs-3g, thttpd, wlbt-wifi, the launcher script and the Wi-Fi and AirPlay scripts
 │   ├── lib/                         the bluealsa ALSA plugin, and OpenSSL, libupnp, libsndfile and fdk-aac (see "System libraries" below)
 │   └── resource/
 │       └── sonix/
@@ -445,10 +445,15 @@ programs the stock firmware has, the same files in both models:
 | `libfdk-aac.so.2` | 2.0.1 | 2.0.3 |
 | `ntfs-3g` | 2015.3.14 | 2022.10.3, with libntfs-3g linked in |
 | `thttpd` | 2.27 | 2.29 |
+| `dmrd` (DLNA renderer) | HiBy's closed gmediarender build | gmrender-resurrect 0.3.1, with an output to the player (`tools/system-libs/gmrender/`) |
+| `shairport` (AirPlay) | HiBy's closed Shairport build | Shairport 1.x, with an output to the player (`tools/system-libs/shairport/`) |
 
 The sonames, paths and build options are the stock ones, so the stock
-programs that use them (`wpa_supplicant`, `ntpd`, `curl`, `adbd`, `dmrd`,
-`shairport`, `bluealsa`) load them unchanged. They are built by
+programs that use them (`wpa_supplicant`, `ntpd`, `curl`, `adbd`, `bluealsa`)
+load them unchanged. `dmrd` and `shairport` take the stock ones' command lines
+and speak their protocol to the player, so nothing else changes for them. The
+stock `udp_server`, the beacon HiBy's phone app finds the transfer page by, is
+gone: the player sends it itself. They are built by
 `tools/system-libs/build.sh` from the upstream sources, against the device's
 own glibc 2.22 taken from a stock rootfs, and checked with
 `tools/system-libs/abicheck.py`:
