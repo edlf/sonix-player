@@ -1,0 +1,127 @@
+diff --git a/audio.c b/audio.c
+index 95bedc2..cfa9025 100644
+--- a/audio.c
++++ b/audio.c
+@@ -42,8 +42,14 @@ extern audio_output audio_pulse;
+ extern audio_output audio_alsa;
+ #endif
+ extern audio_output audio_dummy, audio_pipe;
++#ifdef CONFIG_SONIX
++extern audio_output audio_ot;
++#endif
+ 
+ static audio_output *outputs[] = {
++#ifdef CONFIG_SONIX
++    &audio_ot,
++#endif
+ #ifdef CONFIG_SNDIO
+     &audio_sndio,
+ #endif
+diff --git a/metadata.c b/metadata.c
+index 5054ba0..7b32e11 100644
+--- a/metadata.c
++++ b/metadata.c
+@@ -37,6 +37,9 @@
+ 
+ #include "common.h"
+ #include "metadata.h"
++#ifdef CONFIG_SONIX
++#include "ot.h"
++#endif
+ 
+ metadata player_meta;
+ static int fd = -1;
+@@ -53,6 +56,9 @@ void metadata_set(char** field, const char* value) {
+ }
+ 
+ void metadata_open(void) {
++#ifdef CONFIG_SONIX
++    return; // the names go to the player (metadata_write), not to a FIFO
++#endif
+     if (!config.meta_dir)
+         return;
+ 
+@@ -91,6 +97,18 @@ static void print_one(const char *name, const char *value) {
+ void metadata_write(void) {
+     int ret;
+ 
++#ifdef CONFIG_SONIX
++    // Every field, an empty one too: it clears what the last track left.
++    if (dirty) {
++        dirty = 0;
++        ot_meta_text("ARTIST", player_meta.artist);
++        ot_meta_text("ALBUM", player_meta.album);
++        ot_meta_text("GENRE", player_meta.genre);
++        ot_meta_text("TITLE", player_meta.title);
++    }
++    return;
++#endif
++
+     // readers may go away and come back
+     if (fd < 0)
+         metadata_open();
+@@ -118,10 +136,24 @@ void metadata_cover_image(const char *buf, int len, const char *ext) {
+     if (!config.meta_dir)
+         return;
+ 
++#ifdef CONFIG_SONIX
++    // One picture at a time: the directory is in RAM, and the player only
++    // ever looks at the latest.
++    static char *last_cover;
++    if (last_cover) {
++        unlink(last_cover);
++        free(last_cover);
++        last_cover = NULL;
++    }
++#endif
++
+     if (buf) {
+         debug(1, "Cover Art set\n");
+     } else {
+         debug(1, "Cover Art cleared\n");
++#ifdef CONFIG_SONIX
++        ot_meta_flag("AIRPLAY:NO_COVER");
++#endif
+         return;
+     }
+ 
+@@ -160,6 +192,15 @@ void metadata_cover_image(const char *buf, int len, const char *ext) {
+ 
+     debug(1, "Cover Art file is %s\n", path);
+     metadata_set(&player_meta.artwork, path+strlen(dir)+1);
++#ifdef CONFIG_SONIX
++    {
++        char message[384];
++        int n = snprintf(message, sizeof(message), "AIRPLAY:COVER:%s", path);
++        if (n > 0 && (size_t)n < sizeof(message))
++            ot_meta(message, (size_t)n);
++        last_cover = strdup(path);
++    }
++#endif
+ 
+     free(path);
+ }
+diff --git a/rtsp.c b/rtsp.c
+index 41c8d87..114959b 100644
+--- a/rtsp.c
++++ b/rtsp.c
+@@ -46,6 +46,9 @@
+ #include "rtp.h"
+ #include "mdns.h"
+ #include "metadata.h"
++#ifdef CONFIG_SONIX
++#include "ot.h"
++#endif
+ 
+ #ifdef AF_INET6
+ #define INETx_ADDRSTRLEN INET6_ADDRSTRLEN
+@@ -956,6 +959,9 @@ void rtsp_listen_loop(void) {
+             perror("failed to accept connection");
+             free(conn);
+         } else {
++#ifdef CONFIG_SONIX
++            ot_meta_flag("AIRPLAY:CONNECT");
++#endif
+             pthread_t rtsp_conversation_thread;
+             ret = pthread_create(&rtsp_conversation_thread, NULL, rtsp_conversation_thread_func, conn);
+             if (ret)

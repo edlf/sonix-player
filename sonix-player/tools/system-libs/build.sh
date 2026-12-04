@@ -12,10 +12,19 @@
 #   usr/lib/libfdk-aac.so.2                    fdk-aac 2.0.3
 #   usr/bin/ntfs-3g                            ntfs-3g 2022.10.3, libntfs-3g linked in
 #   usr/bin/thttpd                             thttpd 2.29
+#   usr/bin/dmrd                               gmrender-resurrect 0.3.1, with
+#                                              an output to Sonix Player
+#                                              (gmrender/), in place of
+#                                              HiBy's closed DLNA renderer
+#   usr/bin/shairport                          Shairport 1.x (abrasive), with
+#                                              an output to Sonix Player
+#                                              (shairport/), in place of
+#                                              HiBy's closed build of it
 #
 # Same sonames, paths and configuration as the stock builds, so the stock
-# programs that use them (wpa_supplicant, ntpd, curl, adbd, dmrd, bluealsa)
-# load them unchanged.
+# programs that use them (wpa_supplicant, ntpd, curl, adbd, bluealsa) load
+# them unchanged. dmrd and shairport speak the stock ones' protocol to the
+# player, and take the same command lines.
 #
 # STOCK_ROOTFS is an extracted stock root filesystem; its lib/ and
 # usr/lib/libfuse.so.2 are linked against, so nothing asks for a symbol or a
@@ -24,14 +33,22 @@
 #
 # Needs an Ubuntu 24.04 (or Debian) host with:
 #   gcc-9-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cross
-#   autoconf automake libtool pkg-config make git perl python3-pyelftools
+#   autoconf automake libtool pkg-config make git perl patch python3-pyelftools
 #   zlib1g-dev (for zlib.h)
 # WORK (default ./system-libs-work) holds the sources and the build trees.
+#
+# Another mipsel gcc 9 will do in place of gcc-9-mipsel-linux-gnu and
+# libc6-dev-mipsel-cross: GCC is the compiler, LIBC_DEV the folder with the C
+# library's include/ and lib/crt*.o, libc_nonshared.a. The player's own
+# Rockbox toolchain, for instance:
+#   GCC=<rockbox-toolchain>/bin/mipsel-rockbox-linux-gnu-gcc \
+#   LIBC_DEV=<rockbox-toolchain>/mipsel-rockbox-linux-gnu/sysroot/usr
+# Either way only the device's own libraries are linked against.
 
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-	sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '3,/^set -euo pipefail/p' "$0" | sed '$d; s/^# \{0,1\}//'
 	exit 2
 fi
 
@@ -45,13 +62,15 @@ WORK="$(cd "$WORK" && pwd)"
 JOBS="${JOBS:-$(nproc)}"
 
 CROSS=mipsel-linux-gnu
-GCC=$CROSS-gcc-9
+GCC=${GCC:-$CROSS-gcc-9}
+LIBC_DEV=${LIBC_DEV:-/usr/$CROSS}
 
-for tool in $GCC $CROSS-strip $CROSS-ar autoreconf libtoolize make git pkg-config perl python3; do
+for tool in $GCC $CROSS-strip $CROSS-ar autoreconf libtoolize make git patch pkg-config perl python3; do
 	command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
 done
 python3 -c 'import elftools' 2>/dev/null || { echo "missing: python3-pyelftools" >&2; exit 1; }
 [ -f /usr/include/zlib.h ] || { echo "missing: zlib1g-dev (zlib.h)" >&2; exit 1; }
+[ -f "$LIBC_DEV/include/stdio.h" ] && [ -f "$LIBC_DEV/lib/crt1.o" ] || { echo "$LIBC_DEV: no include/stdio.h and lib/crt1.o (LIBC_DEV)" >&2; exit 1; }
 [ -f "$ROOTFS/lib/libc-2.22.so" ] || { echo "$ROOTFS: no lib/libc-2.22.so, not the stock rootfs" >&2; exit 1; }
 
 # Sources, pinned to the commit each tag pointed at. thttpd has no repository
@@ -64,6 +83,8 @@ SOURCES=(
 	"ntfs-3g|https://github.com/tuxera/ntfs-3g|refs/tags/2022.10.3|78414d93613532fd82f3a82aba5d4a1c32898781"
 	"libfuse|https://github.com/libfuse/libfuse|refs/tags/fuse-2.9.9|d04687923194d906fe5ad82dcd546c9807bf15b6"
 	"thttpd|https://github.com/larryhe/tinyhttpd|refs/pull/2/head|d02143a240e76dce10d1d01d49c422fdae611a6a"
+	"gmrender|https://github.com/hzeller/gmrender-resurrect|refs/tags/v0.3.1|3d87b3678bef4d0886cc526fe75d5e1285704310"
+	"shairport|https://github.com/abrasive/shairport|refs/heads/master|d65b8e86e3048181d7c002bada4d879ee49f3f84"
 )
 
 step() { echo; echo "=== $*"; }
@@ -92,7 +113,7 @@ step "sysroot"
 SYSROOT="$WORK/sysroot"
 rm -rf "$SYSROOT"
 mkdir -p "$SYSROOT/lib" "$SYSROOT/usr/lib/pkgconfig" "$SYSROOT/usr/include"
-cp -a /usr/$CROSS/include/. "$SYSROOT/usr/include/"
+cp -a "$LIBC_DEV/include/." "$SYSROOT/usr/include/"
 cp /usr/include/zlib.h /usr/include/zconf.h "$SYSROOT/usr/include/"
 cp "$WORK/src/libfuse/include/"fuse*.h "$SYSROOT/usr/include/"
 
@@ -109,12 +130,23 @@ ln -s libfuse.so.2 "$SYSROOT/usr/lib/libfuse.so"
 
 # The C runtime objects and the static part of libc come from the cross glibc;
 # the shared libc is the device's.
-cp /usr/$CROSS/lib/crt1.o /usr/$CROSS/lib/crti.o /usr/$CROSS/lib/crtn.o /usr/$CROSS/lib/libc_nonshared.a \
+cp "$LIBC_DEV/lib/crt1.o" "$LIBC_DEV/lib/crti.o" "$LIBC_DEV/lib/crtn.o" "$LIBC_DEV/lib/libc_nonshared.a" \
 	"$SYSROOT/usr/lib/"
 cat > "$SYSROOT/usr/lib/libc.so" <<'EOF'
 OUTPUT_FORMAT(elf32-tradlittlemips)
 GROUP ( /lib/libc.so.6 /usr/lib/libc_nonshared.a AS_NEEDED ( /lib/ld.so.1 ) )
 EOF
+# A C library older than 2.28 (the Rockbox toolchain's) keeps pthread_atfork
+# and a few others in libpthread_nonshared.a, as the device's 2.22 does: the
+# device's libpthread exports them only as compat symbols nothing can link to.
+if [ -f "$LIBC_DEV/lib/libpthread_nonshared.a" ]; then
+	cp "$LIBC_DEV/lib/libpthread_nonshared.a" "$SYSROOT/usr/lib/"
+	rm "$SYSROOT/lib/libpthread.so"
+	cat > "$SYSROOT/usr/lib/libpthread.so" <<'EOF'
+OUTPUT_FORMAT(elf32-tradlittlemips)
+GROUP ( /lib/libpthread.so.0 /usr/lib/libpthread_nonshared.a )
+EOF
+fi
 cat > "$SYSROOT/usr/lib/pkgconfig/fuse.pc" <<EOF
 prefix=/usr
 libdir=$SYSROOT/usr/lib
@@ -231,9 +263,61 @@ make thttpd CCOPT="-Os -D_LARGEFILE_SOURCE -D_LARGEFILE64_SOURCE -D_FILE_OFFSET_
 $CROSS-strip -o "$OUT/usr/bin/thttpd" thttpd
 
 # ---------------------------------------------------------------------------
+# dmrd: gmrender-resurrect with its output going to the player
+# (gmrender/output_sonix.c) instead of GStreamer, and GLib's few calls it
+# makes without GStreamer provided by gmrender/glib.[ch]. Linked against the
+# pupnp above. Started by the player as `dmrd -f <name>`; writes
+# /data/dlna_result.txt once up, as HiBy's did.
+# ---------------------------------------------------------------------------
+step "gmrender-resurrect 0.3.1 (dmrd)"
+fresh gmrender
+patch -p1 --no-backup-if-mismatch < "$HERE/gmrender/sonix-output.patch"
+cp "$HERE/gmrender/glib.h" "$HERE/gmrender/glib.c" "$HERE/gmrender/output_sonix.c" "$HERE/gmrender/output_sonix.h" src/
+echo '#define GM_COMPILE_VERSION "0.3.1-sonix"' > src/git-version.h
+cat > src/config.h <<'EOF_CONFIG'
+// written by build.sh, in place of configure's
+#define HAVE_LIBUPNP 1
+#define HAVE_SONIX 1
+#define SONIX_READY_FILE "/data/dlna_result.txt"
+#define PACKAGE_NAME "gmediarender"
+#define PACKAGE_STRING "gmediarender 0.3.1-sonix"
+#define PACKAGE_VERSION "0.3.1-sonix"
+EOF_CONFIG
+UPNP="$WORK/build/pupnp"
+"$CC" -Os -std=gnu99 -Wall -D_FILE_OFFSET_BITS=64 -DHAVE_CONFIG_H \
+	-Isrc -I"$UPNP/upnp/inc" -I"$UPNP/ixml/inc" -I"$UPNP/threadutil/inc" \
+	-DPKG_DATADIR='"/usr/share/gmediarender"' \
+	src/main.c src/upnp_service.c src/upnp_control.c src/upnp_connmgr.c src/upnp_transport.c \
+	src/song-meta-data.c src/variable-container.c src/upnp_device.c src/upnp_renderer.c \
+	src/webserver.c src/output.c src/logging.c src/xmldoc.c src/xmlescape.c \
+	src/glib.c src/output_sonix.c \
+	-o dmrd -L"$UPNP/upnp/.libs" -L"$UPNP/ixml/.libs" -L"$UPNP/threadutil/.libs" \
+	-lupnp -lixml -lthreadutil -lpthread -lm $LIBCOMPAT $EXE_LDFLAGS
+$CROSS-strip -o "$OUT/usr/bin/dmrd" dmrd
+
+# ---------------------------------------------------------------------------
+# shairport: Shairport 1.x, the program HiBy's is built from, with its "ot"
+# output (shairport/audio_ot.c) sending the audio and the track's names to the
+# player. Linked against the OpenSSL above; mDNS by its own tinysvcmdns.
+# Started by /usr/bin/shairport_on.sh as `shairport -a <name> -o ot -M /tmp
+# -b <fill>`.
+# ---------------------------------------------------------------------------
+step "Shairport 1.x (shairport)"
+fresh shairport
+patch -p1 --no-backup-if-mismatch < "$HERE/shairport/sonix-ot.patch"
+cp "$HERE/shairport/audio_ot.c" "$HERE/shairport/ot.h" .
+printf '// written by build.sh\n#define CONFIG_HAVE_GETOPT_H\n#define CONFIG_SONIX\n' > config.h
+echo '"1.0-sonix"' > version.h
+"$CC" -Os -Wall -include config.h -I. -I"$WORK/build/openssl/include" \
+	shairport.c daemon.c rtsp.c mdns.c mdns_external.c mdns_tinysvcmdns.c common.c rtp.c metadata.c \
+	player.c alac.c audio.c audio_dummy.c audio_pipe.c tinysvcmdns.c audio_ot.c \
+	-o shairport -L"$WORK/build/openssl" -lcrypto -lm -lpthread $LIBCOMPAT $EXE_LDFLAGS
+$CROSS-strip -o "$OUT/usr/bin/shairport" shairport
+
+# ---------------------------------------------------------------------------
 step "checking against $ROOTFS"
 chmod 755 "$OUT"/usr/lib/* "$OUT"/usr/bin/*
 python3 "$HERE/abicheck.py" "$ROOTFS" "$OUT/usr/lib" "$OUT"/usr/lib/* "$OUT"/usr/bin/* \
-	"$ROOTFS/usr/bin/dmrd" "$ROOTFS/usr/sbin/wpa_supplicant" "$ROOTFS/usr/bin/adbd"
+	"$ROOTFS/usr/sbin/wpa_supplicant" "$ROOTFS/usr/bin/adbd"
 echo
 echo "BUILD_OK -> $OUT"

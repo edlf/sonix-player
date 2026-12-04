@@ -6,11 +6,13 @@
 // DLNA, done the way the original firmware does it, which here too is not what
 // one would expect.
 //
-// The player does not speak UPnP. /usr/bin/dmrd does: a gmediarender rebuilt by
-// HiBy that sits on the rootfs next to shairport, announces itself on the
-// network as a renderer and receives the phone's commands. The player is only
-// that process's audio output, and the two talk over two UNIX sockets, one per
-// direction:
+// The player does not speak UPnP. /usr/bin/dmrd does: a gmediarender that sits
+// on the rootfs next to shairport, announces itself on the network as a
+// renderer and receives the phone's commands. HiBy shipped a closed rebuild;
+// the one in the assets is gmediarender-resurrect with an output of its own
+// for this protocol (tools/system-libs/gmrender/output_sonix.c). The player
+// is only that process's audio output, and the two talk over two UNIX
+// sockets, one per direction:
 //
 //   phone --UPnP--> dmrd
 //                        |

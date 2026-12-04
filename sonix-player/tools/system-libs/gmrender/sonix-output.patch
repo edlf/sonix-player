@@ -1,0 +1,217 @@
+diff --git a/src/main.c b/src/main.c
+index b4ff1db..b622fff 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -84,6 +84,13 @@ static const gchar *output = NULL;
+ static const gchar *pid_file = NULL;
+ static const gchar *log_file = NULL;
+ static const gchar *mime_filter = NULL;
++#ifdef SONIX_READY_FILE
++// Where to say whether the renderer came up, for the program that started it:
++// "dlna_success_init" or "dlna_fail_init", as HiBy's dmrd did.
++static const gchar *ready_file = SONIX_READY_FILE;
++#else
++static const gchar *ready_file = NULL;
++#endif
+ 
+ /* Generic GMediaRender options */
+ static GOptionEntry option_entries[] = {
+@@ -109,6 +116,9 @@ static GOptionEntry option_entries[] = {
+ 	{ "mime-filter", 0, 0, G_OPTION_ARG_STRING, &mime_filter,
+ 	  "Filter the supported media types. "
+ 		"e.g. Audio only: '--mime-filter audio'. Disable FLAC: '--mime-filter -audio/x-flac'.", NULL },
++	{ "ready-file", 0, 0, G_OPTION_ARG_STRING, &ready_file,
++	  "File to write dlna_success_init or dlna_fail_init to once "
++	  "the renderer is up, or has failed to come up.", NULL },
+ 	{ "logfile", 0, 0, G_OPTION_ARG_STRING, &log_file,
+ 	  "Debug log filename. Use 'stdout' or 'stderr' to log to console.", NULL },
+ 	{ "list-outputs", 0, 0, G_OPTION_ARG_NONE, &show_outputs,
+@@ -199,6 +209,56 @@ static void log_variable_change(void *userdata, int var_num,
+ 		 variable_value, needs_newline ? "\n" : "");
+ }
+ 
++static void report_ready(int ok) {
++	if (ready_file == NULL || ready_file[0] == '\0') {
++		return;
++	}
++	FILE *f = fopen(ready_file, "w");
++	if (f == NULL) {
++		Log_error("main", "Cannot write %s", ready_file);
++		return;
++	}
++	fputs(ok ? "dlna_success_init\n" : "dlna_fail_init\n", f);
++	fclose(f);
++}
++
++#ifdef HAVE_SONIX
++// The same uuid on every device would make two players on one network one
++// renderer to a controller. Without --uuid, it comes from the MAC address of
++// the first network interface that has one, which does not change.
++static void default_uuid_from_mac(void) {
++	static const char *const interfaces[] = { "wlan0", "eth0", "usb0" };
++	static char derived[64];
++	if (strcmp(uuid, "GMediaRender-1_0-000-000-002") != 0) {
++		return;  // given on the command line
++	}
++	for (size_t i = 0; i < sizeof(interfaces) / sizeof(interfaces[0]); i++) {
++		char path[64], mac[32];
++		snprintf(path, sizeof(path), "/sys/class/net/%s/address", interfaces[i]);
++		FILE *f = fopen(path, "r");
++		if (f == NULL) {
++			continue;
++		}
++		int got = fscanf(f, "%31s", mac) == 1;
++		fclose(f);
++		if (!got || strcmp(mac, "00:00:00:00:00:00") == 0) {
++			continue;
++		}
++		char hex[13];
++		int n = 0;
++		for (const char *p = mac; *p && n < 12; p++) {
++			if (*p != ':') {
++				hex[n++] = *p;
++			}
++		}
++		hex[n] = '\0';
++		snprintf(derived, sizeof(derived), "5f6e6978-646d-7200-0000-%s", hex);
++		uuid = derived;
++		return;
++	}
++}
++#endif
++
+ static void init_logging(const char *log_file) {
+ 	char version[1024];
+ 	GetVersionInfo(version, sizeof(version));
+@@ -280,8 +340,13 @@ int main(int argc, char **argv)
+ 		fclose(pid_file_stream);
+ 	}
+ 
++#ifdef HAVE_SONIX
++	default_uuid_from_mac();
++#endif
++
+ 	upnp_renderer = upnp_renderer_descriptor(friendly_name, uuid, mime_filter);
+ 	if (upnp_renderer == NULL) {
++		report_ready(0);
+ 		return EXIT_FAILURE;
+ 	}
+ 
+@@ -289,6 +354,7 @@ int main(int argc, char **argv)
+ 	if (rc != 0) {
+ 		Log_error("main",
+ 			  "ERROR: Failed to initialize Output subsystem");
++		report_ready(0);
+ 		return EXIT_FAILURE;
+ 	}
+ 
+@@ -307,6 +373,7 @@ int main(int argc, char **argv)
+ 	device = upnp_device_init(upnp_renderer, interface_name, listen_port);
+ 	if (device == NULL) {
+ 		Log_error("main", "ERROR: Failed to initialize UPnP device");
++		report_ready(0);
+ 		return EXIT_FAILURE;
+ 	}
+ 
+@@ -334,6 +401,7 @@ int main(int argc, char **argv)
+ 		 friendly_name, uuid);
+ 	fprintf(stderr, "Ready for rendering ('%s'; uuid=%s).\n",
+ 		friendly_name, uuid);
++	report_ready(1);
+ 
+ 	output_loop();
+ 
+diff --git a/src/output.c b/src/output.c
+index 6e30585..38fddf1 100644
+--- a/src/output.c
++++ b/src/output.c
+@@ -40,12 +40,18 @@
+ #ifdef HAVE_GST
+ #include "output_gstreamer.h"
+ #endif
++#ifdef HAVE_SONIX
++#include "output_sonix.h"
++#endif
+ #include "output.h"
+ 
+ static struct output_module *modules[] = {
++#ifdef HAVE_SONIX
++	&sonix_output,
++#endif
+ #ifdef HAVE_GST
+ 	&gstreamer_output,
+-#else
++#elif !defined(HAVE_SONIX)
+ 	// this will be a runtime error, but there is not much point
+ 	// in waiting till then.
+ #error "No output configured. You need to ./configure --with-gstreamer"
+@@ -152,6 +158,16 @@ void output_set_uri(const char *uri, output_update_meta_cb_t meta_cb) {
+ 		output_module->set_uri(uri, meta_cb);
+ 	}
+ }
++void output_set_meta(const char *didl) {
++	if (output_module && output_module->set_meta) {
++		output_module->set_meta(didl);
++	}
++}
++void output_set_next_meta(const char *didl) {
++	if (output_module && output_module->set_next_meta) {
++		output_module->set_next_meta(didl);
++	}
++}
+ void output_set_next_uri(const char *uri) {
+ 	if (output_module && output_module->set_next_uri) {
+ 		output_module->set_next_uri(uri);
+diff --git a/src/output.h b/src/output.h
+index 9230752..acc7107 100644
+--- a/src/output.h
++++ b/src/output.h
+@@ -47,6 +47,8 @@ int output_loop(void);
+ 
+ void output_set_uri(const char *uri, output_update_meta_cb_t meta_info);
+ void output_set_next_uri(const char *uri);
++void output_set_meta(const char *didl);
++void output_set_next_meta(const char *didl);
+ 
+ int output_play(output_transition_cb_t done_callback);
+ int output_stop(void);
+diff --git a/src/output_module.h b/src/output_module.h
+index d3faa9d..5f0a3d3 100644
+--- a/src/output_module.h
++++ b/src/output_module.h
+@@ -35,6 +35,10 @@ struct output_module {
+ 	int (*init)(void);
+ 	void (*set_uri)(const char *uri, output_update_meta_cb_t meta_info);
+ 	void (*set_next_uri)(const char *uri);
++	// The DIDL-Lite that came with the URI (may be NULL). Optional; called
++	// before set_uri / set_next_uri for the same item.
++	void (*set_meta)(const char *didl);
++	void (*set_next_meta)(const char *didl);
+ 	int (*play)(output_transition_cb_t transition_callback);
+ 	int (*stop)(void);
+ 	int (*pause)(void);
+diff --git a/src/upnp_transport.c b/src/upnp_transport.c
+index 558ff5e..bd0f43a 100644
+--- a/src/upnp_transport.c
++++ b/src/upnp_transport.c
+@@ -574,6 +574,7 @@ static int set_avtransport_uri(struct action_event *event)
+ 		replace_current_uri_and_meta(uri, meta);
+ 	}
+ 
++	output_set_meta(meta);
+ 	output_set_uri(uri, (requires_meta_update
+ 			     ? update_meta_from_stream
+ 			     : NULL));
+@@ -596,10 +597,11 @@ static int set_next_avtransport_uri(struct action_event *event)
+ 	int rc = 0;
+ 	service_lock();
+ 
++	const char *next_uri_meta = upnp_get_string(event, "NextURIMetaData");
++	output_set_next_meta(next_uri_meta);
+ 	output_set_next_uri(next_uri);
+ 	replace_var(TRANSPORT_VAR_NEXT_AV_URI, next_uri);
+ 
+-	const char *next_uri_meta = upnp_get_string(event, "NextURIMetaData");
+ 	if (next_uri_meta == NULL) {
+ 		rc = -1;
+ 	} else {
