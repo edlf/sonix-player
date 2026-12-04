@@ -5,9 +5,9 @@ WPA_CONF_DEFAULT=/etc/wpa_supplicant_default.conf
 WPA_CONF=/data/wpa_supplicant.conf
 HOSTNAME_FILE="/usr/resource/hostname"
 
-# On an R1 with the AIC8800 (r1_wireless_select.sh), HiBy's sys_server, which
-# runs this script, looks for /run/aic_wifi_ready, as the stock script leaves
-# it once Wi-Fi is up. Already up, there is nothing to do, as there.
+# On an R1 with the AIC8800 (r1_wireless_select.sh), the stock script leaves
+# /run/aic_wifi_ready once Wi-Fi is up, and aic_radio.sh looks
+# for it. Already up, there is nothing to do, as there.
 AIC_GATE=/run/aic_combo_power_gate
 AIC_READY=/run/aic_wifi_ready
 if [ -f $AIC_GATE ]; then

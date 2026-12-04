@@ -155,6 +155,11 @@ STOCK_UI_DIRS=(usr/resource/litegui usr/resource/layout usr/resource/str usr/res
 #   lbh_server                   a closed AICSemi tool in the AIC firmware
 #                                folder; the driver reads only the firmware
 #                                and config files there
+#   sys_server, S50sys_server    HiBy's closed system daemon: Sonix Player
+#                                runs the Wi-Fi, DLNA and AirPlay scripts and
+#                                mounts the card itself. Its init script also
+#                                emptied /mnt with rm -rf, which nothing needs
+#   libwpa_client                linked only by sys_server
 #   usr/lib/...                  the stock player's codecs and libraries,
 #                                linked by nothing that is left (libpcrecpp,
 #                                PCRE's C++ wrapper, needs libstdc++ and goes
@@ -187,21 +192,22 @@ STOCK_UNUSED=(
 	usr/bin/aserver usr/bin/cmd_fb usr/bin/cmd_gpio
 	usr/bin/cmd_jpeg_display usr/lib/libhardware2.so usr/lib/libutils2.so
 	lib/firmware/aic8800d40_sdio_fw/lbh_server
+	usr/bin/sys_server etc/init.d/S50sys_server usr/lib/libwpa_client.so
 )
 
 # The stock debugging tools, removed only with --strip-debug-tools: about
 # 4.5 MB on each model. Checked against both models' images: nothing that
 # stays starts or links any of them -- not the init scripts, not the scripts
-# sys_server runs, not sys_server itself, not Sonix Player. A tool missing on
+# the stock bt_init runs, not Sonix Player. A tool missing on
 # one model is skipped there. Without them, debugging over adb has no strace
 # and no UBI or flash maintenance tools.
 #
 # Kept, although they look like debugging tools, because something uses them:
 #   btmon                        Sonix Player's Bluetooth log (btlog.c)
-#   hciconfig, hciattach,        the bt_* scripts sys_server runs (and the
-#   sdptool, bt_test, bt-media,  stock bt_init, which Sonix Player still
-#   rfkill, aic_radio.sh         copes with)
-#   bt-adapter, bt-device,       run by the R3 Pro II's sys_server
+#   hciconfig, hciattach,        the stock bt_init and the bt_* scripts,
+#   sdptool, bt_test, bt-media,  which Sonix Player still copes with, and
+#   rfkill, aic_radio.sh         wlbt-wifi (aic_radio.sh)
+#   bt-adapter, bt-device,       the stock Bluetooth scripts
 #   bt-agent, bluealsa-cli,
 #   dbus-send
 #   dbus-uuidgen                 S30dbus and Sonix Player

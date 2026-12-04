@@ -34,9 +34,10 @@
 // playback starts while it arrives (decode/growfile.c), so the right decoder,
 // the progress bar, the equalizer and seeking all work unchanged.
 //
-// dmrd is not started here but by sys_server, with "DLNA:TURN_ON:<name>": it
-// runs `ifconfig lo up` and `dmrd -f "<name>" &`, then watches
-// /data/dlna_result.txt until "dlna_success_init" appears. The name is the one
+// dmrd is started here, the way HiBy's sys_server did it: `ifconfig lo up`,
+// `dmrd -f <name>`, then /data/dlna_result.txt is watched until dmrd writes
+// "dlna_success_init" there. Switching off sends it "exit", then SIGTERM if it
+// does not go. The name is the one
 // the device gives for itself, from /usr/resource/bt_name -- the same one
 // Bluetooth and AirPlay use.
 //
@@ -54,18 +55,17 @@
 #define DLNA_URL_MAX 1024
 #define DLNA_PATH_MAX 512
 
-// True when the firmware ships dmrd and the daemon that starts it.
+// True when the firmware ships dmrd.
 bool dlna_available(void);
 
-// Starts listening on the socket and asks sys_server to start dmrd (or stop
-// it). Returns immediately: the work runs on a thread, because sys_server runs
-// its scripts inside a blocking system() call.
+// Starts listening on the socket and starts dmrd (or stops it). Returns
+// immediately: the work runs on a thread, because dmrd takes a few seconds to
+// come up and to go.
 void dlna_set_enabled(bool on);
 bool dlna_get_enabled(void);
 
 // True once dmrd is actually up and the socket is being served. There is a gap
-// between the switch and this: sys_server queues the request and waits for dmrd
-// to report that it started.
+// between the switch and this, while dmrd starts and reports that it did.
 bool dlna_running(void);
 
 // The name the device appears under in the phone's list.

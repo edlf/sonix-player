@@ -17,11 +17,10 @@ typedef struct {
 
 	// Whether the player mounts the card itself.
 	//
-	// This has to be true on the device. Nothing in HiBy OS's boot sequence
-	// mounts the microSD: mdev has no mmcblk rule, and sys_server only mounts
-	// when something asks it to over its socket. The thing that asks is the
-	// stock hiby_player, which doubles as the hotplug manager -- so replacing
-	// it means taking over that job too, which is exactly what this does.
+	// This has to be true on the device. Nothing in the boot sequence mounts
+	// the microSD: mdev has no mmcblk rule, and in HiBy OS it was the stock
+	// hiby_player, through its sys_server daemon, that did. Sonix runs neither,
+	// so the player takes over that job, which is exactly what this does.
 	bool manage_mount;
 } storage_config_t;
 

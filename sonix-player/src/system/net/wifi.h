@@ -5,13 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The wifi radio, driven exactly the way the stock player drives it: every
-// change of state is a request to sys_server (WIFI:ON, WIFI:SCAN,
-// WIFI:SSID_CONNECT, ...), which runs wifi_on.sh and wpa_cli and leaves the
-// answers in /data/wifi_result.txt, /data/wifi_status.txt and
-// /data/wifi_network.txt, which are then read back. Where the daemon is not
-// there (host build, or a firmware without it) the same work is done by hand
-// with the scripts and wpa_cli, so nothing here is a dead end on a PC.
+// The wifi radio: wifi_on.sh and wifi_off.sh bring it up and down, and
+// everything else goes to wpa_supplicant through wpa_cli. That is what HiBy's
+// sys_server daemon did for the stock player; Sonix does it itself.
 //
 // Everything in this file is safe to call from the interface thread: the
 // blocking parts -- the scripts sleep whole seconds, wpa_cli forks -- run on

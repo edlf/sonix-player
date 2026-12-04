@@ -48,7 +48,6 @@
 #include "src/system/device/usb.h"
 #include "src/system/device/power.h"
 #include "src/system/device/screenshot.h"
-#include "src/system/device/sysserver.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/utils.h"
 
@@ -329,7 +328,7 @@ static const char *const SD_ROOT_CANDIDATES[] = {
 	"/usr/data/mnt/sd_0",
 };
 
-// The nodes sys_server and the stock player look for, most specific first: a
+// The nodes the stock firmware looked for, most specific first: a
 // card with a partition table shows up as mmcblk*p1, one formatted whole-disk
 // as mmcblk* itself.
 static const char *const SD_DEVICE_CANDIDATES[] = {
@@ -418,7 +417,7 @@ static bool force_unmount(const char *mount_point) {
 }
 
 // Reads which block device is mounted on `mount_point` out of /proc/mounts.
-// Needed when somebody else (a previous run, sys_server) did the mounting:
+// Needed when somebody else (a previous run, the boot scripts) did the mounting:
 // the USB mass-storage export must know the device even then. Returns false
 // when nothing is mounted there or the source isn't a /dev node.
 static bool device_mounted_on(const char *mount_point, char *out, size_t out_size) {
@@ -607,9 +606,9 @@ static int mount_ntfs_rw(const char *device, const char *mount_point) {
 	return -1;
 }
 
-// Last resort: mount the card with the mount(2) syscall directly. This can only
-// use filesystems built into the kernel -- if exFAT is handled by a userspace
-// helper on this firmware, only the sys_server path above will work.
+// Mounts the card with the mount(2) syscall, and ntfs-3g for NTFS. The
+// syscall reaches only filesystems built into the kernel, which on these
+// players include exFAT and FAT.
 static int mount_sd_directly(const char *device, const char *mount_point) {
 	// Cards come formatted every which way and the kernel does not guess, so
 	// the plausible types are tried in order of likelihood.
@@ -718,19 +717,9 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 
 	printf("storage: mounting %s on %s\n", device, mount_point);
 
-	// mount(2) first: no other process involved, no protocol to get wrong, and
-	// it either works or returns an errno. Anything that talks to another daemon
-	// is a bigger risk than it looks on a device where this process dying reboots
-	// the machine.
+	// mount(2), with ntfs-3g for NTFS: exFAT and FAT are in the kernel, so
+	// this covers every card the stock mount daemon did.
 	if (mount_sd_directly(device, mount_point) == 0) {
-		return mount_settled(mount_point);
-	}
-
-	// Only then HiBy OS's own mount daemon, which shells out to busybox
-	// `mount` and so can reach the exFAT/NTFS userspace helpers that the
-	// syscall cannot. SONIX_NO_SYSSERVER=1 skips it entirely.
-	if (sysserver_mount(device, mount_point) == 0 && is_mounted(mount_point)) {
-		printf("storage: mounted via sys_server (%d entries)\n", count_entries(mount_point));
 		return mount_settled(mount_point);
 	}
 
@@ -744,12 +733,8 @@ static void unmount_sd(storage_config_t *storage_cfg) {
 		return;
 	}
 
-	if (sysserver_umount(sd_root) == 0 && !is_mounted(sd_root)) {
-		return;
-	}
-	// The daemon's answer is not the last word -- it shells out to busybox
-	// umount, which fails just as quietly on EBUSY. Escalate until the mount
-	// point is genuinely free, or the next card cannot take its place.
+	// Escalates until the mount point is genuinely free, or the next card
+	// cannot take its place.
 	force_unmount(sd_root);
 }
 

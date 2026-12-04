@@ -21,26 +21,17 @@
 #include "src/system/core/config.h"
 #include "src/system/core/logging.h"
 #include "src/system/device/power.h"
-#include "src/system/device/sysserver.h"
+#include "src/system/core/runprog.h"
 #include "src/system/core/utils.h"
 
-// The interface. Both the stock scripts and sys_server hard-code it, so there
-// is nothing to discover.
+// The interface. The stock scripts hard-code it, so there is nothing to
+// discover.
 #define WIFI_IFACE "wlan0"
-
-// Where sys_server leaves what it read out of wpa_supplicant. These are the
-// stock player's paths, taken from the daemon's own strings.
-#define WIFI_RESULT_FILE "/data/wifi_result.txt"
-#define WIFI_STATUS_FILE "/data/wifi_status.txt"
-#define WIFI_NETWORK_FILE "/data/wifi_network.txt"
 
 #define WPA_CLI "wpa_cli"
 #define UDHCPC "udhcpc"
 #define WIFI_ON_SCRIPT "/usr/bin/wifi_on.sh"
 #define WIFI_OFF_SCRIPT "/usr/bin/wifi_off.sh"
-// How long sys_server is given to run them: see do_power().
-#define WIFI_ON_TIMEOUT_MS 20000
-#define WIFI_OFF_TIMEOUT_MS 10000
 
 // The name the device announces over DHCP, same as wifi_on.sh's default.
 #define WIFI_HOSTNAME "HiBy_Music"
@@ -256,19 +247,6 @@ static int wpa4(const char *a, const char *b, const char *c, const char *d, char
 // set_network is a successful run of a program that printed "FAIL". The reply
 // text is the only place the refusal appears, so it has to be read.
 static bool wpa_ok(const char *out) { return out && out[0] && strncmp(out, "FAIL", 4) != 0; }
-
-// Reads a whole small file into the buffer. True when something was read.
-static bool slurp(const char *path, char *buf, size_t size) {
-	buf[0] = '\0';
-	FILE *f = fopen(path, "rb");
-	if (!f) {
-		return false;
-	}
-	size_t got = fread(buf, 1, size - 1, f);
-	fclose(f);
-	buf[got] = '\0';
-	return got > 0;
-}
 
 static void sleep_ms(int ms) {
 	struct timespec ts = {.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000L};
@@ -487,33 +465,18 @@ static bool parse_network_line(char *line, char *ssid, size_t ssid_size, int *id
 }
 
 // ---------------------------------------------------------------------------
-// The readers. Each prefers the file sys_server wrote, which is the stock path
-// and works even where wpa_cli's control socket cannot be opened, and falls
-// back to wpa_cli when the file is missing or stale.
+// The readers: wpa_supplicant, through wpa_cli.
+//
+// HiBy's sys_server also left these in /data/wifi_result.txt, wifi_status.txt
+// and wifi_network.txt. Nothing writes them any more, and a player that ran
+// the stock firmware still has them, so they are not read.
 // ---------------------------------------------------------------------------
 
-static void read_scan_results(char *buf, size_t size) {
-	if (slurp(WIFI_RESULT_FILE, buf, size) && strchr(buf, '\t')) {
-		return;
-	}
-	wpa1("scan_results", buf, size);
-}
+static void read_scan_results(char *buf, size_t size) { wpa1("scan_results", buf, size); }
 
-static void read_saved_networks(char *buf, size_t size) {
-	if (slurp(WIFI_NETWORK_FILE, buf, size) && strchr(buf, '\t')) {
-		return;
-	}
-	wpa1("list_networks", buf, size);
-}
+static void read_saved_networks(char *buf, size_t size) { wpa1("list_networks", buf, size); }
 
-static void read_status(char *buf, size_t size) {
-	// sys_server rewrites the status file only when asked, so wpa_cli is the
-	// fresher of the two here and goes first.
-	if (wpa1("status", buf, size) == 0 && strstr(buf, "wpa_state=")) {
-		return;
-	}
-	slurp(WIFI_STATUS_FILE, buf, size);
-}
+static void read_status(char *buf, size_t size) { wpa1("status", buf, size); }
 
 // ---------------------------------------------------------------------------
 // worker: the jobs
@@ -542,45 +505,25 @@ static void set_op(wifi_op_t op, const char *ssid) {
 	pthread_mutex_unlock(&lock);
 }
 
-// Every operation goes through sys_server first; the direct wpa_cli path is the
-// fallback for a firmware, or a host build, without the daemon.
-static bool have_sysserver(void) {
-	static int cached = -1;
-	if (cached < 0) {
-		cached = sysserver_available() ? 1 : 0;
-	}
-	return cached == 1;
-}
-
+// Runs wifi_on.sh or wifi_off.sh and waits for the script itself, not for the
+// wpa_supplicant and udhcpc it leaves running. Its output goes to the log.
 static void run_script(const char *path) {
 	if (access(path, X_OK) != 0) {
+		fprintf(stderr, "wifi: %s is missing\n", path);
 		return;
 	}
-	char *argv[3] = {(char *)"sh", (char *)path, NULL};
-	run_argv(argv, NULL, 0);
+	const char *argv[] = {"sh", path, NULL};
+	uint32_t started = now_ms();
+	int rc = runprog_wait(argv);
+	printf("wifi: %s -> %d after %u ms\n", path, rc, (unsigned)(now_ms() - started));
 }
 
 static void do_power(bool on) {
-	char command[64];
-	char reply[128];
-
-	if (have_sysserver()) {
-		snprintf(command, sizeof(command), on ? "WIFI:ON:%s" : "WIFI:OFF:%s", WIFI_IFACE);
-		// The daemon answers once wifi_on.sh has finished, which is longer
-		// than the default two seconds: the driver loads the chip's firmware
-		// (on the R1's AIC8800, all of it when Bluetooth is off), and the
-		// script sleeps after wpa_supplicant. Giving up early would run the
-		// script a second time, here, on top of the daemon's.
-		if (sysserver_request_timeout(command, reply, sizeof(reply), on ? WIFI_ON_TIMEOUT_MS : WIFI_OFF_TIMEOUT_MS) == 0) {
-			// wifi_on.sh already sleeps inside the daemon, but the interface
-			// finishes coming up shortly after the reply.
-			sleep_ms(on ? 800 : 200);
-			return;
-		}
-	}
-
+	// wifi_on.sh returns once wpa_supplicant is started; the driver may still
+	// be loading the chip's firmware (all of it on the R1's AIC8800 when
+	// Bluetooth is off), and the interface finishes coming up shortly after.
 	run_script(on ? WIFI_ON_SCRIPT : WIFI_OFF_SCRIPT);
-	sleep_ms(on ? 1500 : 300);
+	sleep_ms(on ? 800 : 200);
 }
 
 // Reads the scan and the saved list, merges them, and publishes the result.
@@ -680,42 +623,15 @@ static void refresh_networks(void) {
 }
 
 static void do_scan(void) {
-	char reply[128];
-	char command[64];
-
-	if (have_sysserver()) {
-		snprintf(command, sizeof(command), "WIFI:SCAN:%s", WIFI_IFACE);
-		sysserver_request(command, reply, sizeof(reply));
-	} else {
-		wpa1("scan", NULL, 0);
-	}
-
+	wpa1("scan", NULL, 0);
 	sleep_ms(SCAN_SETTLE_MS);
-
-	// A second pass: sys_server dumps the results the moment it asks for the
-	// scan, so the first file is one sweep behind.
-	if (have_sysserver()) {
-		snprintf(command, sizeof(command), "WIFI:SCAN:%s", WIFI_IFACE);
-		sysserver_request(command, reply, sizeof(reply));
-		sleep_ms(300);
-	}
-
 	refresh_networks();
 }
 
 // The id wpa_supplicant knows this SSID under, or -1.
-//
-// This one asks wpa_cli and only falls back to the file sys_server wrote, which
-// is the opposite of what the list on screen does, and deliberately. The file
-// is rewritten only when a scan is asked for, so between two scans it can name
-// networks under numbers wpa_supplicant has since given to something else --
-// and unlike a row drawn one id out of date, "WIFI:CONNECT:wlan0 3" with a
-// stale 3 joins the wrong network or nothing at all.
 static int saved_network_id(const char *ssid) {
 	static char buf[4096];
-	if (!(wpa1("list_networks", buf, sizeof(buf)) == 0 && strchr(buf, '\t'))) {
-		read_saved_networks(buf, sizeof(buf));
-	}
+	read_saved_networks(buf, sizeof(buf));
 
 	char *save_line = NULL;
 	for (char *line = strtok_r(buf, "\n", &save_line); line; line = strtok_r(NULL, "\n", &save_line)) {
@@ -837,10 +753,8 @@ static bool set_psk(const char *id_text, const char *psk) {
 	return true;
 }
 
-// What the direct route managed. The three cases are not interchangeable: a
-// wpa_cli that is not there at all is a reason to try the daemon instead, while
-// a wpa_supplicant that answered FAIL has already given its verdict and asking
-// a second time through a worse road only repeats it.
+// What the direct route managed: joined, refused by wpa_supplicant, or no
+// wpa_cli to ask at all. The log says which.
 typedef enum {
 	DIRECT_OK,
 	DIRECT_REFUSED,		// wpa_supplicant said no
@@ -976,22 +890,6 @@ static void request_dhcp(void) {
 	run_argv(argv, NULL, 0);
 }
 
-// Whether a string can be handed to sys_server without a shell eating part of
-// it, or worse.
-//
-// The daemon builds its work as text and runs it through system(), so anything
-// the user typed lands in a shell: a network name containing a '#' after a
-// space is truncated at the comment, and the daemon's own parser splits on ':'.
-//
-// The characters below are the ones that would be swallowed or, in the case of
-// the first few, obeyed: a passphrase containing a semicolon and a command
-// would be a command, run as root. The direct route does not go near a shell
-// (see run_argv), which is why it is tried first and this test only guards the
-// fallback.
-static bool text_is_shell_safe(const char *text) {
-	return text[0] && strpbrk(text, ":;&|<>()$`\\\"'*?[]#~!\n\t") == NULL;
-}
-
 static void do_connect(const char *ssid, const char *psk) {
 	bool sent = false;
 	bool has_psk = psk && psk[0];
@@ -1016,48 +914,10 @@ static void do_connect(const char *ssid, const char *psk) {
 	printf("wifi: joining \"%s\" (%d characters, %s)\n", ssid, (int)strlen(ssid),
 		   has_psk ? "with a passphrase" : "open");
 
-	// wpa_cli first, sys_server second, which is the other way round from every
-	// other request in this file -- and deliberately.
-	//
-	// A connect is the only command that carries text the user typed. Every
-	// other one (WIFI:ON, WIFI:SCAN, WIFI:CONNECT by number) carries an
-	// interface name and an integer, so the daemon's habit of pasting its
-	// arguments into a shell cannot hurt them. Here it can, and the daemon
-	// answers OK to a command it has already mangled. The direct route speaks
-	// to wpa_cli through execv, with no shell anywhere and the quoting done
+	// To wpa_cli through execv, with no shell anywhere and the quoting done
 	// here, so a name with a #, a space or an accent survives it.
 	direct_result_t direct = connect_direct(ssid, psk);
 	sent = direct == DIRECT_OK;
-
-	if (direct == DIRECT_UNAVAILABLE && have_sysserver()) {
-		// No wpa_cli on this firmware. The daemon is what is left, and it gets
-		// only the names it can carry intact.
-		if (!text_is_shell_safe(ssid) || (has_psk && !text_is_shell_safe(psk))) {
-			printf("wifi: no wpa_cli, and sys_server cannot carry this name or passphrase intact\n");
-		} else {
-			char command[64 + WIFI_SSID_MAX + 128];
-			char reply[128];
-			int id = saved_network_id(ssid);
-
-			if (id >= 0 && !has_psk) {
-				snprintf(command, sizeof(command), "WIFI:CONNECT:%s %d", WIFI_IFACE, id);
-			} else {
-				snprintf(command, sizeof(command), "WIFI:SSID_CONNECT:%s:%s:%s", WIFI_IFACE, ssid,
-						 has_psk ? psk : "");
-			}
-			sent = sysserver_request(command, reply, sizeof(reply)) == 0;
-			printf("wifi: joining \"%s\" through sys_server -> %s\n", ssid, sent ? "accepted" : "refused");
-
-			// Accepted is not the same as understood. If wpa_supplicant now has
-			// no network under the name that was asked for, the daemon wrote
-			// down something else, and waiting for that to associate is waiting
-			// for nothing.
-			if (sent && saved_network_id(ssid) < 0) {
-				printf("wifi: sys_server stored the network under another name; not waiting for it\n");
-				sent = false;
-			}
-		}
-	}
 
 	if (!sent) {
 		// Nothing reached wpa_supplicant, so there is nothing to wait for.
@@ -1093,9 +953,8 @@ static void do_connect(const char *ssid, const char *psk) {
 //
 // Leaving a network or forgetting one is a request whose whole point is that
 // the connection goes away, and the status poll takes two seconds at best to
-// notice -- longer while the saved-network file sys_server wrote still carries
-// the CURRENT flag. The cache is local, so it is cleared here and the next poll
-// merely confirms it.
+// notice. The cache is local, so it is cleared here and the next poll merely
+// confirms it.
 static void forget_link_state(void) {
 	pthread_mutex_lock(&lock);
 	link_dropped = true;
@@ -1125,31 +984,6 @@ static bool is_current_network(const char *ssid) {
 }
 
 static void do_disconnect(void) {
-	if (have_sysserver()) {
-		char command[64];
-		char reply[128];
-		int id = -1;
-
-		pthread_mutex_lock(&lock);
-		for (int i = 0; i < g_network_count; i++) {
-			if (g_networks[i].current) {
-				id = g_networks[i].id;
-				break;
-			}
-		}
-		pthread_mutex_unlock(&lock);
-
-		if (id >= 0) {
-			snprintf(command, sizeof(command), "WIFI:DISCONNECT:%s %d", WIFI_IFACE, id);
-			if (sysserver_request(command, reply, sizeof(reply)) == 0) {
-				forget_link_state();
-				set_op(WIFI_OP_OK, NULL);
-				refresh_networks();
-				return;
-			}
-		}
-	}
-
 	wpa1("disconnect", NULL, 0);
 	forget_link_state();
 	set_op(WIFI_OP_OK, NULL);
@@ -1165,21 +999,11 @@ static void do_forget(const char *ssid) {
 
 	bool was_current = is_current_network(ssid);
 
-	bool done = false;
-	if (have_sysserver()) {
-		char command[64];
-		char reply[128];
-		snprintf(command, sizeof(command), "WIFI:REMOVE:%s %d", WIFI_IFACE, id);
-		done = sysserver_request(command, reply, sizeof(reply)) == 0;
-	}
-
-	if (!done) {
-		char id_text[16];
-		char out[128];
-		snprintf(id_text, sizeof(id_text), "%d", id);
-		done = wpa2("remove_network", id_text, out, sizeof(out)) == 0;
-		wpa1("save_config", out, sizeof(out));
-	}
+	char id_text[16];
+	char out[128];
+	snprintf(id_text, sizeof(id_text), "%d", id);
+	bool done = wpa2("remove_network", id_text, out, sizeof(out)) == 0;
+	wpa1("save_config", out, sizeof(out));
 
 	// Removing a network does not always bring the link down with it -- the
 	// association can outlive the entry that describes it -- and a player still

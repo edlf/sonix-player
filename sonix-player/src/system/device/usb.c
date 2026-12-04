@@ -18,7 +18,6 @@
 #include "src/system/library/library.h"
 #include "src/system/core/logging.h"
 #include "src/system/bluetooth/btlog.h"
-#include "src/system/device/sysserver.h"
 #include "src/system/audio/usbaudio.h"
 #include "src/system/core/utils.h"
 
@@ -710,14 +709,10 @@ static void storage_export(void) {
 	logging_suspend_for_usb();
 	btlog_card_release();
 
-	if (sysserver_available()) {
-		sysserver_umount(sd_mount);
-	} else {
-		char cmd[512];
-		snprintf(cmd, sizeof(cmd), "umount %s", sd_mount);
-		int urc = system(cmd);
-		(void)urc;
-	}
+	char umount_cmd[512];
+	snprintf(umount_cmd, sizeof(umount_cmd), "umount %s", sd_mount);
+	int umount_rc = system(umount_cmd);
+	(void)umount_rc;
 
 	// Handing the raw device to a PC while the card is still mounted here would
 	// corrupt the filesystem. If the first unmount did not take (a straggler
@@ -807,26 +802,18 @@ static void storage_restore(void) {
 	// firmware update.
 	if (mount_still_up()) {
 		fprintf(stderr, "usb: dropping the pre-export mount before reading the card again\n");
-		if (sysserver_available()) {
-			sysserver_umount(sd_mount);
-		}
-		if (mount_still_up()) {
-			char cmd[2 * sizeof(sd_mount) + 64];
-			snprintf(cmd, sizeof(cmd), "umount %s 2>/dev/null || umount -l %s", sd_mount, sd_mount);
-			int urc = system(cmd);
-			(void)urc;
-		}
+		char cmd[2 * sizeof(sd_mount) + 64];
+		snprintf(cmd, sizeof(cmd), "umount %s 2>/dev/null || umount -l %s", sd_mount, sd_mount);
+		int urc = system(cmd);
+		(void)urc;
 	}
 
 	// Mount it back, and check rather than hope: a remount that fails silently
-	// leaves the player with no card until a reboot. Try the daemon, then the
-	// syscall, then busybox, until the mount point actually reads.
+	// leaves the player with no card until a reboot. Try busybox until the mount
+	// point actually reads.
 	for (int attempt = 0; attempt < 6 && !mount_still_up(); attempt++) {
 		if (attempt) {
 			sleep(1);
-		}
-		if (sysserver_available() && sysserver_mount(sd_device, sd_mount) == 0) {
-			continue;
 		}
 		// The same order as at startup (mount_sd_directly in system.c): NTFS
 		// last, and ntfs-3g before the kernel's ntfs module, which mounts

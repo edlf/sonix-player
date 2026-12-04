@@ -226,8 +226,7 @@ static void refresh(void) {
 		return;
 	}
 
-	// On, but dmrd takes a moment: sys_server queues the request and waits for
-	// the renderer to report that it has started.
+	// On, but dmrd takes a few seconds to report that it has started.
 	if (!dlna_running()) {
 		lv_label_set_text(status_label, tr(DL_STARTING));
 		hide_receiver();

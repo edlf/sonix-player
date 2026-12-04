@@ -20,8 +20,7 @@
 //
 // The stock hiby_player literally calls system("cgic_enable") and
 // system("cgic_disable"), and every 15 seconds system("cgic_deamon") to put
-// the server back if it died. It sends nothing to sys_server: the radios go
-// through the daemon, this does not.
+// the server back if it died. It does not touch the radios.
 //
 // The one place this does not follow the script is the server's own config.
 // /etc/thttpd.conf says `cgipat=**.cgi`, so thttpd only treats a URL ending in

@@ -31,7 +31,6 @@
 #include "src/system/core/config.h"
 #include "src/system/core/logging.h"
 #include "src/system/device/power.h"
-#include "src/system/device/sysserver.h" // only for the notification socket now
 #include "src/system/remote/sonixlink_bt.h"
 #include "src/system/core/utils.h"
 
@@ -2908,20 +2907,6 @@ static void on_bus_change(void) {
 	post_job(&job);
 }
 
-// The firmware's patched bluetoothd also pushes "BT:CHANGE <mac> AudioSink
-// connected" at whoever holds /var/run/sys_client. Nothing is decided from it
-// any more -- bluealsa's PCM objects are the truth, and they arrive on the bus
-// -- but it is a free hint that something moved, so it is used as one.
-static void notification_cb(const char *message) {
-	if (strncmp(message, "BT:", 3) != 0) {
-		return;
-	}
-	if (strncmp(message, "BT:CHANGE ", 10) == 0 || strncmp(message, "BT:CODEC ", 9) == 0) {
-		job_t job = {.type = JOB_REFRESH};
-		post_job(&job);
-	}
-}
-
 // ---------------------------------------------------------------------------
 // worker
 // ---------------------------------------------------------------------------
@@ -3272,8 +3257,6 @@ void bluetooth_init(void) {
 	}
 	pthread_detach(worker);
 	worker_running = true;
-
-	sysserver_listen(notification_cb);
 
 	if (g_enabled && bluetooth_available()) {
 		job_t job = {.type = JOB_POWER, .arg_int = 1};

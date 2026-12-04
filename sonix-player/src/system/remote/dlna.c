@@ -20,7 +20,7 @@
 
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
-#include "src/system/device/sysserver.h"
+#include "src/system/core/runprog.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/lang.h"
 
@@ -30,12 +30,15 @@
 
 #define DMRD_BIN "/usr/bin/dmrd"
 
-// Where sys_server listens; it is what starts dmrd. See dlna_available().
-#define SYSSERVER_SOCKET_PATH "/var/run/sys_server"
+// Where dmrd says whether it came up: "dlna_success_init" or "dlna_fail_init".
+#define DMRD_RESULT_FILE "/data/dlna_result.txt"
+
+// How long dmrd is given to say so, and to end once asked to.
+#define DMRD_START_TIMEOUT_MS 15000
+#define DMRD_STOP_GRACE_MS 3000
 
 // The same file Bluetooth and AirPlay take their name from: one line,
-// "HiBy R3PROII". sys_server passes it to dmrd quoted, so unlike AirPlay the
-// spaces must be left as they are.
+// "HiBy R3PROII". It goes to dmrd as one argument, spaces and all.
 #define NAME_PATH RESOURCE_DIR "/bt_name"
 #define NAME_FALLBACK "HiBy Music"
 
@@ -122,12 +125,7 @@ unsigned dlna_serial(void) {
 	return s;
 }
 
-// Two access() calls, like airplay_available(), rather than
-// sysserver_available(): the page asks on every tick, and that would open a
-// connection to the daemon each time -- an unbounded connect() on the UI
-// thread. The socket existing is enough: sys_server starts dmrd, and without
-// sys_server the socket is not there.
-bool dlna_available(void) { return access(DMRD_BIN, X_OK) == 0 && access(SYSSERVER_SOCKET_PATH, F_OK) == 0; }
+bool dlna_available(void) { return access(DMRD_BIN, X_OK) == 0; }
 
 const char *dlna_name(void) {
 	static char name[80];
@@ -1096,6 +1094,76 @@ static bool ctl_thread_started;
 static bool desired_on;
 static bool actual_on;
 static bool service_up;
+// dmrd while it runs; started and ended on the control thread only.
+static pid_t dmrd_pid = -1;
+
+// Whether dmrd has written its verdict: 1 up, -1 failed, 0 not yet.
+static int dmrd_result(void) {
+	char line[64] = {0};
+	FILE *f = fopen(DMRD_RESULT_FILE, "r");
+	if (!f) {
+		return 0;
+	}
+	bool got = fgets(line, sizeof(line), f) != NULL;
+	fclose(f);
+	if (!got) {
+		return 0;
+	}
+	if (strstr(line, "dlna_success_init")) {
+		return 1;
+	}
+	return strstr(line, "dlna_fail_init") ? -1 : 0;
+}
+
+static void stop_dmrd(void) {
+	if (dmrd_pid > 0) {
+		runprog_stop(dmrd_pid, DMRD_STOP_GRACE_MS);
+		printf("dlna: dmrd %d ended\n", (int)dmrd_pid);
+		dmrd_pid = -1;
+	}
+}
+
+// Starts dmrd under the device's name and waits until it says it is up on
+// the network, as HiBy's sys_server did: loopback up first (dmrd's UPnP stack
+// binds to it), then `dmrd -f <name>`, then /data/dlna_result.txt.
+static bool start_dmrd(void) {
+	stop_dmrd();
+	// One left by another program (the stock firmware's daemon, or a player
+	// that did not stop it) would announce the same renderer twice.
+	const char *killall[] = {"killall", "-q", "dmrd", NULL};
+	runprog_wait(killall);
+
+	const char *lo_up[] = {"ifconfig", "lo", "up", NULL};
+	runprog_wait(lo_up);
+
+	unlink(DMRD_RESULT_FILE);
+	const char *argv[] = {DMRD_BIN, "-f", dlna_name(), NULL};
+	dmrd_pid = runprog_start(argv);
+	if (dmrd_pid < 0) {
+		return false;
+	}
+	printf("dlna: dmrd %d started as \"%s\"\n", (int)dmrd_pid, dlna_name());
+
+	for (int waited = 0; waited < DMRD_START_TIMEOUT_MS; waited += 100) {
+		int result = dmrd_result();
+		if (result > 0) {
+			printf("dlna: dmrd is up after %d ms\n", waited);
+			return true;
+		}
+		if (result < 0 || !runprog_running(dmrd_pid)) {
+			fprintf(stderr, "dlna: dmrd did not start (%s)\n", result < 0 ? "it reported a failure" : "it exited");
+			if (result >= 0) {
+				dmrd_pid = -1; // already collected
+			}
+			stop_dmrd();
+			return false;
+		}
+		usleep(100 * 1000);
+	}
+	fprintf(stderr, "dlna: dmrd said nothing in %d ms\n", DMRD_START_TIMEOUT_MS);
+	stop_dmrd();
+	return false;
+}
 
 static void service_start(void) {
 	server_stopping = false;
@@ -1109,7 +1177,7 @@ static void service_start(void) {
 	bump();
 	pthread_mutex_unlock(&state_lock);
 
-	// Listening before sys_server is told to start dmrd: dmrd is the side that
+	// Listening before dmrd starts: dmrd is the side that
 	// connects here, and a socket that does not exist yet means a renderer
 	// that announces itself on the network and then plays nothing.
 	listen_fd = make_server(STREAMER_SOCKET);
@@ -1121,23 +1189,7 @@ static void service_start(void) {
 	server_live = pthread_create(&server_thread, NULL, server_worker, NULL) == 0;
 	heartbeat_live = pthread_create(&heartbeat_thread, NULL, heartbeat_worker, NULL) == 0;
 
-	// The daemon runs `dmrd  -f "%s" &` through a shell, with those quotes real
-	// ones -- so a space or a '#' in the name is safe there, and only the four
-	// characters a shell still reads inside double quotes are not. A backtick
-	// would be a command substitution, running as root.
-	char wire[96];
-	if (sysserver_safe_quoted(dlna_name(), wire, sizeof(wire))) {
-		printf("dlna: the name has characters the daemon shell would read; using \"%s\"\n", wire);
-	}
-
-	char command[160];
-	snprintf(command, sizeof(command), "DLNA:TURN_ON:%s", wire);
-
-	char answer[64] = {0};
-	int rc = sysserver_request_timeout(command, answer, sizeof(answer), 15000);
-	printf("dlna: '%s' -> %s\n", command, answer[0] ? answer : "(no answer)");
-
-	if (rc != 0) {
+	if (!start_dmrd()) {
 		set_error(tr("dlna_start_failed"));
 		return;
 	}
@@ -1152,12 +1204,10 @@ static void service_stop(void) {
 	pthread_mutex_unlock(&ctl_lock);
 
 	if (up) {
-		// Say goodbye to dmrd first: "exit" is the clean way, and the killall
-		// sys_server does right after is the safety net.
+		// Say goodbye to dmrd first: "exit" is the clean way, and SIGTERM
+		// after the grace period the safety net.
 		control_send("exit");
-		char answer[64] = {0};
-		sysserver_request("DLNA:TURN_OFF", answer, sizeof(answer));
-		printf("dlna: turn off -> %s\n", answer[0] ? answer : "(no answer)");
+		stop_dmrd();
 		pthread_mutex_lock(&ctl_lock);
 		service_up = false;
 		pthread_mutex_unlock(&ctl_lock);
