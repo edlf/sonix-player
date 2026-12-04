@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# wlbt-wifi up|down -- Wi-Fi with bcm_wlbt_power and brcmfmac.
+# wlbt-wifi up|down -- Wi-Fi with bcm_wlbt_power and brcmfmac, or, on an R1
+# with the AIC8800 chip (r1_wireless_select.sh), with aic8800_fdrv.
 #
 #   up    powers the chip, points the firmware loader at the stock blob for
 #         the module maker, loads brcmfmac and waits for the interface; then
@@ -8,7 +9,12 @@
 #         that script is there
 #   down  takes the interface down, unloads brcmfmac and powers the chip down
 #
-# Exits 0 without doing anything where bcm_wlbt_power is not loaded, so the
+# On the AIC chip, aic8800_bsp (loaded at boot) powers the chip: up loads
+# aic8800_fdrv and has the stock S52wifi_aic_init_config give wlan0 its MAC,
+# down unloads it. The chip stays powered for as long as Bluetooth uses it.
+# The stock /usr/bin/aic_radio.sh does both, under its lock.
+#
+# Exits 0 without doing anything where neither driver is loaded, so the
 # stock wifi_on.sh and wifi_off.sh can call it unconditionally.
 
 RADIO=/sys/devices/platform/bcm_wlbt_power
@@ -26,7 +32,40 @@ case "$SCAN_ASSOC_TIME" in
 esac
 MAC_SCRIPT=/etc/init.d/S43wifi_bcm_init_config
 
-[ -e $RADIO/wifi_power ] || exit 0
+AIC_RADIO=/usr/bin/aic_radio.sh
+
+aic_up() {
+	. $AIC_RADIO || return 1
+	aic_radio_lock || return 1
+	aic_wifi_load
+}
+
+aic_down() {
+	. $AIC_RADIO || return 1
+	aic_radio_lock || return 1
+	aic_wifi_unload
+}
+
+if [ ! -e $RADIO/wifi_power ]; then
+	[ -d /sys/module/aic8800_bsp ] && [ -f $AIC_RADIO ] || exit 0
+	case "$1" in
+	up)
+		if ! aic_up; then
+			echo "wlbt-wifi: Wi-Fi did not come up" >&2
+			aic_down
+			exit 1
+		fi
+		;;
+	down)
+		aic_down
+		;;
+	*)
+		echo "usage: $0 up|down" >&2
+		exit 2
+		;;
+	esac
+	exit $?
+fi
 
 wifi_down() {
 	[ -e /sys/class/net/$IFACE ] && ifconfig $IFACE down

@@ -5,6 +5,11 @@
 
 #!/bin/sh
 
+# The R1's AIC8800 gets its MAC from S52wifi_aic_init_config instead.
+if [ -r /run/r1_wireless_type ] && [ "$(cat /run/r1_wireless_type)" != "bcm" ]; then
+	exit 0
+fi
+
 # 获取mac地址函数
 getmac() {
     # 从usr/data/macaddr.txt中获取

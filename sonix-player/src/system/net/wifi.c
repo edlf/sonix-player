@@ -38,6 +38,9 @@
 #define UDHCPC "udhcpc"
 #define WIFI_ON_SCRIPT "/usr/bin/wifi_on.sh"
 #define WIFI_OFF_SCRIPT "/usr/bin/wifi_off.sh"
+// How long sys_server is given to run them: see do_power().
+#define WIFI_ON_TIMEOUT_MS 20000
+#define WIFI_OFF_TIMEOUT_MS 10000
 
 // The name the device announces over DHCP, same as wifi_on.sh's default.
 #define WIFI_HOSTNAME "HiBy_Music"
@@ -279,11 +282,15 @@ static uint32_t now_ms(void) {
 }
 
 // With bcm_wlbt_power (brcmfmac in place of cywdhd) wlan0 exists only while Wi-Fi
-// is on: wifi_on.sh powers the chip and loads the driver.
+// is on: wifi_on.sh powers the chip and loads the driver. The same goes for the
+// R1's AIC8800, where aic8800_bsp is loaded at boot and aic8800_fdrv only with
+// Wi-Fi on.
 #define WIFI_RADIO_POWER "/sys/devices/platform/bcm_wlbt_power/wifi_power"
+#define WIFI_AIC_BSP "/sys/module/aic8800_bsp"
 
 bool wifi_available(void) {
-	return access("/sys/class/net/" WIFI_IFACE, F_OK) == 0 || access(WIFI_RADIO_POWER, F_OK) == 0;
+	return access("/sys/class/net/" WIFI_IFACE, F_OK) == 0 || access(WIFI_RADIO_POWER, F_OK) == 0 ||
+		   access(WIFI_AIC_BSP, F_OK) == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -559,7 +566,12 @@ static void do_power(bool on) {
 
 	if (have_sysserver()) {
 		snprintf(command, sizeof(command), on ? "WIFI:ON:%s" : "WIFI:OFF:%s", WIFI_IFACE);
-		if (sysserver_request(command, reply, sizeof(reply)) == 0) {
+		// The daemon answers once wifi_on.sh has finished, which is longer
+		// than the default two seconds: the driver loads the chip's firmware
+		// (on the R1's AIC8800, all of it when Bluetooth is off), and the
+		// script sleeps after wpa_supplicant. Giving up early would run the
+		// script a second time, here, on top of the daemon's.
+		if (sysserver_request_timeout(command, reply, sizeof(reply), on ? WIFI_ON_TIMEOUT_MS : WIFI_OFF_TIMEOUT_MS) == 0) {
 			// wifi_on.sh already sleeps inside the daemon, but the interface
 			// finishes coming up shortly after the reply.
 			sleep_ms(on ? 800 : 200);
