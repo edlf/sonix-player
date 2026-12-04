@@ -3,6 +3,7 @@
 
 #include "logging.h"
 
+#include <sys/mount.h>
 #include <sys/klog.h>
 
 #include <dirent.h>
@@ -1238,6 +1239,13 @@ static bool report_kept(const char *path, bool always) {
 
 static void report_kept_kernel_log(void) {
 	bool found = false;
+
+	// Nothing on the stock systems mounts pstore, so it is done here. Where
+	// the kernel has no pstore there is no /sys/fs/pstore and this fails, as
+	// it does with EBUSY once it is mounted already: either way, harmless.
+#ifndef HOST_BUILD
+	mount("pstore", "/sys/fs/pstore", "pstore", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+#endif
 
 	DIR *dir = opendir("/sys/fs/pstore");
 	if (dir) {
