@@ -5,6 +5,8 @@ HOST_BIN = sonix_player_host
 TARGET_BIN = sonix_player
 # Built from launcher/, see "sonix_launch" below.
 LAUNCH_BIN = sonix_launch
+# Built from logo/, see "sonix_logo" below.
+LOGO_BIN = sonix_logo
 
 # The unstripped copy of the target binary, kept beside the stripped one.
 #
@@ -273,7 +275,7 @@ build_host/lvgl/%.o: $(LVGL_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -c $< -o $@
 
-target: $(TARGET_BIN) $(LAUNCH_BIN) compile_commands.json
+target: $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json
 
 $(TARGET_BIN): $(TARGET_OBJS)
 	$(TARGET_LD) -o $@ $(TARGET_OBJS) $(TARGET_LDFLAGS)
@@ -299,6 +301,25 @@ $(LAUNCH_BIN): launcher/sonix_launch.c $(CROSS_CC)
 	$(CROSS_CC) $(LAUNCH_CFLAGS) -o $@ $<
 	@if [ -x "$(CROSS_STRIP)" ]; then $(CROSS_STRIP) $@; fi
 	@echo "sonix_launch: $$(wc -c < $@) bytes"
+
+# ---------------------------------------------------------------------------
+# sonix_logo
+#
+# Draws the boot logo for S11jpeg_display_shell, and for the player when it
+# shows the logo itself (logo/sonix_logo.c). A small program of its own with
+# stb_image built in, linked against the device's glibc like the player and
+# held to the same check-abi. The packer takes it from next to itself.
+# ---------------------------------------------------------------------------
+
+LOGO_CFLAGS = -Os -Wall -Wextra -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -fdata-sections \
+			  -I. -include src/system/core/glibc_compat.h
+LOGO_LDFLAGS = -Wl,--gc-sections -lpthread
+
+$(LOGO_BIN): logo/sonix_logo.c src/system/image/stb_image.h $(CROSS_CC)
+	$(CROSS_CC) $(LOGO_CFLAGS) -o $@ $< $(LOGO_LDFLAGS)
+	@if [ -x "$(CROSS_STRIP)" ]; then $(CROSS_STRIP) $@; fi
+	@$(MAKE) --no-print-directory check-abi ABI_BIN=$(LOGO_BIN) ABI_DELETE=$(LOGO_BIN)
+	@echo "sonix_logo: $$(wc -c < $@) bytes"
 
 # ---------------------------------------------------------------------------
 # Splitting the link output in two
@@ -344,13 +365,18 @@ CROSS_READELF ?= $(ROCKBOX_TOOLCHAIN_DIR)/bin/mipsel-rockbox-linux-gnu-readelf
 DEVICE_GLIBC_MAJOR = 2
 DEVICE_GLIBC_MINOR = 22
 
+# The binary checked, and what goes with it when it fails: the player by
+# default, sonix_logo when its rule passes ABI_BIN.
+ABI_BIN ?= $(TARGET_BIN)
+ABI_DELETE ?= $(TARGET_BIN) $(TARGET_DEBUG_BIN)
+
 .PHONY: check-abi
 check-abi:
 	@if [ ! -x "$(CROSS_READELF)" ]; then \
 		echo "check-abi: $(CROSS_READELF) is not there, check skipped"; \
 		exit 0; \
 	fi; \
-	bad=$$($(CROSS_READELF) --dyn-syms -W $(TARGET_BIN) 2>/dev/null \
+	bad=$$($(CROSS_READELF) --dyn-syms -W $(ABI_BIN) 2>/dev/null \
 		| awk '{ for (i = 1; i <= NF; i++) if (match($$i, /@GLIBC_[0-9.]+$$/)) { \
 			ver = substr($$i, RSTART + 7); n = split(ver, v, "."); \
 			if (v[1] > $(DEVICE_GLIBC_MAJOR) || (v[1] == $(DEVICE_GLIBC_MAJOR) && v[2] > $(DEVICE_GLIBC_MINOR))) print "  " $$i; \
@@ -364,7 +390,7 @@ check-abi:
 		echo "*** As it stands the binary DOES NOT START, and the device boot loops."; \
 		echo "*** Add a .symver in src/system/core/glibc_compat.h, which explains how."; \
 		echo ""; \
-		rm -f $(TARGET_BIN) $(TARGET_DEBUG_BIN); \
+		rm -f $(ABI_DELETE); \
 		exit 1; \
 	fi; \
 	echo "check-abi: no symbol beyond glibc $(DEVICE_GLIBC_MAJOR).$(DEVICE_GLIBC_MINOR)."
@@ -397,7 +423,7 @@ compile_commands.json:
 	@python3 generate_compile_commands.py
 
 clean:
-	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) compile_commands.json compile_flags.txt
+	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json compile_flags.txt
 
 # The bundled libraries and their extracted sources. The downloaded tarballs stay.
 .PHONY: libs-clean

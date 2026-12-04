@@ -76,11 +76,11 @@ jpeg_display()
 			sleep 0.02
 			n=$((n - 1))
 		done
-		if [ -s $CUSTOM_LOGO ] && cmd_jpeg_display $CUSTOM_LOGO; then
+		if [ -s $CUSTOM_LOGO ] && sonix_logo $CUSTOM_LOGO; then
 			shown=1
 		fi
 	fi
-	[ $shown = 1 ] || cmd_jpeg_display $logo
+	[ $shown = 1 ] || sonix_logo $logo
 
 	# the R1's LG 35583 panel needs 100 ms before the backlight
 	sleep 0.1

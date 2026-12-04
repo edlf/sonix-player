@@ -27,7 +27,7 @@
 // What S11jpeg_display_shell shows, and with what.
 #define LOGO_DIR "/etc/boot-logo"
 #define STOCK_LOGO_FILE "/etc/logo.jpeg"
-#define JPEG_DISPLAY_BIN "/usr/bin/cmd_jpeg_display"
+#define JPEG_DISPLAY_BIN "/usr/bin/sonix_logo"
 
 // Pictures larger than this are refused rather than read into memory.
 #define SOURCE_MAX_BYTES (32L * 1024 * 1024)
