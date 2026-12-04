@@ -4,7 +4,7 @@
 # music player -- one per model, from one binary and one set of assets -- on
 # a root fs built from source (Buildroot, sonix-tree's build_rootfs.sh). The
 # stock firmware only contributes what is the device's own (STOCK_KEPT):
-# firmware files, kernel-module scripts, init scripts.
+# firmware files, kernel modules, the Wi-Fi transfer page.
 #
 # sonix-tree's pack_firmware.sh runs it, with everything in place. What it
 # needs sits next to it:
@@ -127,7 +127,6 @@ MERGED_SQUASHFS="$SCRIPT_DIR/rootfs_original.squashfs"
 
 # Paths inside the rootfs.
 STOCK_PLAYER="usr/bin/hiby_player"
-STOCK_LAUNCHER="usr/bin/hiby_player.sh"
 NEW_LAUNCHER="usr/bin/sonix_player.sh"
 INIT_SCRIPT="etc/init.d/S92_03_start_music_player"
 SYSTEM_INFO="usr/resource/sonix/components/system-info.json"
@@ -233,34 +232,15 @@ STOCK_UNUSED=(
 # with webcgi_names[] in src/system/net/webcgi.c.
 WEB_CGI_NAMES=(list sonix-list upload download create move delete)
 
-# With --base-rootfs (step 1b), what the stock firmware brings to that root fs:
-# the files that are this device's rather than any distribution's. Folders
-# are taken whole. Beyond this list step 1b also takes
-#   - every start script in etc/init.d the base has none of (HiBy's: the
-#     radios, the module drivers, the player, adb), except STOCK_INIT_REPLACED,
-#   - every script (not program) in bin, sbin, usr/bin and usr/sbin the base
-#     has none of (HiBy's: bt_init, wifi_on.sh, adbon...; the player runs
-#     several), and
-#   - the mount points and links at the top of / and /usr (data, usr/data,
-#     lib32...).
-# Stock programs and libraries never come along: the base has its own, built
-# from source, and the ones it has no equivalent of are listed at the end of
-# the step.
-STOCK_KEPT=(
-	lib/firmware module_driver
-	usr/resource usr/share/web
-	etc/init.d/adb etc/profile.d/env_setup.sh
-	etc/mass_storage_inserting.sh etc/mass_storage_removing.sh
-	etc/ota_info etc/logo.jpeg
-	etc/localtime
-)
-# etc/localtime: the stock one is a link to /usr/data/localtime, on the
-# writable data partition, so the time zone can be set on a read-only root;
-# the base's points into usr/share/zoneinfo, which STOCK_UNUSED removes.
-#
-# Stock start scripts the base has its own of: S20urandom (S01seedrng),
-# S30dbus (S30dbus-daemon).
-STOCK_INIT_REPLACED=(S20urandom S30dbus)
+# With --base-rootfs (step 1b), all the stock firmware brings to that root fs:
+# the files that are HiBy's and have no source -- the radios' and the DACs'
+# firmware, the kernel modules (the Wi-Fi drivers' among them, and the R3 Pro
+# II's sa_sound_hbc3000.ko, which step 4b reads), the Wi-Fi transfer page.
+# Folders are taken whole. Nothing else: the start scripts and the shell
+# scripts the player runs are the base's own (sonix-tree's
+# buildroot/board/hiby/rootfs-overlay) and the assets'; stock programs and
+# libraries are listed at the end of the step, not carried over.
+STOCK_KEPT=(lib/firmware module_driver usr/share/web)
 
 # The stock debugging tools, removed only with --strip-debug-tools: about
 # 4.5 MB on each model. Checked against both models' images: nothing that
@@ -358,31 +338,6 @@ sed_file() {
 	local expression="$1" file="$2"
 	sed -E "$expression" "$file" > "$file.packer.tmp"
 	mv "$file.packer.tmp" "$file"
-}
-
-# How many times a string appears in a file -- every occurrence, not the lines
-# that hold one. A single line can kill both hiby_player.sh and hiby_player,
-# and counting lines would report that as one.
-count_in() { tr -c '[:alnum:]_./' '\n' < "$2" | grep -c -- "$1" || true; }
-
-# Replaces every hiby_player with sonix_player, and proves it: the count before,
-# every resulting line printed, and a hard stop if anything survived.
-#
-# One substitution covers both spellings -- a reference to `hiby_player` becomes
-# `sonix_player`, and one to `hiby_player.sh` becomes `sonix_player.sh`, which
-# is the name the launcher has just been given.
-rename_player_in() {
-	local file="$1" label="$2"
-	local before
-	before="$(count_in "hiby_player" "$file")"
-
-	sed_file "s/hiby_player/sonix_player/g" "$file"
-
-	if grep -q "hiby_player" "$file"; then
-		die "$label still mentions hiby_player after the rewrite."
-	fi
-	say "    $label: $before occurrence(s) of hiby_player replaced"
-	grep -n "sonix_player" "$file" | sed 's/^/        /'
 }
 
 # Copies FS_data, the HBC3000's FPGA configuration, out of the stock
@@ -647,7 +602,7 @@ remove_stock_paths() {
 # Step 1b (see there). Runs inside build_one(), on its SQUASH_DIR, which holds
 # the stock root fs when it is called and the new one when it returns.
 use_base_rootfs() {
-	local stock="$WORK_DIR/stock-root" rel f name kept=0 left="" skip
+	local stock="$WORK_DIR/stock-root" rel f name kept=0 left=""
 
 	rm -rf "$stock"
 	mv "$SQUASH_DIR" "$stock"
@@ -668,34 +623,6 @@ use_base_rootfs() {
 		take "$rel"
 	done
 
-	for f in "$stock"/etc/init.d/*; do
-		name="$(basename "$f")"
-		[ -e "$SQUASH_DIR/etc/init.d/$name" ] && continue
-		skip=0
-		for rel in "${STOCK_INIT_REPLACED[@]}"; do
-			[ "$name" = "$rel" ] && skip=1
-		done
-		[ "$skip" = 1 ] || take "etc/init.d/$name"
-	done
-
-	for rel in bin sbin usr/bin usr/sbin; do
-		for f in "$stock/$rel"/*; do
-			[ -f "$f" ] && [ ! -L "$f" ] || continue
-			[ -e "$SQUASH_DIR/$rel/$(basename "$f")" ] && continue
-			head -c 4 "$f" | grep -q 'ELF' && continue
-			take "$rel/$(basename "$f")"
-		done
-	done
-
-	# Mount points and links (data -> usr/data, lib32...): empty folders and
-	# symlinks only. A stock folder with something in it is not a mount point.
-	for f in "$stock"/* "$stock"/usr/*; do
-		rel="${f#"$stock"/}"
-		[ -e "$SQUASH_DIR/$rel" ] || [ -L "$SQUASH_DIR/$rel" ] && continue
-		if [ -L "$f" ] || { [ -d "$f" ] && [ -z "$(ls -A "$f")" ]; }; then
-			take "$rel"
-		fi
-	done
 	say "    $kept paths taken from the stock firmware"
 
 	# What is left behind: stock programs and libraries the base has no file
@@ -757,8 +684,7 @@ build_one() {
 	# replaces, or the image ends up carrying both.
 	rm -f "$OTA_DIR/ota_md5_rootfs.squashfs."* "$OTA_DIR/rootfs."*
 
-	[ -f "$SQUASH_DIR/$STOCK_LAUNCHER" ] || die "the rootfs has no $STOCK_LAUNCHER: unexpected firmware."
-	[ -f "$SQUASH_DIR/$INIT_SCRIPT" ]    || die "the rootfs has no $INIT_SCRIPT: unexpected firmware."
+	[ -d "$SQUASH_DIR/module_driver" ] || die "the rootfs has no module_driver/: unexpected firmware."
 	say ""
 
 	# ==========================================================================
@@ -769,6 +695,7 @@ build_one() {
 	# stock one (STOCK_KEPT, above). Every step after this works on the result.
 	step "[$MODEL_NAME] the base: $(basename "$BASE_ROOTFS"), with the stock firmware's own files"
 	use_base_rootfs
+	[ -f "$SQUASH_DIR/$INIT_SCRIPT" ] || die "$(basename "$BASE_ROOTFS") has no $INIT_SCRIPT: not sonix-tree's root fs."
 	say ""
 
 	# ==========================================================================
@@ -790,24 +717,12 @@ build_one() {
 	say ""
 
 	# ==========================================================================
-	# 3. The launcher script
+	# 3. The launcher and the init script
 	# ==========================================================================
-	step "[$MODEL_NAME] renaming the launcher"
-
-	mv "$SQUASH_DIR/$STOCK_LAUNCHER" "$SQUASH_DIR/$NEW_LAUNCHER"
-	say "    $STOCK_LAUNCHER -> $NEW_LAUNCHER"
-	rename_player_in "$SQUASH_DIR/$NEW_LAUNCHER" "$NEW_LAUNCHER"
-	# The mode is set after the overlay, not here: the overlay may carry its own
-	# copy of this file and would bring its own mode with it. See step 6.
-	say ""
-
-	# ==========================================================================
-	# 4. The init script
-	# ==========================================================================
-	step "[$MODEL_NAME] updating $INIT_SCRIPT"
-
-	rename_player_in "$SQUASH_DIR/$INIT_SCRIPT" "$INIT_SCRIPT"
-	say ""
+	# The base's $INIT_SCRIPT starts $NEW_LAUNCHER, which the assets bring
+	# (step 5). Both are checked once the assets are in, in step 5b.
+	grep -q "$NEW_LAUNCHER" "$SQUASH_DIR/$INIT_SCRIPT" ||
+		die "$INIT_SCRIPT in the base does not start $NEW_LAUNCHER."
 
 	# ==========================================================================
 	# 4b. The HBC3000's configuration
@@ -931,7 +846,7 @@ build_one() {
 		( cd "$SQUASH_DIR" && xargs -0 sh -c 'for f; do [ -e "$f" ] && chmod go+rX "$f"; done; :' _ )
 	say "    everything the assets added is readable by all"
 
-	for rel in "$NEW_LAUNCHER" "$INIT_SCRIPT" usr/bin/bluealsa usr/bin/shairport_on.sh etc/init.d/S80_bt_init; do
+	for rel in "$NEW_LAUNCHER" "$INIT_SCRIPT" usr/bin/shairport_on.sh; do
 		if [ -f "$SQUASH_DIR/$rel" ]; then
 			chmod 755 "$SQUASH_DIR/$rel"
 			say "    $rel is 755"

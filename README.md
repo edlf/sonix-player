@@ -265,10 +265,11 @@ sonix-packer/
 ```
 
 The image's root fs is Buildroot's (`--base-rootfs`). From the stock firmware
-only what is the device's own comes across: its firmware files, its kernel
-module scripts, its start scripts and the stock interface resources it still
-needs (`STOCK_KEPT` in the script). It builds one image for each stock
-firmware it finds.
+only what is HiBy's and has no source comes across: the firmware files, the
+kernel modules and the Wi-Fi transfer page (`STOCK_KEPT` in the script). The
+start scripts and the shell scripts the player runs are the root fs's own
+(sonix-tree's `buildroot/board/hiby/rootfs-overlay`) and the assets'. It
+builds one image for each stock firmware it finds.
 
 Each model has a complete overlay of its own and nothing is shared.
 
@@ -382,22 +383,22 @@ It runs through without asking anything, once for each model:
 1. unpacks the `.upt`, joins the rootfs chunks and extracts the squashfs
 2. puts Buildroot's root fs in its place, with the stock firmware's own files
    on it (`STOCK_KEPT`)
-3. installs `usr/bin/sonix_player`, renames `hiby_player.sh` to
-   `sonix_player.sh` and rewrites the name inside it
-4. points `etc/init.d/S92_03_start_music_player` at the new launcher script
-5. for the R3 Pro II, copies the HBC3000's FPGA configuration out of the stock
+3. installs `usr/bin/sonix_player` and checks that the root fs's
+   `etc/init.d/S92_03_start_music_player` starts `usr/bin/sonix_player.sh`
+   (which the assets bring)
+4. for the R3 Pro II, copies the HBC3000's FPGA configuration out of the stock
    `sa_sound_hbc3000.ko` into `lib/firmware/hbc3000.fw`, where the open driver
    loads it from (it is HiBy's, so it is not in the assets); then copies
    `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch` and has
    the launcher script exec it, and takes out the stock modules the new kernel
    does not load
-6. deletes the stock interface's own resources - `litegui`, `layout`, `str`,
+5. deletes the stock interface's own resources - `litegui`, `layout`, `str`,
    `fonts` - and the stock files nothing uses
-7. checks the `device-name` in `system-info.json` and writes the build stamp
+6. checks the `device-name` in `system-info.json` and writes the build stamp
    into it
-8. repacks the squashfs, splits it into 512 KB chunks and rebuilds the md5
+7. repacks the squashfs, splits it into 512 KB chunks and rebuilds the md5
    chain the recovery kernel checks
-9. writes `r3proii.upt` or `r1.upt`
+8. writes `r3proii.upt` or `r1.upt`
 
 `kernel/xImage-<model>` replaces the stock kernel: it may not be bigger than
 the kernel partition, and its size and md5 go into `ota_update.in`.

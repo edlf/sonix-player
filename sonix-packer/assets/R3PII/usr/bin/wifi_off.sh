@@ -1,4 +1,6 @@
 #!/bin/sh
+#
+# wifi_off.sh -- Wi-Fi down, driver unloaded. Run by Sonix Player.
 
 INTERFACE=wlan0
 
