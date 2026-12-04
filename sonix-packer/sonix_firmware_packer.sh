@@ -233,14 +233,28 @@ STOCK_UNUSED=(
 WEB_CGI_NAMES=(list sonix-list upload download create move delete)
 
 # With --base-rootfs (step 1b), all the stock firmware brings to that root fs:
-# the files that are HiBy's and have no source -- the radios' and the DACs'
-# firmware, the kernel modules (the Wi-Fi drivers' among them, and the R3 Pro
-# II's sa_sound_hbc3000.ko, which step 4b reads), the Wi-Fi transfer page.
-# Folders are taken whole. Nothing else: the start scripts and the shell
-# scripts the player runs are the base's own (sonix-tree's
+# the files that are HiBy's and have no source -- the radios' firmware that
+# linux-firmware does not have, the kernel modules (the Wi-Fi drivers' among
+# them, and the R3 Pro II's sa_sound_hbc3000.ko, which step 4b reads), the
+# Wi-Fi transfer page. Folders are taken whole. Nothing else: the start scripts
+# and the shell scripts the player runs are the base's own (sonix-tree's
 # buildroot/board/hiby/rootfs-overlay) and the assets'; stock programs and
 # libraries are listed at the end of the step, not carried over.
-STOCK_KEPT=(lib/firmware module_driver usr/share/web)
+#
+# Not lib/firmware whole: the base brings its own there, the BCM43430 Wi-Fi
+# firmware from linux-firmware (lib/firmware/cypress), which does WPA3 where
+# HiBy's two blobs in wifi_bcm/ do not. Of wifi_bcm/ only the modules' nvram
+# files are HiBy's own; wlbt-wifi falls back to HiBy's blobs only on a root fs
+# without the Cypress one. A path the stock firmware does not have is skipped
+# (the R3 Pro II has no AIC8800 folder).
+STOCK_KEPT=(
+	lib/firmware/aic8800d40_sdio_fw
+	lib/firmware/bt_bcm
+	lib/firmware/wifi_bcm/nvram_ap6212a.txt
+	lib/firmware/wifi_bcm/nvram_azw372.txt
+	module_driver
+	usr/share/web
+)
 
 # The stock debugging tools, removed only with --strip-debug-tools: about
 # 4.5 MB on each model. Checked against both models' images: nothing that

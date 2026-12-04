@@ -758,23 +758,33 @@ static bool set_psk(const char *id_text, const char *psk) {
 	return true;
 }
 
-// Whether the driver lets wpa_supplicant do WPA3-Personal (SAE). wpa_supplicant
-// is built with it, but it only lists SAE among the key_mgmt capabilities when
-// the driver can carry it out: the R1's brcmfmac on 6.6 cannot (its BCM43430
-// firmware only does SAE in the host, through external auth, which 6.6 lacks).
-// Asked again on every join, since the answer belongs to the radio that is up.
-static bool driver_has_sae(void) {
-	char out[512];
-	if (wpa2("get_capability", "key_mgmt", out, sizeof(out)) != 0 || !wpa_ok(out)) {
-		return false;
-	}
+// Whether `text` holds `word` as a whole whitespace-separated token.
+static bool has_token(char *text, const char *word) {
 	char *save = NULL;
-	for (char *tok = strtok_r(out, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
-		if (strcmp(tok, "SAE") == 0) {
+	for (char *tok = strtok_r(text, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
+		if (strcmp(tok, word) == 0) {
 			return true;
 		}
 	}
 	return false;
+}
+
+// Whether the radio can do WPA3-Personal (SAE). Two ways, and wpa_supplicant
+// reports them in different places:
+//   - the supplicant runs SAE itself (a driver with its own SME, the AIC8800):
+//     SAE is among the key_mgmt capabilities;
+//   - the firmware runs it (brcmfmac with a firmware that has "sae"): the
+//     driver flag SAE_OFFLOAD_STA, and never SAE in key_mgmt, since a full-MAC
+//     driver's AKMs are not listed there.
+// The R1's stock BCM43430 firmware does neither (it only has "extsae", which
+// 6.6 cannot use). Asked again on every join: the answer belongs to the radio
+// that is up.
+static bool driver_has_sae(void) {
+	char out[512];
+	if (wpa2("get_capability", "key_mgmt", out, sizeof(out)) == 0 && wpa_ok(out) && has_token(out, "SAE")) {
+		return true;
+	}
+	return wpa1("driver_flags2", out, sizeof(out)) == 0 && wpa_ok(out) && has_token(out, "SAE_OFFLOAD_STA");
 }
 
 // What the last scan says this network offers: the old WPA(2) passphrase
