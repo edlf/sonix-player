@@ -27,6 +27,5 @@ sh leds_sgm31324_add.sh
 sh mp2731.sh
 sh sa_config.sh
 sh sa_earpods_adc.sh
-sh sau.sh
 sh soc_efuse.sh
 sh x1600_hiby_r3proii_sound_card.sh
