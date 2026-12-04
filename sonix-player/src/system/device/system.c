@@ -607,50 +607,105 @@ static int mount_ntfs_rw(const char *device, const char *mount_point) {
 	return -1;
 }
 
-// An exFAT card that was not unmounted cleanly, checked and repaired before
-// it is mounted.
+// An exFAT or FAT card that was not unmounted cleanly, checked and repaired
+// before it is mounted.
 //
-// The exFAT driver sets the volume's dirty flag when it mounts the card and
-// clears it on a clean unmount; a power cut, a hang or a reset in between
-// leaves it set. The driver only warns about it and mounts anyway, and a
-// directory left half-written then fails in ways that look like anything but
-// the card: SQLite cannot open the databases in .local while the file browser
-// and playback carry on as if nothing were wrong. fsck.exfat (exfatprogs)
-// repairs it and clears the flag. A clean card costs one 512-byte read.
-static bool exfat_volume_dirty(const char *device) {
+// The exFAT and vfat drivers set the volume's dirty flag when they mount the
+// card writable and clear it on a clean unmount; a power cut, a hang or a
+// reset in between leaves it set. The drivers only warn about it and mount
+// anyway, and a directory left half-written then fails in ways that look like
+// anything but the card: SQLite cannot open the databases in .local while the
+// file browser and playback carry on as if nothing were wrong. fsck.exfat
+// (exfatprogs) or fsck.fat (dosfstools) repairs it and clears the flag. A
+// clean card costs one 512-byte read.
+
+// exFAT: VolumeFlags, little-endian at offset 106, after the "EXFAT   " file
+// system name at offset 3; bit 1 is VolumeDirty.
+static bool exfat_volume_dirty(const unsigned char *boot) {
+	if (memcmp(boot + 3, "EXFAT   ", 8) != 0) {
+		return false; // not exFAT
+	}
+	unsigned flags = boot[106] | (unsigned)boot[107] << 8;
+	return (flags & 0x0002) != 0;
+}
+
+// FAT12/16/32: FAT_STATE_DIRTY (0x01) in the boot sector's state byte, which
+// follows the drive number in the extended BPB -- offset 37 on FAT12/16, 65
+// on FAT32 (whose 16-bit FAT size at offset 22 is 0) -- and is only that when
+// the extended boot signature (0x29, or the older 0x28) comes after it. The
+// BPB checks keep a partition table (a card formatted without a partition
+// table is read as the whole disk, so device may be one) and an exFAT boot
+// sector (zeros where the BPB would be) from passing for one.
+static bool fat_volume_dirty(const unsigned char *boot) {
+	unsigned bps = boot[11] | (unsigned)boot[12] << 8;
+	unsigned spc = boot[13];
+	unsigned reserved = boot[14] | (unsigned)boot[15] << 8;
+	unsigned fats = boot[16];
+	unsigned media = boot[21];
+	if ((bps != 512 && bps != 1024 && bps != 2048 && bps != 4096) || spc == 0 ||
+		(spc & (spc - 1)) != 0 || reserved == 0 || fats == 0 || fats > 2 ||
+		(media != 0xF0 && media < 0xF8)) {
+		return false; // not FAT
+	}
+	unsigned state = (boot[22] | boot[23]) == 0 ? 65 : 37;
+	if (boot[state + 1] != 0x29 && boot[state + 1] != 0x28) {
+		return false; // no extended BPB, so no state byte
+	}
+	return (boot[state] & 0x01) != 0;
+}
+
+// What repairs a card left dirty. `opt` answers every question, since nobody
+// is there to, and the alternative is a card the player cannot keep its
+// databases on.
+typedef struct {
+	const char *name;          // for the log
+	const char *helpers[2];    // where the fsck may be
+	const char *opt;
+	bool fat;                  // fsck.fat's exit status, not fsck.exfat's
+} card_fsck_t;
+
+static const card_fsck_t fsck_exfat = {"fsck.exfat", {"/usr/sbin/fsck.exfat", "/sbin/fsck.exfat"}, "-y", false};
+static const card_fsck_t fsck_fat = {"fsck.fat", {"/sbin/fsck.fat", "/usr/sbin/fsck.fat"}, "-a", true};
+
+// The repair device needs, or NULL for a clean card or a file system this
+// does not check.
+static const card_fsck_t *card_dirty(const char *device) {
 	int fd = open(device, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
-		return false;
+		return NULL;
 	}
 	unsigned char boot[512];
 	ssize_t got = pread(fd, boot, sizeof(boot), 0);
 	close(fd);
-	if (got != (ssize_t)sizeof(boot) || memcmp(boot + 3, "EXFAT   ", 8) != 0) {
-		return false; // not exFAT: nothing this check knows about
+	if (got != (ssize_t)sizeof(boot)) {
+		return NULL;
 	}
-	// VolumeFlags, little-endian at offset 106; bit 1 is VolumeDirty.
-	unsigned flags = boot[106] | (unsigned)boot[107] << 8;
-	return (flags & 0x0002) != 0;
+	if (exfat_volume_dirty(boot)) {
+		return &fsck_exfat;
+	}
+	if (fat_volume_dirty(boot)) {
+		return &fsck_fat;
+	}
+	return NULL;
 }
 
 static storage_check_cb_t check_cb;
 
 void storage_set_check_callback(storage_check_cb_t cb) { check_cb = cb; }
 
-static void check_dirty_exfat(const char *device) {
-	if (!exfat_volume_dirty(device)) {
+static void check_dirty_card(const char *device) {
+	const card_fsck_t *fsck = card_dirty(device);
+	if (!fsck) {
 		return;
 	}
-	static const char *const helpers[] = {"/usr/sbin/fsck.exfat", "/sbin/fsck.exfat"};
-	for (size_t i = 0; i < sizeof(helpers) / sizeof(helpers[0]); i++) {
-		if (access(helpers[i], X_OK) != 0) {
+	for (size_t i = 0; i < sizeof(fsck->helpers) / sizeof(fsck->helpers[0]); i++) {
+		const char *helper = fsck->helpers[i];
+		if (access(helper, X_OK) != 0) {
 			continue;
 		}
-		printf("storage: %s was not unmounted cleanly; checking it with %s\n", device, helpers[i]);
+		printf("storage: %s was not unmounted cleanly; checking it with %s\n", device, helper);
 		fflush(stdout);
-		// -y: nobody is there to answer, and the alternative is a card the
-		// player cannot keep its databases on.
-		const char *const argv[] = {helpers[i], "-y", device, NULL};
+		const char *const argv[] = {helper, fsck->opt, device, NULL};
 		if (check_cb) {
 			check_cb(true);
 		}
@@ -658,16 +713,28 @@ static void check_dirty_exfat(const char *device) {
 		if (check_cb) {
 			check_cb(false);
 		}
-		// fsck's exit codes: 0 clean, 1 errors corrected, 4 errors left,
-		// 8 the check itself failed.
-		if (status == 0 || status == 1) {
-			printf("storage: %s checked (%s)\n", device, status == 0 ? "no errors" : "errors corrected");
+		if (fsck->fat) {
+			// fsck.fat: 0 nothing changed, 1 repaired -- clearing the dirty
+			// bit is a change, so a dirty card nearly always gets 1 -- or
+			// stopped by an error it could not get past (its output says
+			// which), 2 usage.
+			if (status == 0 || status == 1) {
+				printf("storage: %s checked (%s)\n", device, status == 0 ? "no errors" : "repaired");
+			} else {
+				fprintf(stderr, "storage: checking %s ended with status %d; mounting it as it is\n", device, status);
+			}
 		} else {
-			fprintf(stderr, "storage: checking %s ended with status %d; mounting it as it is\n", device, status);
+			// fsck.exfat: 0 clean, 1 errors corrected, 4 errors left, 8 the
+			// check itself failed.
+			if (status == 0 || status == 1) {
+				printf("storage: %s checked (%s)\n", device, status == 0 ? "no errors" : "errors corrected");
+			} else {
+				fprintf(stderr, "storage: checking %s ended with status %d; mounting it as it is\n", device, status);
+			}
 		}
 		return;
 	}
-	fprintf(stderr, "storage: %s was not unmounted cleanly and there is no fsck.exfat to check it\n", device);
+	fprintf(stderr, "storage: %s was not unmounted cleanly and there is no %s to check it\n", device, fsck->name);
 }
 
 // Mounts the card with the mount(2) syscall, and ntfs-3g for NTFS. The
@@ -779,7 +846,7 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 
 	mkdir(mount_point, 0755); // in case the mount point doesn't exist
 
-	check_dirty_exfat(device);
+	check_dirty_card(device);
 
 	printf("storage: mounting %s on %s\n", device, mount_point);
 
