@@ -11,6 +11,9 @@
 #   sonix_player               the binary to install, the same one for both
 #   sonix_launch               waits for the player and reboots when it exits
 #                              (optional: without it the launcher's shell does)
+#   sonix_logo                 draws the boot logo, in place of the stock
+#                              cmd_jpeg_display (required: the boot logo
+#                              script and the player call it)
 #   kernel/xImage-R3PII        a kernel to install instead of the stock one
 #   kernel/xImage-R1           (optional, per model: without it the stock
 #                              kernel stays, untouched)
@@ -83,6 +86,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 
 PLAYER_BIN="$SCRIPT_DIR/sonix_player"
 LAUNCH_BIN="$SCRIPT_DIR/sonix_launch"
+LOGO_BIN="$SCRIPT_DIR/sonix_logo"
 
 # Kernels to install, one per model folder name: kernel/xImage-R3PII and so on.
 # Not under assets/, which is copied into the rootfs.
@@ -143,15 +147,23 @@ STOCK_UI_DIRS=(usr/resource/litegui usr/resource/layout usr/resource/str usr/res
 #                                asked only by the stock bluealsa, which
 #                                the assets replace with one that does not
 #                                ask; no init script loads it
+#   aserver, cmd_fb, cmd_gpio    closed test tools (HiBy's and Ingenic's)
+#   cmd_jpeg_display             Ingenic's boot logo program: sonix_logo
+#                                (5d, below) draws the logo instead
+#   libhardware2, libutils2      Ingenic's closed libraries, linked only by
+#                                cmd_jpeg_display, cmd_fb and cmd_gpio
+#   lbh_server                   a closed AICSemi tool in the AIC firmware
+#                                folder; the driver reads only the firmware
+#                                and config files there
 #   usr/lib/...                  the stock player's codecs and libraries,
 #                                linked by nothing that is left (libpcrecpp,
 #                                PCRE's C++ wrapper, needs libstdc++ and goes
 #                                with it)
 #
 # The debugging tools (strace, btmon, the bt-* and dbus-* tools...), obexd
-# and ntpd, and the R1's AIC8800 Wi-Fi files are unused too, but are kept on
-# purpose -- and so is libical, which obexd links. --strip-debug-tools takes
-# out the debugging tools (STOCK_DEBUG_TOOLS, below).
+# and ntpd are unused too, but are kept on purpose -- and so is libical,
+# which obexd links. --strip-debug-tools takes out the debugging tools
+# (STOCK_DEBUG_TOOLS, below).
 STOCK_UNUSED=(
 	etc/logo1.jpeg etc/logo2.jpeg
 	usr/share/zoneinfo
@@ -172,6 +184,9 @@ STOCK_UNUSED=(
 	'usr/lib/libjson-glib-1.0.so*' 'usr/lib/libevent*.so*'
 	'usr/lib/libpcrecpp.so*'
 	module_driver/sau.ko module_driver/sau.sh
+	usr/bin/aserver usr/bin/cmd_fb usr/bin/cmd_gpio
+	usr/bin/cmd_jpeg_display usr/lib/libhardware2.so usr/lib/libutils2.so
+	lib/firmware/aic8800d40_sdio_fw/lbh_server
 )
 
 # The stock debugging tools, removed only with --strip-debug-tools: about
@@ -439,6 +454,17 @@ if [ -f "$LAUNCH_BIN" ]; then
 else
 	warn "sonix_launch is not next to this script: the launcher keeps its shell for the whole session."
 fi
+
+# sonix_logo too: S11jpeg_display_shell and the player run it, and the stock
+# cmd_jpeg_display it replaces is taken out (STOCK_UNUSED), so without it there
+# is no boot logo.
+[ -f "$LOGO_BIN" ] || die "sonix_logo is not next to this script.
+	  Build it with \`make target\` (or \`make sonix_logo\`) in sonix-player."
+ELF_HEAD="$(od -An -tx1 -N20 "$LOGO_BIN" | tr -d ' \n')"
+[ "${ELF_HEAD:0:12}" = "7f454c460101" ] && [ "${ELF_HEAD:32:8}" = "02000800" ] ||
+	die "sonix_logo is not a 32-bit little-endian MIPS executable.
+	  Build it with \`make target\` (or \`make sonix_logo\`) in sonix-player."
+say "    logo:    sonix_logo, $(get_size "$LOGO_BIN") bytes"
 say ""
 
 # ==========================================================================
@@ -883,6 +909,18 @@ build_one() {
 		fi
 		say ""
 	fi
+
+	# ==========================================================================
+	# 5d. sonix_logo
+	# ==========================================================================
+	#
+	# The boot logo's program, which S11jpeg_display_shell (in the assets) and
+	# the player call by this name.
+	step "[$MODEL_NAME] installing the boot logo program"
+	cp -f "$LOGO_BIN" "$SQUASH_DIR/usr/bin/sonix_logo"
+	chmod 755 "$SQUASH_DIR/usr/bin/sonix_logo"
+	say "    usr/bin/sonix_logo installed (755)"
+	say ""
 
 	# ==========================================================================
 	# 6. The stock interface's resources
