@@ -19,7 +19,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/core/config.h"
 #include "src/system/core/utils.h"
-#include "src/system/device/sysserver.h"
+#include "src/system/core/runprog.h"
 
 // ---------------------------------------------------------------------------
 // The two sockets, and what the firmware puts on them
@@ -35,8 +35,7 @@
 //           1404, 1408 or 1412 bytes. shairport connects ONCE, in its init(),
 //           and never retries: if nobody is listening at that moment the audio
 //           is silently gone for the lifetime of the process. Hence the
-//           listeners here are created before sys_server is asked for
-//           anything.
+//           listeners here are created before shairport is started.
 //
 //   meta -> /var/run/airplay_meta_server
 //           AF_UNIX SOCK_STREAM, but one connect + one send + close PER
@@ -296,8 +295,7 @@ const char *airplay_name(void) {
 		fclose(f);
 	}
 
-	// The file ends in a newline, and a trailing space would survive the
-	// substitution below as a bare '%' at the end of the shell command.
+	// The file ends in a newline.
 	size_t len = strlen(name);
 	while (len > 0 && (unsigned char)name[len - 1] <= ' ') {
 		name[--len] = '\0';
@@ -309,29 +307,16 @@ const char *airplay_name(void) {
 	return name;
 }
 
-// sys_server builds its command line with sprintf and hands it to system()
-// unquoted -- `/usr/bin/shairport_on.sh HiBy R3PROII` would arrive as two
-// arguments and the device would advertise itself as "HiBy". The stock player
-// therefore sends the name with spaces replaced by '%', and shairport's own
-// -a handler turns them back into spaces before advertising. Neither end is
-// optional: sys_server does no substitution at all.
-//
-// The space is not the only character the shell eats. A '#' after a space
-// starts a comment, a '*' is expanded against the working directory, and a ';'
-// or a backtick ends the command and starts another one, run as root. What the
-// '%' trick does for the space, sysserver_safe_bare() does for the rest --
-// after the substitution, so the spaces are already gone by the time it looks.
+// The name goes to shairport_on.sh as one argument, with no shell in between
+// to split it. Its spaces are still sent as '%', the way HiBy's player sent
+// them: shairport's -a handler turns a '%' back into a space before
+// advertising, and that is the form this shairport has always been given.
 static void name_for_wire(char *out, size_t out_size) {
-	char spaced[128];
-	snprintf(spaced, sizeof(spaced), "%s", airplay_name());
-	for (char *p = spaced; *p; p++) {
+	snprintf(out, out_size, "%s", airplay_name());
+	for (char *p = out; *p; p++) {
 		if (*p == ' ') {
 			*p = '%';
 		}
-	}
-
-	if (sysserver_safe_bare(spaced, out, out_size)) {
-		printf("airplay: the name holds characters the daemon's shell would eat; advertising \"%s\"\n", out);
 	}
 }
 
@@ -800,7 +785,7 @@ static void *meta_worker(void *unused) {
 // starting and stopping the service
 //
 // All of this runs on the control thread, never on the interface thread:
-// sysserver_request() blocks, and shairport takes a moment to come and go.
+// the scripts are waited for, and shairport takes a moment to come and go.
 // ---------------------------------------------------------------------------
 
 static void service_start(void) {
@@ -809,7 +794,7 @@ static void service_start(void) {
 	stream_live = false;
 	stopping = false;
 
-	// Bound and listening BEFORE sys_server hears about it. shairport connects
+	// Bound and listening BEFORE shairport starts. shairport connects
 	// once in its init() and never tries again, so losing that race means an
 	// AirPlay session that pairs, plays, and is silent.
 	pcm_listen_fd = make_server(PCM_SOCKET);
@@ -837,12 +822,10 @@ static void service_start(void) {
 	char wire[96];
 	name_for_wire(wire, sizeof(wire));
 
-	char command[160];
-	snprintf(command, sizeof(command), "SHAIRPORT:TURN_ON:%s", wire);
-
-	char reply[64] = {0};
-	sysserver_request(command, reply, sizeof(reply));
-	printf("airplay: '%s' -> %s\n", command, reply[0] ? reply : "(no reply)");
+	// The script starts shairport in the background and returns.
+	const char *const argv[] = {"sh", SHAIRPORT_ON, wire, NULL};
+	int status = runprog_wait(argv);
+	printf("airplay: %s '%s' -> %d\n", SHAIRPORT_ON, wire, status);
 }
 
 static void service_stop(void) {
@@ -850,9 +833,9 @@ static void service_stop(void) {
 	// which shairport turns into a clean shutdown: its deinit sends
 	// AIRPLAY:SERVER_CLOSE and closes the audio socket, so by the time the
 	// threads are joined they have usually already noticed.
-	char reply[64] = {0};
-	sysserver_request("SHAIRPORT:TURN_OFF", reply, sizeof(reply));
-	printf("airplay: turn off -> %s\n", reply[0] ? reply : "(no reply)");
+	const char *const argv[] = {"sh", SHAIRPORT_OFF, NULL};
+	int status = runprog_wait(argv);
+	printf("airplay: %s -> %d\n", SHAIRPORT_OFF, status);
 
 	stopping = true;
 

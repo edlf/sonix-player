@@ -5,8 +5,7 @@
 
 // USB mass storage, the way the stock firmware does it.
 //
-// When a PC is attached, the stock player unmounts the card (through
-// sys_server, "MOUNT:UMOUNT:..."), builds a configfs gadget and hands the raw
+// When a PC is attached, the stock player unmounts the card, builds a configfs gadget and hands the raw
 // block device to the host with the firmware's own script,
 // /usr/bin/usb_dev_mass_storage.sh. On unplug it tears the gadget down and
 // remounts. This does exactly that -- the scripts and the daemon are already

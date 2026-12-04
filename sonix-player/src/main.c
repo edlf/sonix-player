@@ -903,8 +903,9 @@ static void terminate_handler(int sig, siginfo_t *info, void *context) {
 }
 
 static void install_signal_guards(void) {
-	// A closed socket or pipe must never be fatal: a failed sys_server
-	// handshake would otherwise be a boot loop.
+	// A closed socket or pipe must never be fatal: a daemon that drops a
+	// socket mid-write (wpa_supplicant, dmrd, bluealsa) would otherwise be a
+	// boot loop.
 	signal(SIGPIPE, SIG_IGN);
 
 	// A stack overflow raises SIGSEGV with no room left to run the handler in,
@@ -2010,12 +2011,11 @@ int main(int argc, char **argv) {
 	}
 #endif
 
-	// Nothing in HiBy OS mounts the microSD on its own: mdev has no rule for
-	// mmcblk, and sys_server -- the daemon that does the mounting -- only acts
-	// on requests over its socket. The stock hiby_player is what sends those
-	// requests, because it doubles as the hotplug manager. Replacing it means
-	// taking over that job, which is what manage_mount does; the player still
-	// stays out of the way if it finds the card already mounted.
+	// Nothing in the firmware mounts the microSD on its own: mdev has no rule
+	// for mmcblk. In HiBy OS the stock hiby_player asked its sys_server daemon
+	// to, as the hotplug manager. Sonix runs neither, so the player mounts it
+	// itself, which is what manage_mount does; it still stays out of the way
+	// if it finds the card already mounted.
 	storage_config_t storage_cfg = {
 		// Both NULL: the player probes the block devices and the mount-point
 		// names the stock firmware uses and reports what it found in the log.

@@ -180,7 +180,7 @@ The device's buttons are on the keyboard:
 | `SONIX_LANG_DIR` | the language directory, instead of the resource tree |
 | `SONIX_LOG` | write the log to a file |
 | `SONIX_BATTERY_CAPACITY`, `SONIX_BATTERY_STATUS` | two files to fake a battery |
-| `SONIX_NO_MOUNT`, `SONIX_NO_SYSSERVER` | leave the host's own system alone |
+| `SONIX_NO_MOUNT` | leave the host's own system alone |
 | `SONIX_GBDB_DIR` | where the Game Boy ROM databases are read from |
 | `SONIX_AIRPODS_FAKE` | a pair of AirPods to show without any Bluetooth: model, three battery levels and the noise mode |
 

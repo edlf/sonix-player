@@ -15,11 +15,9 @@
 //
 // So the shape is:
 //
-//   player --"SHAIRPORT:TURN_ON:<name>"--> sys_server
-//                                              |
-//                            system("/usr/bin/shairport_on.sh <name>")
-//                                              |
-//                          shairport -a <name> -o ot -M /tmp -b 160 &
+//   player --> /usr/bin/shairport_on.sh <name>
+//                        |
+//      shairport -a <name> -o ot -M /tmp -b 60 &
 //                                              |
 //     PCM  --> /var/run/airplay_socket_server --> player --> the DAC
 //     meta --> /var/run/airplay_meta_server   --> player --> the screen
@@ -38,9 +36,8 @@
 // sends -- and goes out through audio_external_*() in audio.c.
 //
 // The name is read from /usr/resource/bt_name ("HiBy R3PROII") with spaces
-// turned into '%', which shairport turns back into spaces. That is not
-// decoration: sys_server builds its command line with sprintf and passes it to
-// system(), so a name with a real space in it would arrive as two arguments.
+// turned into '%', which shairport turns back into spaces, as HiBy's player
+// sent it.
 
 #define AIRPLAY_TEXT_MAX 256
 
@@ -53,12 +50,12 @@ typedef struct {
 	char genre[AIRPLAY_TEXT_MAX];
 } airplay_state_t;
 
-// True when the firmware carries shairport and the daemon that starts it.
+// True when the firmware carries shairport and its two scripts.
 bool airplay_available(void);
 
-// Starts listening on both sockets and asks sys_server to bring shairport up.
-// Returns immediately; the sockets and the request happen on a worker, because
-// sys_server runs its scripts through a blocking system().
+// Starts listening on both sockets and brings shairport up. Returns
+// immediately; the sockets and the script run on a worker, because the script
+// is waited for.
 //
 // Local playback is paused for you, when and only when a sender actually
 // starts: switching the receiver on is not the same as using it, and there is
@@ -67,8 +64,8 @@ void airplay_set_enabled(bool on);
 bool airplay_get_enabled(void);
 
 // True once the sockets are up and shairport has been asked for. There is a
-// moment between the switch and this: sys_server queues the request and only
-// looks at its queue once a second, and starting the servers comes first.
+// moment between the switch and this: starting the servers comes first, then
+// the script.
 bool airplay_running(void);
 
 // What the receiver is doing right now. Safe to call from the interface thread;

@@ -14,7 +14,6 @@
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/remote/dlna.h"
-#include "src/system/device/sysserver.h"
 #include "src/system/device/system.h"
 
 #include <dirent.h>
@@ -91,17 +90,11 @@
 // unused.
 #ifndef HOST_BUILD
 
-// Unmount with the same fallback ladder as usb.c: the system daemon when it is
-// there, busybox when it is not. Failure is not an error, it only means
+// Unmount through busybox, as usb.c does. Failure is not an error, it only means
 // something still holds a file open, and the reboot handles it anyway.
 static void unmount_card(void) {
 	const char *root = storage_sd_root();
 	if (!root || !*root) {
-		return;
-	}
-
-	if (sysserver_available() && sysserver_umount(root) == 0) {
-		printf("factoryreset: card unmounted\n");
 		return;
 	}
 

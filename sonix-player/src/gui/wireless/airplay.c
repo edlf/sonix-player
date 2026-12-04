@@ -104,8 +104,7 @@ static void refresh(void) {
 		return;
 	}
 
-	// On, but shairport takes a moment: sys_server queues the request and only
-	// looks at its queue once a second. Until the receiver is really up there
+	// On, but shairport takes a moment to start. Until the receiver is really up there
 	// is nothing to go looking for on the phone.
 	if (!airplay_running()) {
 		lv_label_set_text(status_label, tr(AP_STARTING));
