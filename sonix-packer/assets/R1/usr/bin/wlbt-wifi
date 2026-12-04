@@ -20,6 +20,9 @@ RADIO=/sys/devices/platform/bcm_wlbt_power
 IFACE=${WLBT_IFACE:-wlan0}
 MODDIR=${WLBT_MODDIR:-/module_driver}
 FWSRC=${WLBT_FWSRC:-/lib/firmware/wifi_bcm}
+# The firmware from linux-firmware (sonix-tree's package/sonix-bcm43430-firmware),
+# for both modules: they are the same chip, BCM43430A1 / CYW43438.
+CYFW=${WLBT_CYFW:-/lib/firmware/cypress/cyfmac43430-sdio}
 FWDIR=/tmp/brcmfmac
 SCAN_ASSOC_TIME=${BRCMFMAC_SCAN_ASSOC_TIME:-20}
 case "$SCAN_ASSOC_TIME" in
@@ -80,16 +83,25 @@ wifi_down() {
 wifi_up() {
 	echo 1 > $RADIO/wifi_power || return 1
 
-	# The blob goes with the module maker, as HiBy's cywdhd chose it:
-	# AzureWave AW-NB372SM (chipvendor 0x81) or AP6212A. brcmfmac asks for
+	# The nvram goes with the module maker, as HiBy's cywdhd chose it:
+	# AzureWave AW-NB372SM (chipvendor 0x81) or AP6212A. So does HiBy's blob,
+	# which is used only when the root fs has no Cypress one: the Cypress
+	# firmware does WPA3 (SAE) in the chip, HiBy's do not. brcmfmac asks for
 	# brcm/brcmfmac43430-sdio.* in the firmware search path, which FWDIR is
 	# put in front of.
 	case "$(cat $RADIO/chipvendor)" in
-	0x81) fw=cyw43438-7.46.58.35.bin; nv=nvram_azw372.txt ;;
-	*)    fw=fw_bcm43438a1.bin;       nv=nvram_ap6212a.txt ;;
+	0x81) fw=$FWSRC/cyw43438-7.46.58.35.bin; nv=nvram_azw372.txt ;;
+	*)    fw=$FWSRC/fw_bcm43438a1.bin;       nv=nvram_ap6212a.txt ;;
 	esac
 	mkdir -p $FWDIR/brcm
-	ln -sf $FWSRC/$fw $FWDIR/brcm/brcmfmac43430-sdio.bin
+	rm -f $FWDIR/brcm/brcmfmac43430-sdio.clm_blob
+	if [ -f $CYFW.bin ]; then
+		fw=$CYFW.bin
+		# The channels per country. Without it brcmfmac warns that the
+		# device "may have limited channels available".
+		[ -f $CYFW.clm_blob ] && ln -sf $CYFW.clm_blob $FWDIR/brcm/brcmfmac43430-sdio.clm_blob
+	fi
+	ln -sf $fw $FWDIR/brcm/brcmfmac43430-sdio.bin
 	ln -sf $FWSRC/$nv $FWDIR/brcm/brcmfmac43430-sdio.txt
 	echo -n $FWDIR > /sys/module/firmware_class/parameters/path
 
