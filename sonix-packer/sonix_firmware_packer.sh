@@ -729,12 +729,22 @@ build_one() {
 	fi
 
 	# The stock Wi-Fi/Bluetooth driver goes once bcm_wlbt_power and brcmfmac
-	# have taken its place: only when the module list no longer loads it.
+	# have taken its place: only when the module list no longer loads it,
+	# directly or (R1) through r1_wireless_select.sh, which picks between the
+	# BCM and the AIC chip.
 	DRIVER_LIST="$SQUASH_DIR/module_driver/driver_default_init_script.sh"
+	WIRELESS_SELECT="$SQUASH_DIR/module_driver/r1_wireless_select.sh"
+	bcm_loader=
+	if grep -q '^sh bcm_wlbt_power\.sh' "$DRIVER_LIST" 2>/dev/null; then
+		bcm_loader="$DRIVER_LIST"
+	elif grep -q '^sh r1_wireless_select\.sh' "$DRIVER_LIST" 2>/dev/null &&
+		grep -q 'bcm_wlbt_power\.sh' "$WIRELESS_SELECT" 2>/dev/null &&
+		! grep -q 'cywdhd' "$WIRELESS_SELECT"; then
+		bcm_loader="$WIRELESS_SELECT"
+	fi
 	if [ -f "$ASSETS_DIR/$MODEL_DIR/module_driver/bcm_wlbt_power.ko" ] &&
-		grep -q '^sh bcm_wlbt_power\.sh' "$DRIVER_LIST" 2>/dev/null &&
-		! grep -q 'cywdhd' "$DRIVER_LIST"; then
-		for rel in module_driver/cywdhd.ko module_driver/cywdhd.sh; do
+		[ -n "$bcm_loader" ] && ! grep -q 'cywdhd' "$DRIVER_LIST"; then
+		for rel in module_driver/cywdhd.ko module_driver/cywdhd.sh module_driver/cywdhd.r1; do
 			if [ -f "$SQUASH_DIR/$rel" ]; then
 				rm -f "$SQUASH_DIR/$rel"
 				say "    $rel removed (bcm_wlbt_power and brcmfmac replace it)"

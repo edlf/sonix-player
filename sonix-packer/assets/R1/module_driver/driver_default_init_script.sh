@@ -18,7 +18,7 @@ sh lcd_lg35583.sh
 sh sa_sound_switch.sh
 sh codec_cs43131.sh
 sh cst8xx_touch.sh
-sh bcm_wlbt_power.sh
+sh r1_wireless_select.sh
 sh keyboard_adc_multifunc.sh
 sh leds_pwm_add.sh
 sh sa_config.sh

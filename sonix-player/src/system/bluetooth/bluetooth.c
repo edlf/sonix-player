@@ -47,6 +47,14 @@
 #define BT_CHIPVENDOR "/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2/chipvendor"
 #define BT_RFKILL "/sys/class/rfkill/rfkill0/state"
 
+// The R1 with an X1600EN/HN SoC has an AIC8800 instead of the BCM43438
+// (module_driver/r1_wireless_select.sh). Its Bluetooth patches go in over SDIO,
+// by aic8800_bsp when the rfkill is switched on; the UART is then attached as
+// it comes, at 1.5 Mbaud, which is what the stock bt_enable_aic.sh does.
+#define BT_AIC_BTLPM "/sys/module/aic8800_btlpm"
+#define BT_AIC_UART_SETUP_BIN "/usr/bin/bt_test"
+#define BT_AIC_TRANSPORT_BIN "/usr/bin/hciattach"
+
 #define BLUETOOTHD_BIN "/usr/libexec/bluetooth/bluetoothd"
 #define BLUEALSA_BIN "/usr/bin/bluealsa"
 
@@ -642,8 +650,34 @@ static void ensure_dbus(void) {
 //
 // The delivered firmware disables that script, but a device flashed with the
 // stock init, or one where the file was restored, must not be broken by it.
+static bool aic_chip(void) { return access(BT_AIC_BTLPM, F_OK) == 0; }
+
+// What holds the UART for this chip's controller.
+static const char *transport_process(void) { return aic_chip() ? "hciattach" : "brcm_patchram_plus"; }
+
+// The radio's switch: the rfkill named "bluetooth" (bcm_wlbt_power's or
+// aic8800_btlpm's), which is rfkill0 unless something registered first. The
+// controller's own hci0 switch, which comes later, is not it.
+static void radio_switch(const char *state) {
+	for (int i = 0; i < 8; i++) {
+		char path[64];
+		char name[32];
+		snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/name", i);
+		if (!slurp(path, name, sizeof(name))) {
+			continue;
+		}
+		name[strcspn(name, "\r\n")] = '\0';
+		if (strcmp(name, "bluetooth") == 0) {
+			snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/state", i);
+			write_file(path, state);
+			return;
+		}
+	}
+	write_file(BT_RFKILL, state);
+}
+
 static void wait_out_stock_bringup(void) {
-	if (!process_running("brcm_patchram_plus") && !process_running("bt_init")) {
+	if (!process_running(transport_process()) && !process_running("bt_init")) {
 		return;
 	}
 	fprintf(stderr, "bluetooth: the stock bring-up is running; waiting for it instead of doubling it\n");
@@ -794,12 +828,56 @@ static bool device_address(char *out, size_t size) {
 	return true;
 }
 
-static bool ensure_transport(void) {
+static bool wait_for_controller(void) {
+	uint32_t began = now_ms();
+	for (int waited = 0; waited < WAIT_TRANSPORT_MS; waited += 100) {
+		if (hci_up()) {
+			fprintf(stderr, "bluetooth: hci0 up after %u ms\n", now_ms() - began);
+			return true;
+		}
+		sleep_ms(100);
+	}
+	fprintf(stderr, "bluetooth: hci0 did not arrive in %d ms\n", WAIT_TRANSPORT_MS);
+	return false;
+}
+
+// The AIC8800: the switch has aic8800_bsp power the chip and load the
+// Bluetooth patches (the write returns once they are in), bt_test sets the
+// UART up and leaves, and hciattach attaches it. The controller keeps the
+// address the chip has.
+static bool ensure_transport_aic(void) {
+	radio_switch("1");
+	wait_out_stock_bringup();
 	if (hci_up()) {
 		return true;
 	}
 
-	write_file(BT_RFKILL, "1");
+	char *setup[] = {(char *)"bt_test", (char *)"-s", (char *)"uart", (char *)"115200", (char *)BT_TRANSPORT_TTY, NULL};
+	if (run_and_wait(BT_AIC_UART_SETUP_BIN, setup, 5000) != 0) {
+		fprintf(stderr, "bluetooth: bt_test could not set %s up\n", BT_TRANSPORT_TTY);
+		return false;
+	}
+
+	char *argv[] = {
+		(char *)"hciattach", (char *)"-n",	  (char *)"-s",		 (char *)"115200",	 (char *)BT_TRANSPORT_TTY,
+		(char *)"any",		 (char *)"1500000", (char *)"flow",	 (char *)"nosleep", NULL,
+	};
+	fprintf(stderr, "bluetooth: attaching the AIC8800 over %s\n", BT_TRANSPORT_TTY);
+	if (!spawn_daemon(BT_AIC_TRANSPORT_BIN, argv)) {
+		return false;
+	}
+	return wait_for_controller();
+}
+
+static bool ensure_transport(void) {
+	if (hci_up()) {
+		return true;
+	}
+	if (aic_chip()) {
+		return ensure_transport_aic();
+	}
+
+	radio_switch("1");
 	wait_out_stock_bringup();
 	if (hci_up()) {
 		return true;
@@ -834,17 +912,7 @@ static bool ensure_transport(void) {
 	if (!spawn_daemon(BT_TRANSPORT_BIN, argv)) {
 		return false;
 	}
-
-	uint32_t began = now_ms();
-	for (int waited = 0; waited < WAIT_TRANSPORT_MS; waited += 100) {
-		if (hci_up()) {
-			fprintf(stderr, "bluetooth: hci0 up after %u ms\n", now_ms() - began);
-			return true;
-		}
-		sleep_ms(100);
-	}
-	fprintf(stderr, "bluetooth: hci0 did not arrive in %d ms\n", WAIT_TRANSPORT_MS);
-	return false;
+	return wait_for_controller();
 }
 
 static bool ensure_bluetoothd(void) {
@@ -1309,7 +1377,7 @@ bool bluetooth_available(void) {
 	// A device with Bluetooth has the radio switch, or a controller already
 	// attached, or the loader that attaches one. A device without has none.
 	return access("/sys/class/rfkill/rfkill0", F_OK) == 0 || access("/sys/class/bluetooth", F_OK) == 0 ||
-		   access(BT_TRANSPORT_BIN, F_OK) == 0;
+		   access(BT_TRANSPORT_BIN, F_OK) == 0 || aic_chip();
 }
 
 // ---------------------------------------------------------------------------
@@ -2338,18 +2406,18 @@ static void bring_stack_down(bool deliberate) {
 	// half in front of every wake with headphones connected.
 	if (deliberate) {
 		hci_down();
-		if (stop_process("brcm_patchram_plus")) {
-			write_file(BT_RFKILL, "0");
+		if (stop_process(transport_process())) {
+			radio_switch("0");
 			fprintf(stderr, "bluetooth: radio off and the UART released\n");
 		} else {
-			fprintf(stderr, "bluetooth: brcm_patchram_plus is still running\n");
+			fprintf(stderr, "bluetooth: %s is still running\n", transport_process());
 		}
 	}
 }
 
 void bluetooth_power_down_stack(void) {
 	if (!process_running("bluetoothd") && !process_running("bluealsa") &&
-		!process_running("brcm_patchram_plus")) {
+		!process_running(transport_process())) {
 		return; // nothing was started: nothing to put down
 	}
 	long freed = process_rss_kb("bluealsa") + process_rss_kb("bluetoothd") + process_rss_kb("bt-agent");
@@ -2360,8 +2428,8 @@ void bluetooth_power_down_stack(void) {
 	stop_process("bluetoothd");
 	stop_process("bt-agent");
 	hci_down();
-	if (stop_process("brcm_patchram_plus")) {
-		write_file(BT_RFKILL, "0");
+	if (stop_process(transport_process())) {
+		radio_switch("0");
 	}
 	fprintf(stderr, "bluetooth: the boot-time stack is down, about %ld KB back\n", freed);
 }
