@@ -45,6 +45,8 @@
 #define BT_FIRMWARE_AW "BCM4343A1_001.002.009.0122.0538.hcd" // chipvendor 0x81
 #define BT_FIRMWARE_AP "BCM4343A1_001.002.009.1010.1030.hcd" // anything else
 #define BT_CHIPVENDOR "/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2/chipvendor"
+// The same value under the 6.6 kernel (hiby-bt-power, named as bcm_wlbt_power).
+#define BT_CHIPVENDOR_66 "/sys/devices/platform/bcm_wlbt_power/chipvendor"
 #define BT_RFKILL "/sys/class/rfkill/rfkill0/state"
 
 // The R1 with an X1600EN/HN SoC has an AIC8800 instead of the BCM43438
@@ -694,7 +696,8 @@ static void firmware_name(char *out, size_t size) {
 	// 0x81 is the AW-NB372SM; anything else, and a card with no chipvendor node
 	// at all, takes the AP6212 blob -- which is the same choice the firmware's
 	// script makes.
-	if (slurp(BT_CHIPVENDOR, vendor, sizeof(vendor)) && strncmp(vendor, "0x81", 4) != 0) {
+	bool known = slurp(BT_CHIPVENDOR, vendor, sizeof(vendor)) || slurp(BT_CHIPVENDOR_66, vendor, sizeof(vendor));
+	if (known && strncmp(vendor, "0x81", 4) != 0) {
 		snprintf(out, size, BT_FIRMWARE_DIR "/" BT_FIRMWARE_AP);
 	} else {
 		snprintf(out, size, BT_FIRMWARE_DIR "/" BT_FIRMWARE_AW);
