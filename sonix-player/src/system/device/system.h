@@ -68,7 +68,7 @@ const char *storage_sd_root(void);
 // this rather than discovering it as a silent failure.
 bool storage_sd_writable(void);
 
-// Called with true just before a card left dirty (see check_dirty_exfat() in
+// Called with true just before a card left dirty (see check_dirty_card() in
 // system.c) is checked and repaired, and with false once that is over. The
 // check can take minutes, and at boot it runs before the interface exists, so
 // the caller decides how to say so. It runs on whichever thread mounts the
