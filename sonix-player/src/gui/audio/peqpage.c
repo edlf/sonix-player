@@ -364,11 +364,15 @@ static void q_cb(lv_event_t *e) {
 // hundredths of Q.
 // ---------------------------------------------------------------------------
 
-typedef enum { ENTRY_GAIN, ENTRY_Q } entry_kind_t;
+typedef enum { ENTRY_GAIN, ENTRY_Q, ENTRY_PREAMP } entry_kind_t;
+
+// The preamp sits on the main screen; its state lives further down.
+static lv_obj_t *preamp_slider, *preamp_value;
 
 #define ENTRY_MAX_CHARS 7
 
 static lv_obj_t *entry_layer;
+static lv_obj_t *entry_screen; // the screen the keypad is shown on, band or main
 static lv_obj_t *entry_heading;
 static lv_obj_t *entry_display;
 static lv_obj_t *entry_sign_btn;
@@ -379,7 +383,7 @@ static bool entry_fresh;	// the shown value is the old one: the first key replac
 
 static void entry_paint(void) {
 	char shown[32];
-	const char *unit = entry_kind == ENTRY_GAIN ? " dB" : "";
+	const char *unit = entry_kind == ENTRY_Q ? "" : " dB";
 	snprintf(shown, sizeof(shown), "%s%s", entry_text[0] ? entry_text : "0", unit);
 	lv_label_set_text(entry_display, shown);
 	lv_obj_set_style_text_color(entry_display, entry_fresh ? theme()->text_secondary : theme()->text_primary, 0);
@@ -424,7 +428,7 @@ static int entry_parse_scaled(const char *text, int decimals) {
 // The keypad's own X is its way out: the back arrow goes while it is up.
 static void entry_hide(void) {
 	lv_obj_set_hidden(entry_layer, true);
-	back_btn_hide_on_screen(band_screen, false);
+	back_btn_hide_on_screen(entry_screen ? entry_screen : band_screen, false);
 }
 
 static void entry_cancel_cb(lv_event_t *e) {
@@ -453,6 +457,14 @@ static void entry_accept_cb(lv_event_t *e) {
 		value = value < PEQ_Q_MIN ? PEQ_Q_MIN : (value > PEQ_Q_MAX ? PEQ_Q_MAX : value);
 		band_commit(entry_set_q, value);
 		break;
+	case ENTRY_PREAMP:
+		value = entry_parse_scaled(entry_text, 1);
+		value = value < PEQ_PREAMP_MIN_TENTHS ? PEQ_PREAMP_MIN_TENTHS
+											  : (value > PEQ_PREAMP_MAX_TENTHS ? PEQ_PREAMP_MAX_TENTHS : value);
+		peq_set_preamp(value);
+		refresh_preamp();
+		graph_refresh();
+		break;
 	}
 	entry_hide();
 }
@@ -478,7 +490,7 @@ static void entry_key_cb(lv_event_t *e) {
 		}
 		bool negative = entry_text[0] == '-';
 		entry_text[0] = '\0';
-		if (negative && entry_kind == ENTRY_GAIN) {
+		if (negative && entry_kind != ENTRY_Q) {
 			snprintf(entry_text, sizeof(entry_text), "-");
 		}
 		entry_fresh = false;
@@ -527,11 +539,28 @@ static void entry_delete_cb(lv_event_t *e) {
 }
 
 static void entry_open(entry_kind_t kind) {
-	if (editing < 0 || switcher_back_drag_active()) {
+	if (switcher_back_drag_active()) {
 		return;
 	}
-	peq_band_t b;
-	peq_get_band(editing, &b);
+	peq_band_t b = {0};
+	if (kind == ENTRY_PREAMP) {
+		// Dead with the rest of the page while the parametric is off.
+		if (!peq_get_enabled()) {
+			return;
+		}
+		entry_screen = main_screen;
+	} else {
+		if (editing < 0) {
+			return;
+		}
+		peq_get_band(editing, &b);
+		entry_screen = band_screen;
+	}
+	// One keypad for both screens: it goes to the one that asked for it.
+	if (lv_obj_get_parent(entry_layer) != entry_screen) {
+		lv_obj_set_parent(entry_layer, entry_screen);
+		lv_obj_align(entry_layer, LV_ALIGN_TOP_LEFT, 0, 0);
+	}
 
 	entry_kind = kind;
 	switch (kind) {
@@ -545,22 +574,30 @@ static void entry_open(entry_kind_t kind) {
 		lv_label_set_text(entry_heading, "Q");
 		snprintf(entry_text, sizeof(entry_text), "%d,%02d", b.q_cent / 100, b.q_cent % 100);
 		break;
+	case ENTRY_PREAMP: {
+		lv_label_set_text(entry_heading, tr("peq_preamp"));
+		int p = peq_get_preamp();
+		int t = p < 0 ? -p : p;
+		snprintf(entry_text, sizeof(entry_text), "%s%d,%d", p < 0 ? "-" : "", t / 10, t % 10);
+		break;
+	}
 	}
 	entry_fresh = true;
 
-	// Only the gain has a sign.
-	lv_obj_set_hidden(entry_sign_btn, kind != ENTRY_GAIN);
+	// Only the gain and the preamp have a sign.
+	bool signed_value = kind != ENTRY_Q;
+	lv_obj_set_hidden(entry_sign_btn, !signed_value);
 	// OK takes the whole last row, or what the sign key leaves of it.
-	lv_obj_set_width(entry_ok_btn, kind == ENTRY_GAIN ? lv_pct(66) : lv_pct(100));
+	lv_obj_set_width(entry_ok_btn, signed_value ? lv_pct(66) : lv_pct(100));
 
 	entry_paint();
 	lv_obj_set_hidden(entry_layer, false);
 	lv_obj_move_foreground(entry_layer);
-	back_btn_hide_on_screen(band_screen, true);
+	back_btn_hide_on_screen(entry_screen, true);
 }
 
-// Leaving the band page by the back arrow or the gesture closes the keypad
-// with it, rather than having it greet the next band opened.
+// Leaving the page by the back arrow or the gesture closes the keypad with it,
+// rather than having it greet the next band opened.
 static void entry_screen_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	entry_hide();
@@ -604,6 +641,7 @@ static void build_entry_layer(gui_config_t *cfg) {
 	lv_obj_set_scrollable(entry_layer, false);
 	lv_obj_set_hidden(entry_layer, true);
 	lv_obj_add_event_cb(band_screen, entry_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(main_screen, entry_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 
 	int top = cfg->padding + cfg->top_bar_height;
 
@@ -801,7 +839,6 @@ static lv_obj_t *enable_switch;
 static lv_obj_t *reset_btn;
 static lv_obj_t *autoeq_btn;
 static lv_timer_t *autoeq_timer;
-static lv_obj_t *preamp_slider, *preamp_value;
 static lv_obj_t *headroom_label;
 static lv_obj_t *band_rows[PEQ_BANDS];
 static lv_obj_t *band_values[PEQ_BANDS];
@@ -1086,6 +1123,8 @@ void peqpage_init(gui_config_t *cfg) {
 	}
 
 	build_band_page(cfg);
+	// The keypad is built with the band page; the preamp shares it.
+	entry_attach(preamp_value, ENTRY_PREAMP);
 
 	apply_enabled(peq_get_enabled());
 
