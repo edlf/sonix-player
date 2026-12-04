@@ -11,7 +11,10 @@
 //
 //   * the charge limit: target voltage 4.20 V instead of the stock 4.40 V
 //     (REG64h). The charge tapers off and ends on its own at the lower
-//     ceiling, around 80%; the charger itself is never switched off.
+//     ceiling, around 80%. A battery at or above the ceiling (4.20 V) has
+//     the charger switched off (REG18h) until it falls below 4.10 V: a
+//     target below the battery with the charger on makes the PMIC cut the
+//     power when the cable is plugged in.
 //   * the current limit: charge current at most 500 mA (REG62h). Never raises
 //     a current that is already lower.
 //
