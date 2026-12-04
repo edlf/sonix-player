@@ -1092,6 +1092,69 @@ static uint32_t custom_tick_get(void) {
 	return (ts.tv_sec * 1000) + (ts.tv_nsec / 1000000);
 }
 
+// The card being checked: see storage_set_check_callback().
+//
+// At boot the check runs on this thread before gui_init(), with nothing on the
+// panel but the boot logo, for as long as fsck takes. A plain screen of text
+// is drawn straight onto the active screen and pushed out with lv_refr_now(),
+// since no timer is running yet to draw it; gui_init() builds its own screens
+// over it afterwards. A card put in later is checked on a card thread, with the
+// interface up: the modal says it there, through gui_post().
+static pthread_t main_thread;
+static lv_obj_t *card_check_notice;
+
+static void card_check_modal(void *user) {
+	if (user) {
+		gui_modal_show(NULL, lv_color_black(), "sd_card_repairing", "sd_card_repairing_note");
+	} else {
+		gui_modal_hide();
+	}
+}
+
+static void card_check_notify(bool checking) {
+	if (!pthread_equal(pthread_self(), main_thread)) {
+		gui_post(card_check_modal, checking ? (void *)1 : NULL);
+		return;
+	}
+
+	if (!checking) {
+		if (card_check_notice) {
+			lv_obj_delete(card_check_notice);
+			card_check_notice = NULL;
+		}
+		return;
+	}
+	if (card_check_notice) {
+		return;
+	}
+
+	card_check_notice = lv_obj_create(lv_screen_active());
+	lv_obj_remove_style_all(card_check_notice);
+	lv_obj_set_size(card_check_notice, LV_PCT(100), LV_PCT(100));
+	lv_obj_set_style_bg_color(card_check_notice, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(card_check_notice, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_all(card_check_notice, 30, 0);
+	lv_obj_set_flex_flow(card_check_notice, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(card_check_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_row(card_check_notice, 16, 0);
+
+	lv_obj_t *title = lv_label_create(card_check_notice);
+	lv_obj_set_width(title, LV_PCT(100));
+	lv_obj_set_style_text_font(title, &font_ui_24_bold, 0);
+	lv_obj_set_style_text_color(title, lv_color_white(), 0);
+	lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_text(title, tr("sd_card_repairing"));
+
+	lv_obj_t *note = lv_label_create(card_check_notice);
+	lv_obj_set_width(note, LV_PCT(100));
+	lv_obj_set_style_text_font(note, &font_ui_20, 0);
+	lv_obj_set_style_text_color(note, lv_color_make(0xb0, 0xb0, 0xb0), 0);
+	lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_text(note, tr("sd_card_repairing_note"));
+
+	lv_refr_now(NULL);
+}
+
 static void post_gui_popup(const char *message, void *user_data) {
 	(void)user_data;
 	gui_notify_popup(message);
@@ -2053,6 +2116,8 @@ int main(int argc, char **argv) {
 		.storage_cfg = &storage_cfg,
 	};
 
+	main_thread = pthread_self();
+	storage_set_check_callback(card_check_notify);
 	system_start_services(&system_cfg, post_gui_popup, NULL);
 
 #ifndef HOST_BUILD

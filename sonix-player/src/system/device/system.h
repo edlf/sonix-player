@@ -68,6 +68,14 @@ const char *storage_sd_root(void);
 // this rather than discovering it as a silent failure.
 bool storage_sd_writable(void);
 
+// Called with true just before a card left dirty (see check_dirty_exfat() in
+// system.c) is checked and repaired, and with false once that is over. The
+// check can take minutes, and at boot it runs before the interface exists, so
+// the caller decides how to say so. It runs on whichever thread mounts the
+// card: the main thread at boot, the card threads afterwards.
+typedef void (*storage_check_cb_t)(bool checking);
+void storage_set_check_callback(storage_check_cb_t cb);
+
 // The SD block device the storage layer settled on (e.g. /dev/mmcblk0p1),
 // or NULL when no card was found. Used by the USB mass-storage export.
 const char *storage_sd_device(void);

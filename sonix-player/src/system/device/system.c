@@ -44,6 +44,7 @@
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/library/library.h"
 #include "src/system/core/logging.h"
+#include "src/system/core/runprog.h"
 #include "src/system/library/playlists.h"
 #include "src/system/device/usb.h"
 #include "src/system/device/power.h"
@@ -606,6 +607,69 @@ static int mount_ntfs_rw(const char *device, const char *mount_point) {
 	return -1;
 }
 
+// An exFAT card that was not unmounted cleanly, checked and repaired before
+// it is mounted.
+//
+// The exFAT driver sets the volume's dirty flag when it mounts the card and
+// clears it on a clean unmount; a power cut, a hang or a reset in between
+// leaves it set. The driver only warns about it and mounts anyway, and a
+// directory left half-written then fails in ways that look like anything but
+// the card: SQLite cannot open the databases in .local while the file browser
+// and playback carry on as if nothing were wrong. fsck.exfat (exfatprogs)
+// repairs it and clears the flag. A clean card costs one 512-byte read.
+static bool exfat_volume_dirty(const char *device) {
+	int fd = open(device, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return false;
+	}
+	unsigned char boot[512];
+	ssize_t got = pread(fd, boot, sizeof(boot), 0);
+	close(fd);
+	if (got != (ssize_t)sizeof(boot) || memcmp(boot + 3, "EXFAT   ", 8) != 0) {
+		return false; // not exFAT: nothing this check knows about
+	}
+	// VolumeFlags, little-endian at offset 106; bit 1 is VolumeDirty.
+	unsigned flags = boot[106] | (unsigned)boot[107] << 8;
+	return (flags & 0x0002) != 0;
+}
+
+static storage_check_cb_t check_cb;
+
+void storage_set_check_callback(storage_check_cb_t cb) { check_cb = cb; }
+
+static void check_dirty_exfat(const char *device) {
+	if (!exfat_volume_dirty(device)) {
+		return;
+	}
+	static const char *const helpers[] = {"/usr/sbin/fsck.exfat", "/sbin/fsck.exfat"};
+	for (size_t i = 0; i < sizeof(helpers) / sizeof(helpers[0]); i++) {
+		if (access(helpers[i], X_OK) != 0) {
+			continue;
+		}
+		printf("storage: %s was not unmounted cleanly; checking it with %s\n", device, helpers[i]);
+		fflush(stdout);
+		// -y: nobody is there to answer, and the alternative is a card the
+		// player cannot keep its databases on.
+		const char *const argv[] = {helpers[i], "-y", device, NULL};
+		if (check_cb) {
+			check_cb(true);
+		}
+		int status = runprog_wait(argv);
+		if (check_cb) {
+			check_cb(false);
+		}
+		// fsck's exit codes: 0 clean, 1 errors corrected, 4 errors left,
+		// 8 the check itself failed.
+		if (status == 0 || status == 1) {
+			printf("storage: %s checked (%s)\n", device, status == 0 ? "no errors" : "errors corrected");
+		} else {
+			fprintf(stderr, "storage: checking %s ended with status %d; mounting it as it is\n", device, status);
+		}
+		return;
+	}
+	fprintf(stderr, "storage: %s was not unmounted cleanly and there is no fsck.exfat to check it\n", device);
+}
+
 // Mounts the card with the mount(2) syscall, and ntfs-3g for NTFS. The
 // syscall reaches only filesystems built into the kernel, which on these
 // players include exFAT and FAT.
@@ -714,6 +778,8 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 	}
 
 	mkdir(mount_point, 0755); // in case the mount point doesn't exist
+
+	check_dirty_exfat(device);
 
 	printf("storage: mounting %s on %s\n", device, mount_point);
 
