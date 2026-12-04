@@ -1886,7 +1886,11 @@ void power_hold_screen_for_view(bool hold) {
 // FUN_00481fc0). With it on, blanking the panel leaves the controller
 // listening for a double tap, which it reports as a power-key press -- the
 // button threads then wake the screen exactly as the real power key would.
-#define GESTURE_WAKE_NODE "/sys/devices/i2c-1/1-0014/gesture_sw"
+//
+// Through the bus's link to the controller (I2C bus 1, address 0x14): the
+// device itself is /sys/devices/i2c-1/1-0014 on the 4.4 kernels and under the
+// I2C controller's platform device on 6.6, and the link is there on both.
+#define GESTURE_WAKE_NODE "/sys/bus/i2c/devices/1-0014/gesture_sw"
 
 bool power_double_tap_wake_enabled(void) { return g_double_tap_wake; }
 

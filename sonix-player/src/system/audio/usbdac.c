@@ -40,10 +40,16 @@
 #define UAC_IOCTL_CAPTURE 2 // int: 1 if this build can also record
 
 struct uac_format {
-	int format; // 2 = DSD in the stock player's own comparison
+	int format; // 2 = native DSD, 1 = PCM (UAC_FORMAT_DSD)
 	int rate;	// what the host asked for
-	int flags;	// 1 = one bit per sample (DSD), otherwise 32-bit PCM
+	int flags;	// the sample size, 32; 1 would be one bit per sample (DSD)
 };
+
+// The f_uac_sa of the open 4.4 and 6.6 kernels says native DSD with format 2
+// and leaves the third word at 32, and the stock player compares format with 2
+// too. A third word of 1 is taken as DSD as well, for a driver that says it
+// that way.
+#define UAC_FORMAT_DSD 2
 
 // The node appears only once the function is bound and the host has looked at
 // it. The stock player waits 499 times 10 ms; the same number here, since
@@ -510,9 +516,9 @@ static void *audio_main(void *arg) {
 			continue;
 		}
 
-		// The host decides. flags == 1 means one bit per sample, which is DSD;
-		// everything else arrives as 32-bit stereo.
-		int bits = (fmt.flags == 1) ? 1 : 32;
+		// The host decides. Native DSD is format 2 (or a sample size of one
+		// bit); everything else arrives as 32-bit stereo.
+		int bits = (fmt.format == UAC_FORMAT_DSD || fmt.flags == 1) ? 1 : 32;
 		bool dsd = (bits == 1);
 
 		if (fmt.rate <= 0) {
