@@ -67,7 +67,7 @@ jpeg_display()
 	echo "Wait display... "
 
 	logo=$LOGO_DIR/$theme-theme-$accent.jpeg
-	[ -f $logo ] || logo=/etc/logo.jpeg
+	[ -f $logo ] || logo=$LOGO_DIR/dark-theme-blue.jpeg
 
 	shown=0
 	if [ "$custom" = 1 ]; then

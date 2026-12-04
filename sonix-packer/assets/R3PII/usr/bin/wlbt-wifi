@@ -3,19 +3,18 @@
 # wlbt-wifi up|down -- Wi-Fi with bcm_wlbt_power and brcmfmac, or, on an R1
 # with the AIC8800 chip (r1_wireless_select.sh), with aic8800_fdrv.
 #
-#   up    powers the chip, points the firmware loader at the stock blob for
-#         the module maker, loads brcmfmac and waits for the interface; then
-#         gives it the stock MAC address through S43wifi_bcm_init_config, when
-#         that script is there
+#   up    powers the chip, points the firmware loader at the blob for the
+#         module maker, loads brcmfmac and waits for the interface; then
+#         gives it its address (wifi_mac.sh)
 #   down  takes the interface down, unloads brcmfmac and powers the chip down
 #
 # On the AIC chip, aic8800_bsp (loaded at boot) powers the chip: up loads
-# aic8800_fdrv and has the stock S52wifi_aic_init_config give wlan0 its MAC,
-# down unloads it. The chip stays powered for as long as Bluetooth uses it.
-# The stock /usr/bin/aic_radio.sh does both, under its lock.
+# aic8800_fdrv and gives wlan0 its address, down unloads it. The chip stays
+# powered for as long as Bluetooth uses it. aic_radio.sh does both, under its
+# lock.
 #
-# Exits 0 without doing anything where neither driver is loaded, so the
-# stock wifi_on.sh and wifi_off.sh can call it unconditionally.
+# Exits 0 without doing anything where neither driver is loaded, so
+# wifi_on.sh and wifi_off.sh can call it unconditionally.
 
 RADIO=/sys/devices/platform/bcm_wlbt_power
 IFACE=${WLBT_IFACE:-wlan0}
@@ -30,7 +29,7 @@ case "$SCAN_ASSOC_TIME" in
 		SCAN_ASSOC_TIME=20
 		;;
 esac
-MAC_SCRIPT=/etc/init.d/S43wifi_bcm_init_config
+MAC_SCRIPT=/usr/bin/wifi_mac.sh
 
 AIC_RADIO=/usr/bin/aic_radio.sh
 
@@ -81,7 +80,7 @@ wifi_down() {
 wifi_up() {
 	echo 1 > $RADIO/wifi_power || return 1
 
-	# The blob goes with the module maker, as the stock cywdhd chooses it:
+	# The blob goes with the module maker, as HiBy's cywdhd chose it:
 	# AzureWave AW-NB372SM (chipvendor 0x81) or AP6212A. brcmfmac asks for
 	# brcm/brcmfmac43430-sdio.* in the firmware search path, which FWDIR is
 	# put in front of.
@@ -106,7 +105,7 @@ wifi_up() {
 		usleep 50000
 	done
 
-	[ -x $MAC_SCRIPT ] && $MAC_SCRIPT start
+	$MAC_SCRIPT $IFACE
 	return 0
 }
 

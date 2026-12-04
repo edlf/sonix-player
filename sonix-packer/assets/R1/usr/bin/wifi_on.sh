@@ -1,13 +1,16 @@
 #!/bin/sh
 
-INTERFACE=wlan0
-WPA_CONF_DEFAULT=/etc/wpa_supplicant_default.conf
-WPA_CONF=/data/wpa_supplicant.conf
-HOSTNAME_FILE="/usr/resource/hostname"
+#
+# wifi_on.sh -- Wi-Fi up and connected as /usr/data/wpa_supplicant.conf says,
+# with an address from DHCP. Run by Sonix Player.
 
-# On an R1 with the AIC8800 (r1_wireless_select.sh), the stock script leaves
-# /run/aic_wifi_ready once Wi-Fi is up, and aic_radio.sh looks
-# for it. Already up, there is nothing to do, as there.
+INTERFACE=wlan0
+# Written by wifi_mac.sh (through wlbt-wifi up) when there is none.
+WPA_CONF=/usr/data/wpa_supplicant.conf
+HOSTNAME_FILE=/usr/resource/hostname
+
+# On an R1 with the AIC8800 (r1_wireless_select.sh), /run/aic_wifi_ready says
+# Wi-Fi is up. Already up, there is nothing to do.
 AIC_GATE=/run/aic_combo_power_gate
 AIC_READY=/run/aic_wifi_ready
 if [ -f $AIC_GATE ]; then
@@ -23,36 +26,14 @@ killall udhcpc > /dev/null
 killall wpa_supplicant > /dev/null
 /usr/bin/wlbt-wifi up || exit 1
 
-# wpa_supplicant config file
-if [ ! -f "$WPA_CONF" ]; then
-    cp $WPA_CONF_DEFAULT $WPA_CONF
-fi
-
 HOSTNAME=HiBy_Music
-
-if [ -f "$HOSTNAME_FILE" ]
-then
-	HOSTNAME=`cat /usr/resource/hostname`
-fi
-
-nvram_patch=`sa_config bcmpatch_path /firmware/nvram_patch.txt`
-fw_patch=`sa_config bcmpatch_path /firmware/fw_patch.txt`
-
-if [ -f "$nvram_patch" ]; then
-    echo $nvram_patch
-    echo $nvram_patch > /sys/module/bcmdhd/parameters/nvram_path
-fi
-
-if [ -f "$fw_patch" ]; then
-    echo $fw_patch
-    echo $fw_patch > /sys/module/bcmdhd/parameters/firmware_path
-fi
+[ -f $HOSTNAME_FILE ] && HOSTNAME=$(cat $HOSTNAME_FILE)
 
 ifconfig $INTERFACE up
 wpa_supplicant -Dnl80211 -i$INTERFACE -c$WPA_CONF -B
-usleep 1300000
-echo $HOSTNAME
-udhcpc -b -i $INTERFACE -q -x hostname:$HOSTNAME &
+sleep 1.3
+echo "$HOSTNAME"
+udhcpc -b -i $INTERFACE -q -x hostname:"$HOSTNAME" &
 
 if [ -f $AIC_GATE ]; then
     echo 1 > $AIC_READY
