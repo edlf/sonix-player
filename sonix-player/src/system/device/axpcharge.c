@@ -2,6 +2,7 @@
 
 #include "src/system/core/config.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/system.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -67,6 +68,20 @@ bool axpcharge_reg_write(uint8_t reg, uint8_t value) {
 #define AXP_VOLTAGE_CAP 3u
 #define AXP_VOLTAGE_STOCK 5u
 
+// REG18h bit 1: the battery charger on.
+//
+// The charge target must never sit below the battery while the charger is on:
+// with the target at 4.20 V, a battery at 4.36 V and the charger enabled, the
+// AXP2101 drops VSYS the moment VBUS comes back, and its DCDC (or VSYS)
+// under-voltage shutdown cuts the power -- plugging the cable in reset the R1.
+// So with the cap on, the charger is switched off while the battery is at or
+// above CAP_HOLD_MV (writes ordered so that the two never meet), and back on
+// below CAP_RESUME_MV, where the 4.20 V target is above the battery again.
+#define AXP_REG_MODULE 0x18
+#define AXP_MODULE_CHARGE 0x02u
+#define CAP_HOLD_MV 4200
+#define CAP_RESUME_MV 4100
+
 // How often the tick re-asserts the switches, and retries after a failure.
 #define REASSERT_MS 5000
 
@@ -77,6 +92,7 @@ bool axpcharge_reg_write(uint8_t reg, uint8_t value) {
 static bool configured;
 static bool want_voltage, want_current;
 static bool holding;
+static bool charge_held;  // the cap has the charger off (REG18h bit 1 clear)
 static long long next_ms;
 
 // The voltage to go back to: the register as first found, unless it already
@@ -149,8 +165,59 @@ static bool apply_voltage(void) {
 		if ((v & AXP_VOLTAGE_MASK) != AXP_VOLTAGE_CAP) {
 			voltage_stock = v & AXP_VOLTAGE_MASK;
 		}
+		// A charger left off by an earlier run is ours to switch back on.
+		uint8_t m;
+		if (axp_read(AXP_REG_MODULE, &m) && !(m & AXP_MODULE_CHARGE)) {
+			charge_held = true;
+		}
 	}
-	return set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, want_voltage ? AXP_VOLTAGE_CAP : voltage_stock);
+
+	if (!want_voltage) {
+		// Target up first, then the charger on.
+		bool ok = set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, voltage_stock);
+		if (ok && charge_held) {
+			ok = set_field(AXP_REG_MODULE, AXP_MODULE_CHARGE, AXP_MODULE_CHARGE);
+			charge_held = !ok;
+		}
+		return ok;
+	}
+
+	// Without a battery voltage the cap cannot be applied safely: leave the
+	// stock target and the charger alone (a full charge beats a reset).
+	int mv = read_battery_millivolts();
+	if (mv < 0) {
+		static bool said;
+		if (!said) {
+			said = true;
+			printf("axpcharge: no battery voltage; the charge limit is not applied\n");
+		}
+		return set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, voltage_stock);
+	}
+
+	bool hold = charge_held ? mv >= CAP_RESUME_MV : mv >= CAP_HOLD_MV;
+	if (hold) {
+		// The charger off first, then the target down.
+		if (!set_field(AXP_REG_MODULE, AXP_MODULE_CHARGE, 0)) {
+			return false;
+		}
+		if (!charge_held) {
+			printf("axpcharge: battery at %d mV; charger held off at the limit\n", mv);
+		}
+		charge_held = true;
+		return set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, AXP_VOLTAGE_CAP);
+	}
+
+	// Below the cap: the target down (still above the battery), then the
+	// charger on.
+	if (!set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, AXP_VOLTAGE_CAP) ||
+		!set_field(AXP_REG_MODULE, AXP_MODULE_CHARGE, AXP_MODULE_CHARGE)) {
+		return false;
+	}
+	if (charge_held) {
+		printf("axpcharge: battery at %d mV; charging to the limit again\n", mv);
+	}
+	charge_held = false;
+	return true;
 }
 
 // On: a current above the cap is saved, then lowered; one already at or below
@@ -186,7 +253,8 @@ static bool apply(void) {
 	ok = apply_current() && ok;
 
 	uint8_t status;
-	holding = want_voltage && axp_read(AXP_REG_STATUS, &status) && (status & 7u) == AXP_STATUS_DONE;
+	holding = want_voltage &&
+			  (charge_held || (axp_read(AXP_REG_STATUS, &status) && (status & 7u) == AXP_STATUS_DONE));
 	return ok;
 }
 
