@@ -139,6 +139,10 @@ STOCK_UI_DIRS=(usr/resource/litegui usr/resource/layout usr/resource/str usr/res
 #                                and radio.txt from the card, not from here
 #   bsa_server, bt_enable_bsa.sh Broadcom's BSA Bluetooth stack; the player
 #                                uses bluetoothd and bluealsa
+#   module_driver/sau.*          HiBy's check that it runs on a HiBy kernel,
+#                                asked only by the stock bluealsa, which
+#                                the assets replace with one that does not
+#                                ask; no init script loads it
 #   usr/lib/...                  the stock player's codecs and libraries,
 #                                linked by nothing that is left (libpcrecpp,
 #                                PCRE's C++ wrapper, needs libstdc++ and goes
@@ -167,6 +171,7 @@ STOCK_UNUSED=(
 	usr/lib/libvorbis.so usr/lib/libdsd2pcm.so usr/lib/libqrencode.so
 	'usr/lib/libjson-glib-1.0.so*' 'usr/lib/libevent*.so*'
 	'usr/lib/libpcrecpp.so*'
+	module_driver/sau.ko module_driver/sau.sh
 )
 
 # The stock debugging tools, removed only with --strip-debug-tools: about
