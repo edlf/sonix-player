@@ -29,7 +29,7 @@ with "N/A" and a reason.
 ### Scope
 - [ ] The PR does **one thing**. Unrelated changes go in their own PR.
 - [ ] **No files or folders were moved or renamed** unless the PR is about that and it was agreed in an issue first.
-- [ ] **No markdown file was moved.** `README.md`, `FEATURES.md`, `PATCHES.md` and any new guide stay in the **repository root**. There is no `doc/` folder and none should be created.
+- [ ] **No markdown file was moved.** `README.md`, `FEATURES.md` and any new guide stay in the **repository root**. There is no `doc/` folder and none should be created.
 - [ ] It is rebased on the current `main`, and the commit titles say what changes (not "fix", "update", "add X").
 
 ### Both devices
@@ -39,7 +39,7 @@ with "N/A" and a reason.
 - [ ] Every user-visible string is in **all 22 language files**: the 11 languages, in both `sonix-packer/assets/R1/usr/resource/sonix/language/` and `sonix-packer/assets/R3PII/usr/resource/sonix/language/`. No hard-coded text in C.
 
 ### Binaries and third-party code
-- [ ] **No prebuilt binaries** (`.so`, executables, `.ko`) built on your machine. Third-party programs and libraries are built by `sonix-player/tools/system-libs/build.sh`, with a pinned source, linked against the device's glibc 2.22, and checked by `abicheck.py`.
+- [ ] **No prebuilt binaries** (`.so`, executables, `.ko`) built on your machine. Third-party programs and libraries are built from a pinned source by Buildroot, as packages in sonix-tree's `buildroot/` (our changes to them live in `sonix-player/tools/system-programs/`).
 - [ ] Any third-party code is at its **latest release with no known CVEs**. The version is given in the PR description.
 - [ ] No HiBy firmware, HiBy binaries, keys, passwords or `streaming-keys.*` files.
 

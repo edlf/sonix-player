@@ -1,4 +1,4 @@
-﻿# Sonix Player
+﻿﻿# Sonix Player
 
 > [!Note]
 > Huge thanks for Jepl4r/M4ttia for being the one to start this project!
@@ -48,7 +48,7 @@ into each image.
 | DAC controls | digital filters, DRE, NOS | digital filters, NOS |
 | touch | Goodix gt9xx, open-source driver, five fingers | Hynitron CST8xx, open-source driver, two fingers |
 | charger | MP2731 | the AXP2101 PMIC |
-| kernel | custom 4.4.94, see [hiby-custom-kernel](https://github.com/Tartarus6/hiby-custom-kernel) | the same |
+| kernel | 6.6, see [sonix-kernel-6.6](https://github.com/edlf/sonix-kernel-6.6) | the same |
 | double tap to wake | yes | no |
 | buttons | volume on the left flank, playback on the right | all on the right flank, one skip key |
 | firmware image | `r3proii.upt` | `r1.upt` |
@@ -187,40 +187,26 @@ The device's buttons are on the keyboard:
 
 ## Building for the device
 
-### What you need
-
-The host requirements above, plus `wget`, `texinfo`, `bison`, `flex` and about
-2 GB of disk: the first target build compiles a MIPS cross toolchain from
-source.
-
-### Build
+The player, the firmware's root fs and everything else on it are built from
+source by [Buildroot](https://buildroot.org), in
+[sonix-tree](https://github.com/edlf/sonix-tree), which has this repository as
+a submodule. Its Buildroot tree (`buildroot/` there) has a package for the
+player, `sonix-player`, that builds this folder with Buildroot's cross
+compiler (gcc, glibc) and against the root fs's own FreeType, opusfile,
+wavpack and ALSA. From sonix-tree:
 
 ```bash
-make target -j$(nproc)
+./build_rootfs.sh                        # the root fs, with sonix_player, sonix_launch and sonix_logo in it
+./build_rootfs.sh sonix-player-rebuild   # the player again, after a change here
 ```
 
-The first run takes a while and does four things by itself:
+The first run builds the toolchain and takes an hour or more. The unstripped
+player, for `addr2line` and `gdb` on a crash log, is left in
+`output/rootfs/sonix_player_debug`.
 
-1. builds the Rockbox MIPS toolchain into `rockbox-toolchain/`
-2. downloads and cross-builds FreeType, static, into `freetype-target/`
-3. downloads and cross-builds libogg, libopus, opusfile and libwavpack, static,
-   into `audio-target/`
-4. compiles and links `sonix_player`, and builds `sonix_launch` (see below)
-
-Steps 1 to 3 happen once. Later builds go straight to step 4.
-
-Everything the device does not already carry is linked statically, so the
-result is one file to copy across with nothing to install beside it. The same
-file goes into both images.
-
-### The ABI check
-
-The link is followed by a `readelf` pass that fails the build if the binary
-asks for a glibc symbol newer than 2.22, the version both players carry.
-
-This is not decoration. A binary that asks for a newer symbol links without a
-word and then refuses to start, and the device reboots as soon as the player
-exits - so the only symptom on the device is a boot loop.
+`make target` here works too, given a Buildroot output's compiler and
+pkg-config: `CROSS_CC`, `CROSS_CXX`, `CROSS_STRIP` and `PKG_CONFIG_TARGET`
+(see the Makefile).
 
 ### sonix_launch
 
@@ -261,24 +247,28 @@ and the device boots normally again. Works on both the R1 and the R3 Pro II.
 
 ## Creating the firmware image
 
-The packer looks only next to itself:
+sonix-tree's `pack_firmware.sh` runs the packer in `sonix-packer/`, with
+everything it needs next to it:
 
 ```
 sonix-packer/
 ├── sonix_firmware_packer.sh
 ├── r3proii_original.upt     the stock firmware of the R3 Pro II, from HiBy
 ├── r1_original.upt          the stock firmware of the R1, from HiBy
-├── sonix_player             the binary from `make target`
-├── sonix_launch             also from `make target`; optional
-├── kernel/                  xImage-R3PII and xImage-R1; optional
+├── sonix_player             from the root fs Buildroot built
+├── sonix_launch             the same
+├── sonix_logo               the same
+├── kernel/                  xImage-<model> and modules.builtin-<model>: the 6.6 kernel
 └── assets/
     ├── R3PII/               the overlay for the R3 Pro II
     └── R1/                  the overlay for the R1
 ```
 
-It builds one image for each stock firmware it finds. With only one of the two
-`.upt` files next to it, it builds that player's image and says it skipped the
-other.
+The image's root fs is Buildroot's (`--base-rootfs`). From the stock firmware
+only what is the device's own comes across: its firmware files, its kernel
+module scripts, its start scripts and the stock interface resources it still
+needs (`STOCK_KEPT` in the script). It builds one image for each stock
+firmware it finds.
 
 Each model has a complete overlay of its own and nothing is shared.
 
@@ -292,22 +282,33 @@ assets/R3PII/                           (and assets/R1/, the same shape)
 │   ├── init.d/                      the changed start scripts: boot logo, zram, the user data partition, Wi-Fi, Bluetooth
 │   ├── dbus-1/                      sonix-player.conf, the D-Bus policy that lets the player talk to the Bluetooth stack
 │   └── ssl/                         cert.pem, the certificate list for HTTPS
-├── usr/
-│   ├── bin/                         bluealsa, dmrd, shairport, ntfs-3g, thttpd, wlbt-wifi, the launcher script and the Wi-Fi and AirPlay scripts
-│   ├── lib/                         the bluealsa ALSA plugin, and OpenSSL, libupnp, libsndfile and fdk-aac (see "System libraries" below)
-│   └── resource/
-│       └── sonix/
-│           ├── language/            the 12 .ini files
-│           ├── components/
-│           │   ├── streaming-keys.bin   Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
-│           │   ├── system-info.json     required: names the player, and the packer writes to it
-│           │   └── GB*-Database.dat     the Game Boy ROM databases
-│           ├── fonts/               default.otf, bold.otf, then japanese, korean, thai, arabic and hebrew .otf, each with a -bold;
-│           │                        ebook/ holds Bookerly for the EPUB reader
-│           └── gui/                 some of the .png assets the UI loads at runtime (Flappy Bird, the remap pictures,
-│                                    the donation QR codes) - the rest are inside the binary.
-└── module_driver/                   the open-source modules and the changed load scripts
+└── usr/
+    ├── bin/                         wlbt-wifi, the launcher script and the Wi-Fi and AirPlay scripts
+    └── resource/
+        └── sonix/
+            ├── language/            the 12 .ini files
+            ├── components/
+            │   ├── streaming-keys.bin   Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
+            │   ├── system-info.json     required: names the player, and the packer writes to it
+            │   └── GB*-Database.dat     the Game Boy ROM databases
+            ├── fonts/               default.otf, bold.otf, then japanese, korean, thai, arabic and hebrew .otf, each with a -bold;
+            │                        ebook/ holds Bookerly for the EPUB reader
+            └── gui/                 some of the .png assets the UI loads at runtime (Flappy Bird, the remap pictures,
+                                     the donation QR codes) - the rest are inside the binary.
 ```
+
+No programs or libraries: Buildroot builds them all, as packages in
+sonix-tree's `buildroot/`. Some carry our changes, which live here in
+`sonix-player/tools/system-programs/`:
+
+| | replaces | built from |
+|---|---|---|
+| `dmrd` (DLNA renderer) | HiBy's closed gmediarender build | gmrender-resurrect 0.3.1, with an output to the player (`tools/system-programs/gmrender/`) |
+| `shairport` (AirPlay) | HiBy's closed Shairport build | Shairport 1.x, with an output to the player (`tools/system-programs/shairport/`) |
+| `bt_uart_setup` (R1, AIC8800 UART setup) | AIC's closed `bt_test` | `tools/system-programs/bt_uart_setup/`: only the `-s uart` setup the player runs before `hciattach` |
+
+The kernel modules are the 6.6 kernel's, with its own `module_driver/`
+scripts (`kernel/module_drivers/userspace/` in sonix-tree).
 
 `system-info.json` has to be there, and its `device-name` has to be the model
 the folder is for: `HiBy R3 Pro II` in `R3PII/`, `HiBy R1` in `R1/`. The packer
@@ -336,9 +337,9 @@ to provide your own if you're building it yourself.
    ```
    The first run creates `streaming-keys.key`, the key that seals them. Keep
    it: every later `seal` reuses it.
-3. Build the player (`make target`). The Makefile compiles the key into it, so
-   only this build opens the `streaming-keys.bin` sealed with it. A new key
-   means a new build.
+3. Build the player (`./build_rootfs.sh sonix-player-rebuild` in sonix-tree).
+   The Makefile compiles the key into it, so only this build opens the
+   `streaming-keys.bin` sealed with it. A new key means a new build.
 
 `streaming-keys.ini`, `streaming-keys.key` and `streaming-keys.bin` are all
 ignored by git. The packer leaves out a `streaming-keys.ini` found in the
@@ -358,114 +359,48 @@ sudo apt install p7zip-full squashfs-tools genisoimage
 sudo dnf install p7zip squashfs-tools genisoimage
 ```
 
-perl as well, which macOS and most Linux systems already have: it reads the
-stock `sa_sound_hbc3000.ko` (see step 5).
+perl as well, which most Linux systems already have: it reads the stock
+`sa_sound_hbc3000.ko` (see step 5).
 
 ### Build
 
-
-First, to set up, you'll want to copy over the `sonix_player` and
-`sonix_launcher` binaries from the `sonix-player/` directory into the 
-`sonix-packer/` directory. That means the packer script will see them and
-package them into the firmware it will build.
-
-To build the Sonix firmware, make sure you're in the `sonix-packer/` directory.
+From sonix-tree, with HiBy's firmware in its `original_firmware/`:
 
 ```bash
-./sonix_firmware_packer.sh
+./pack_firmware.sh                       # both players
+./pack_firmware.sh --strip-debug-tools   # without the debugging tools
 ```
-- `--strip-debug-tools` also takes out the stock debugging tools nothing in the
-image uses (strace, the Bluetooth test tools, the D-Bus, GLib and ALSA command
-line tools, the flash and UBI maintenance tools and the libraries only they
-link): about 4.5 MB on each model, at the cost of those tools over adb. The
-list, and what is kept and why, is `STOCK_DEBUG_TOOLS` in the script. Off by
-default.
+
+`--strip-debug-tools` takes out the debugging tools nothing in the image uses
+(strace, the Bluetooth test tools, the D-Bus, GLib and ALSA command line
+tools, the flash and UBI maintenance tools and the libraries only they link),
+at the cost of those tools over adb. The list, and what is kept and why, is
+`STOCK_DEBUG_TOOLS` in the script. Off by default.
 
 It runs through without asking anything, once for each model:
 
 1. unpacks the `.upt`, joins the rootfs chunks and extracts the squashfs
-2. deletes `usr/bin/hiby_player` and installs `usr/bin/sonix_player`
-3. renames `hiby_player.sh` to `sonix_player.sh` and rewrites the name inside it
+2. puts Buildroot's root fs in its place, with the stock firmware's own files
+   on it (`STOCK_KEPT`)
+3. installs `usr/bin/sonix_player`, renames `hiby_player.sh` to
+   `sonix_player.sh` and rewrites the name inside it
 4. points `etc/init.d/S92_03_start_music_player` at the new launcher script
 5. for the R3 Pro II, copies the HBC3000's FPGA configuration out of the stock
-   `sa_sound_hbc3000.ko` into `lib/firmware/hbc3000.fw`, where the open module
+   `sa_sound_hbc3000.ko` into `lib/firmware/hbc3000.fw`, where the open driver
    loads it from (it is HiBy's, so it is not in the assets); then copies
-   `assets/<model>/` over the rootfs and installs
-   `usr/bin/sonix_launch` and has the launcher script exec it (skipped with a warning
-   if it is not there). Before the copy, a library in `assets/<model>/usr/lib`
-   takes the place of the stock one: the stock versioned file it replaces goes
-   (`libupnp.so.6.3.4` for `libupnp.so.6`, and so on), the symlinks to it are
-   pointed at the new file, and the stock `libntfs-3g` goes, which the new
-   `ntfs-3g` has linked in. The stock Wi-Fi driver (`cywdhd`) goes too, once
-   `brcmfmac` and `bcm_wlbt_power` are there to replace it
+   `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch` and has
+   the launcher script exec it, and takes out the stock modules the new kernel
+   does not load
 6. deletes the stock interface's own resources - `litegui`, `layout`, `str`,
-   `fonts`.
+   `fonts` - and the stock files nothing uses
 7. checks the `device-name` in `system-info.json` and writes the build stamp
    into it
 8. repacks the squashfs, splits it into 512 KB chunks and rebuilds the md5
    chain the recovery kernel checks
 9. writes `r3proii.upt` or `r1.upt`
 
-With `kernel/xImage-R3PII` or `kernel/xImage-R1` present, that kernel replaces
-the stock one: it may not be bigger than the stock kernel, and its size and md5
-go into `ota_update.in`. Without it the stock kernel is carried across
-untouched, size and md5 copied from the original rather than recomputed. The
-kernels in `kernel/` are built from
-[hiby-custom-kernel](https://github.com/Tartarus6/hiby-custom-kernel), and the
-modules in `assets/<model>/module_driver/` are built against them.
-
-Most of those modules are open-source replacements for HiBy's closed ones,
-from the same kit: same file names and parameters, so the stock `.sh` that
-loads each one stays. A module that is not in `module_driver/` is HiBy's own,
-carried across from the stock firmware.
-
-| | R3 Pro II | R1 |
-|---|---|---|
-| sound card | `x1600_hiby_r3proii_sound_card.ko` | `x1600_hiby_r1_sound_card.ko` |
-| DAC | `codec_cs43198_dual.ko` | `codec_cs43131.ko` |
-| panel, touch | `lcd_st7701_sbtc033001.ko`, `gt9xx_touch.ko` (five fingers) | `lcd_lg35583.ko`, `cst8xx_touch.ko` (two fingers) |
-| keys | `keyboard_adc.ko` | `keyboard_adc_multifunc.ko` |
-| LEDs | `leds_sgm31324_add.ko` | `leds_pwm_add.ko` |
-| Type-C | `fusb302b_add.ko` | `tcs1421_add.ko` |
-| charger | `mp2731.ko`, which also wakes the player from standby when the cable goes in or out, and keeps the charge limit itself | the PMIC, `axp2101.ko`: the player writes the charge limit into it directly |
-| board | `gpio_aw95016_add.ko`, `sa_sound_hbc3000.ko` (the HBC3000 FPGA; its configuration comes from the stock firmware, see step 5 above) | |
-| on both | `cw2015.ko` (fuel gauge), `soc_efuse.ko`, `soc_adc.ko`, `rmem_manager.ko`, `i2c_gpio_add.ko` (the DAC's I2C bus), `keyboard_gpio_add.ko` (power and track keys), `sa_sound_switch.ko`, `sa_earpods_adc.ko`, `pwm_backlight.ko`, `soc_utils.ko`, `sa_config_module.ko`, `utils.ko` (the helpers the other modules link against), `soc_gpio.ko` (`/dev/gpio`), `sa_hgl_dma.ko` (`/dev/sa_hgl_dma`), `soc_aic.ko` (the I2S controller), `soc_pwm.ko` (the PWM controller), `soc_i2c.ko` (the I2C controllers), `soc_fb.ko` (the LCD controller, `/dev/fb0`), `soc_msc.ko` (the MMC/SD controllers: the microSD slot and the Wi-Fi chip's SDIO), `axp2101.ko` (the PMIC: regulators and power off) | the same |
-| Wi-Fi | `brcmfmac.ko`, `brcmutil.ko` and `bcm_wlbt_power.ko` in place of `cywdhd.ko` | the same; on an R1 with the AIC8800 (X1600EN/HN SoC), `aic8800_bsp.ko`, `aic8800_fdrv.ko` and `aic8800_btlpm.ko` |
-
-### System libraries
-
-`assets/<model>/usr/lib` and `usr/bin` carry newer builds of libraries and
-programs the stock firmware has, the same files in both models:
-
-| | stock | assets |
-|---|---|---|
-| `libssl.so.1.1`, `libcrypto.so.1.1` | OpenSSL 1.1.1f | 1.1.1w |
-| `libupnp.so.6`, `libixml.so.2`, `libthreadutil.so.6` | pupnp 1.6.21 | 1.6.25 |
-| `libsndfile.so.1` | 1.0.28 | 1.2.2 |
-| `libfdk-aac.so.2` | 2.0.1 | 2.0.3 |
-| `ntfs-3g` | 2015.3.14 | 2022.10.3, with libntfs-3g linked in |
-| `thttpd` | 2.27 | 2.29 |
-| `dmrd` (DLNA renderer) | HiBy's closed gmediarender build | gmrender-resurrect 0.3.1, with an output to the player (`tools/system-libs/gmrender/`) |
-| `shairport` (AirPlay) | HiBy's closed Shairport build | Shairport 1.x, with an output to the player (`tools/system-libs/shairport/`) |
-
-The sonames, paths and build options are the stock ones, so the stock
-programs that use them (`wpa_supplicant`, `ntpd`, `curl`, `adbd`, `bluealsa`)
-load them unchanged. `dmrd` and `shairport` take the stock ones' command lines
-and speak their protocol to the player, so nothing else changes for them. The
-stock `udp_server`, the beacon HiBy's phone app finds the transfer page by, is
-gone: the player sends it itself. They are built by
-`tools/system-libs/build.sh` from the upstream sources, against the device's
-own glibc 2.22 taken from a stock rootfs, and checked with
-`tools/system-libs/abicheck.py`:
-
-```bash
-# Ubuntu 24.04, or docker run -it -v "$PWD":/w ubuntu:24.04
-apt install gcc-9-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cross \
-    autoconf automake libtool pkg-config make git perl python3-pyelftools zlib1g-dev
-tools/system-libs/build.sh <extracted stock rootfs> out
-```
-
-`out/usr/lib` and `out/usr/bin` then go into `assets/R3PII/` and `assets/R1/`.
+`kernel/xImage-<model>` replaces the stock kernel: it may not be bigger than
+the kernel partition, and its size and md5 go into `ota_update.in`.
 
 ### Patches
 
@@ -534,14 +469,11 @@ sonix-player/
 │   ├── assets/
 │   │   ├── R3PII/                   the R3 Pro II overlay
 │   │   │   ├── etc/                 boot logos (480x720), start scripts, D-Bus policy, cert.pem
-│   │   │   ├── module_driver/       the open-source modules, gt9xx_touch.ko among them; gt9xx_touch.sh for five fingers and leds_sgm31324_add.sh with 3 added LED registers
-│   │   │   └── usr/                 bluealsa 4.3.1, resources required by Sonix Player
+│   │   │   └── usr/                 scripts, resources required by Sonix Player
 │   │   └── R1/                      the R1 overlay
 │   │       ├── etc/                 boot logos (480x800), start scripts, D-Bus policy, cert.pem
-│   │       ├── module_driver/       the open-source modules, cst8xx_touch.ko among them; cst8xx_touch.sh for two fingers
-│   │       └── usr/                 bluealsa 4.3.1, resources required by Sonix Player
-│   │                                
-│   ├── kernel/                      xImage-R3PII and xImage-R1, from hiby-custom-kernel
+│   │       └── usr/                 scripts, resources required by Sonix Player
+│   │
 │   └── sonix_firmware_packer.sh     
 │
 │
@@ -553,10 +485,6 @@ sonix-player/
 │   │   
 │   │
 │   ├── launcher/                    sonix_launch.c: runs the player, reboots when it exits
-│   │
-│   ├── rockboxdev/                  builds the MIPS cross toolchain, first `make target` only
-│   │   ├── toolchain-patches/       three patches gcc and binutils needed on a modern host
-│   │   └── rockboxdev.sh
 │   │
 │   ├── src/
 │   │   ├── gb/                      Gearboy, upstream and untouched
@@ -603,9 +531,9 @@ sonix-player/
 │   │   │
 │   │   └── main.c                   entry point: display, input, and the startup order
 │   │
-│   ├── tools/                       generators, seal_streamkeys.py, the multitouch patches for the stock
-│   │                                touch drivers, and system-libs/, the build of the system libraries
-│   │                                in the assets
+│   ├── tools/                       generators, seal_streamkeys.py, and system-programs/, our changes
+│   │                                to the programs Buildroot builds for the player (dmrd, shairport,
+│   │                                bt_uart_setup)
 │   │
 │   ├── web/                         Wi-Fi transfer page, source of src/system/net/webpage.h
 │   │   ├── icons/                   26 Lucide glyphs, inlined as <symbol>
@@ -618,7 +546,6 @@ sonix-player/
 │
 ├── FEATURES.md                      
 ├── LICENSE                          
-├── PATCHES.md                       
 └── README.md
 ```
 

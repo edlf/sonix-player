@@ -55,17 +55,16 @@ GB_CFLAGS = -DGEARBOY_DISABLE_DISASSEMBLER -fno-exceptions -fno-rtti \
 
 `-DPERFORMANCE` is Gearboy's own switch: the CPU runs 75 machine cycles before the PPU, APU and timer are brought up to date instead of stepping one at a time. It is off. Mid-scanline effects break with it on.
 
-The target link carries `-static-libstdc++ -static-libgcc`. The device has `libstdc++.so.6.0.21`, which is `GLIBCXX_3.4.21` (the GCC 5 ABI), and the toolchain is GCC 9, which emits references up to `3.4.26`. Linked dynamically the binary does not start.
+The target link carries `-static-libstdc++ -static-libgcc`: the core is the only C++ on the device, and the firmware packer leaves `libstdc++.so` out of the image.
 
 `common.h` corrects color gamma with `powf()`.
-`src/system/core/glibc_compat.h`, force-included into every target unit, keeps that call on the symbol version the device's glibc 2.22 carries, and `make check-abi` fails the build if anything in the binary asks for a version that is not on the device.
 
 
 ## What the player hands over
 
 **Audio.** `audio_external_begin_latency()` opens the PCM at 46. Writing one frame's samples to a blocking PCM is also the metronome: the DAC's crystal sets the pace, so picture and sound cannot drift apart. The panel runs at 60 Hz and the game at 59.73, and frames that fall between two vsyncs are not seen.
 
-**Input.** LVGL's indev is a pointer device - one contact, one position. While a game runs, `panel_touch_enable(false)` parks it and `gbinput.c` reads the evdev node itself in the multitouch protocol, tracking up to five contacts. This needs the touch driver patch in [PATCHES.md](../../PATCHES.md); without it the emulator says so and falls back to one finger at a time.
+**Input.** LVGL's indev is a pointer device - one contact, one position. While a game runs, `panel_touch_enable(false)` parks it and `gbinput.c` reads the evdev node itself in the multitouch protocol, tracking up to five contacts. If the touch driver reports only one, the emulator says so and falls back to one finger at a time.
 On the host build the LVGL buttons stay.
 
 ## Updating Gearboy

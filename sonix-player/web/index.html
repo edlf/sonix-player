@@ -627,12 +627,6 @@ var openMenu = null;
 // .Spotlight-V100 and a ._ twin for every track.
 var showHidden = false;
 
-// The firmware's list.cgi cannot show hidden entries -- it drops any name whose
-// first character is a dot, in compiled code -- so the player publishes its own
-// listing at sonix-list and that is what this asks first. If it is not there (an
-// older player, a document root the symlink could not be made in), the stock one
-// answers and the eye simply has nothing to reveal.
-var lister = "sonix-list";
 var deviceName = "";
 
 var $ = function (id) { return document.getElementById(id); };
@@ -882,20 +876,13 @@ function post(endpoint, fields) {
   });
 }
 
-// One directory, from whichever lister is answering. The first failure of
-// sonix-list is taken as "this player does not have it" and the firmware's own is
-// used from then on -- one probe, not one per navigation.
+// One directory. The player answers this (src/system/net/webcgi.h), and unlike
+// the firmware's list.cgi it was, it can include the dot-files.
 function listing(target) {
-  var url = lister + "?path=" + encodeURIComponent(target) +
-            (lister === "sonix-list" && showHidden ? "&hidden=1" : "");
+  var url = "list?path=" + encodeURIComponent(target) + (showHidden ? "&hidden=1" : "");
 
   return fetch(url, { cache: "no-store" }).then(function (res) {
     if (res.ok) { return res.json(); }
-    if (lister === "sonix-list") {
-      lister = "list";
-      updateHiddenButton();
-      return listing(target);
-    }
     throw new Error("HTTP " + res.status);
   });
 }
@@ -1136,12 +1123,8 @@ $("mkdir").onclick = function () {
 // dot-files too -- .Trashes, ._ twins, whatever a computer left behind.
 function updateHiddenButton() {
   var button = $("hidden");
-  var can = lister === "sonix-list";
 
-  button.disabled = !can;
-  button.title = !can
-    ? "{{js|Il firmware di questo player non può mostrare i file nascosti}}"
-    : (showHidden ? "{{js|Nascondi i file nascosti}}" : "{{js|Mostra i file nascosti}}");
+  button.title = showHidden ? "{{js|Nascondi i file nascosti}}" : "{{js|Mostra i file nascosti}}";
 
   button.querySelector("use").setAttribute("href", showHidden ? "#eye-on" : "#eye-off");
   button.querySelector(".svgicon").style.color = showHidden ? "var(--accent)" : "";
