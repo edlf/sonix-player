@@ -1219,6 +1219,10 @@ static void *sd_hotplug_thread(void *arg) {
 	storage_config_t *storage_cfg = runtime->storage_cfg;
 
 	int sock = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
+	if (sock < 0) {
+		perror("netlink socket");
+		return NULL;
+	}
 
 	struct sockaddr_nl addr = {
 		.nl_family = AF_NETLINK,

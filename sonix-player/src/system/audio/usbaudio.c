@@ -410,17 +410,21 @@ static void find_volume_control(int card) {
 	}
 	unsigned int count = snd_ctl_elem_list_get_count(list);
 	if (snd_ctl_elem_list_alloc_space(list, count) < 0 || snd_ctl_elem_list(ctl, list) < 0) {
+		snd_ctl_elem_list_free_space(list);
 		snd_ctl_close(ctl);
 		return;
 	}
 
+	// Once, out here: alloca space is only given back when the function
+	// returns, so inside the loop it would grow the stack by every control.
+	snd_ctl_elem_id_t *id;
+	snd_ctl_elem_info_t *info;
+	snd_ctl_elem_id_alloca(&id);
+	snd_ctl_elem_info_alloca(&info);
+
 	static const char SUFFIX[] = "Playback Volume";
 	for (unsigned int i = 0; i < count && !volume_control[0]; i++) {
-		snd_ctl_elem_id_t *id;
-		snd_ctl_elem_info_t *info;
-
-		snd_ctl_elem_id_alloca(&id);
-		snd_ctl_elem_info_alloca(&info);
+		snd_ctl_elem_info_clear(info);
 		snd_ctl_elem_list_get_id(list, i, id);
 		snd_ctl_elem_info_set_id(info, id);
 		if (snd_ctl_elem_info(ctl, info) < 0 ||

@@ -245,7 +245,7 @@ static void render_plot(void) {
 	// The line itself, its edges smoothed by the distance to it.
 	float half = 1.6f;
 	for (int x = 0; x < w; x++) {
-		float slope = x + 1 < w ? ys[x + 1] - ys[x] : ys[x] - ys[x - 1];
+		float slope = x + 1 < w ? ys[x + 1] - ys[x] : x > 0 ? ys[x] - ys[x - 1] : 0.0f;
 		float norm = sqrtf(1.0f + slope * slope);
 		float reach = half * norm + 2.0f;
 		int a = (int)floorf(ys[x] - reach);
