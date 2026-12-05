@@ -30,8 +30,7 @@
 #include "src/system/library/cue.h"
 #include "src/system/library/folderorder.h"
 #include "src/system/playback/playlist.h"
-// SQLite is vendored: this header, not the system's.
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 #include "src/system/device/sysinfo.h"
 #include "src/system/core/utils.h"
 #include "src/system/net/wifi.h"

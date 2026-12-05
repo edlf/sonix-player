@@ -5,11 +5,11 @@
 #include "src/system/decode/mp4.h"
 #include "src/system/decode/apedec.h"
 #include "src/system/library/oggtags.h"
-#include "src/system/image/miniz/miniz_tinfl.h"
 #include "src/system/core/config.h"
 #include "src/system/core/utils.h"
 
 #include <ctype.h>
+#include <zlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1130,9 +1130,10 @@ static uint8_t *id3_inflate(const uint8_t *data, size_t len, uint32_t size, size
 	if (!out) {
 		return NULL;
 	}
-	size_t got = tinfl_decompress_mem_to_mem(out, size, data, len,
-											 TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-	if (got == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED || got == 0) {
+	// A zlib stream (ID3v2.4 4.1.2): uncompress2 wants all of it to fit.
+	uLongf got = size;
+	uLong in_len = len;
+	if (uncompress2(out, &got, data, &in_len) != Z_OK || got == 0) {
 		free(out);
 		return NULL;
 	}

@@ -17,11 +17,9 @@
 // -- and then extracts exactly one member on demand.
 //
 // It is written here rather than taken from a library because the player
-// already has the expensive half: tinfl, miniz's inflate, which decodes every
-// PNG cover on the card (src/system/image/miniz). What a ZIP adds on top of
-// inflate is a directory format, and that is a few hundred lines. Linking a
-// second copy of inflate -- which is what adding minizip would do -- would cost
-// more code than this file is.
+// already has the expensive half, inflate (zlib, which also decodes the PNG
+// covers). What a ZIP adds on top of inflate is a directory format, and that
+// is a few hundred lines -- less than minizip would bring.
 //
 // What is deliberately missing: writing, encryption, ZIP64 beyond the size
 // fields, multi-disk archives, and anything to do with the data descriptor.

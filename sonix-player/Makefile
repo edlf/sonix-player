@@ -77,9 +77,9 @@ endif
 CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
 # The libraries the player links, found through pkg-config: on the host the
 # system's (libfreetype-dev, libopusfile-dev, libwavpack-dev, libssl-dev,
-# libfdk-aac-dev, libsndfile1-dev, zlib1g-dev), on the target the root fs's
+# libfdk-aac-dev, libsndfile1-dev, zlib1g-dev, libsqlite3-dev), on the target the root fs's
 # (Buildroot's).
-PLAYER_PKGS = freetype2 opusfile wavpack openssl fdk-aac sndfile zlib
+PLAYER_PKGS = freetype2 opusfile wavpack openssl fdk-aac sndfile zlib sqlite3
 
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
 # has to be among the -I in both cases.
@@ -106,9 +106,9 @@ HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg
 #
 # -ffunction-sections -fdata-sections: every function and every object in a
 # section of its own, so that --gc-sections (TARGET_LDFLAGS) can leave out the
-# ones nothing calls -- the LVGL widgets the interface never creates, the parts
-# of SQLite it never asks for. The player locks its code into RAM at startup
-# (lock_code_pages in main.c), so code that is never run is memory that is
+# ones nothing calls -- the LVGL widgets the interface never creates, for one.
+# The player locks its code into RAM at startup
+# (lock_code_pages in src/system/core/guard.c), so code that is never run is memory that is
 # never given back. What stays is compiled exactly as before.
 TARGET_LIB_CFLAGS = $(shell $(PKG_CONFIG_TARGET) --cflags $(PLAYER_PKGS))
 TARGET_LIB_LIBS = $(shell $(PKG_CONFIG_TARGET) --libs $(PLAYER_PKGS))
@@ -127,8 +127,7 @@ TARGET_CFLAGS = $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -
 # cache, smaller code is seldom slower code.
 #
 # The hot paths: the audio chain and its effects, the decoders, the Game Boy
-# core, and LVGL's software renderer and colour mixing. SQLite is at -O2, the
-# level it is normally built at.
+# core, and LVGL's software renderer and colour mixing.
 #
 # TARGET_OPT is per object: the default level everywhere, the hot one on the
 # objects matching TARGET_HOT_PATTERNS.

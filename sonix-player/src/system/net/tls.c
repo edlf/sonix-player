@@ -303,7 +303,7 @@ int tls_read(tls_conn_t *c, void *buf, int len) {
 // http.c it cannot be given MSG_NOSIGNAL: OpenSSL owns that call. So a peer
 // that has gone away raises SIGPIPE, and on this device a process that dies
 // takes the whole player with it -- the launcher reboots the machine. The
-// protection is main.c's signal(SIGPIPE, SIG_IGN), set before anything else
+// protection is guard.c's signal(SIGPIPE, SIG_IGN), set before anything else
 // starts; reusing this file anywhere without that has to repeat it.
 int tls_write(tls_conn_t *c, const void *buf, int len) {
 	if (!c || !c->ssl || len <= 0) {

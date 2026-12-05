@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 #include "src/system/core/utils.h"
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 #include "src/system/streaming/podcastrss.h"
 
 // Followed podcasts, in an SQLite database: <card>/.local/podcast.db.

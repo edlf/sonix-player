@@ -11,7 +11,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 
 #include "src/system/library/albumart.h"
 #include "src/system/streaming/podcastcache.h"

@@ -19,7 +19,7 @@
 #include <unistd.h>
 
 #include "src/system/core/config.h"
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 #include "src/system/library/cue.h"
 #include "src/system/decode/mp4.h"
 #include "src/system/decode/apedec.h"

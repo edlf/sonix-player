@@ -435,7 +435,7 @@ lv_obj_t *settingsrow_slider(lv_obj_t *parent, const char *name, int steps, lv_o
 // RELEASED, which also arrives at the end of a drag that started on it and that
 // no scroll claimed: a swipe-back, or a scroll that latched late. CLICKED is
 // the event a drag never produces: LVGL drops it once a scroll has started,
-// and the tap guard in main.c drops it once the finger has moved.
+// and the tap guard in display.c drops it once the finger has moved.
 static void switch_tap_cb(lv_event_t *e) {
 	lv_obj_t *sw = lv_event_get_user_data(e);
 	if (!sw || lv_obj_has_state(sw, LV_STATE_DISABLED)) {

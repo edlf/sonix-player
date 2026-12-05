@@ -5,11 +5,8 @@
 //
 // Gearboy calls miniz for two things: the CRC32 it identifies the M161 and
 // MultiMBC1 cartridges with, and reading a ROM out of a .zip. Only the CRC32
-// is real here; the zip reader always answers "not a zip".
-//
-// Real miniz cannot be linked beside src/system/image/miniz, the inflate
-// subset that decodes cover-art PNGs: the two export the same symbols, and the
-// link stops at "multiple definition of tinfl_decompressor_free".
+// is real here (zlib's); the zip reader always answers "not a zip". ROMs
+// arrive from a file path, so real miniz would be a second inflate for nothing.
 
 #include <stddef.h>
 

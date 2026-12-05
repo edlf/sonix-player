@@ -61,7 +61,7 @@ const char *sysinfo_ota_repo(void);
 // subtract from screen_height in unsigned arithmetic, and LVGL's fbdev driver
 // reports 800x480 until its file is set. The framebuffer size only picks a row
 // of this table, by exact match, when the name is missing (panel_size() in
-// main.c).
+// display.c).
 typedef struct {
 	const char *name;		 // as written in system-info.json
 	int panel_width;		 // the panel, on the device and on the simulator alike

@@ -11,7 +11,7 @@
 
 #include "src/system/core/config.h"
 #include "src/system/core/utils.h"
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 #include "src/system/library/metadata.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastdl.h"

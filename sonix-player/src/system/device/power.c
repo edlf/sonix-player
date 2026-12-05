@@ -1658,7 +1658,7 @@ void power_screen_on(void) {
 	// The sysfs blank/unblank cycle tears down the panel's scan-out, and on this
 	// hardware the controller does not re-present the framebuffer just because
 	// fresh pixels were copied into it -- it must be kicked explicitly. How
-	// depends on which display path is active, so main.c owns the kick: it
+	// depends on which display path is active, so display.c owns the kick: it
 	// restores the video mode (some drivers reset the page-flipping display's
 	// double-height virtual resolution on blank) and re-arms scan-out around
 	// this one wake repaint.
