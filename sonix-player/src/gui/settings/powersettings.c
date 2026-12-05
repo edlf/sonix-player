@@ -27,6 +27,8 @@ static const struct {
 	{15, "power_15_minutes"}, {30, "power_30_minutes"}, {60, "power_1_hour"}, {120, "power_2_hours"}, {180, "power_3_hours"}, {360, "power_6_hours"},
 };
 #define AUTO_OFF_COUNT ((int)(sizeof(AUTO_OFF) / sizeof(AUTO_OFF[0])))
+// Auto power-off is on by default, after 6 hours idle.
+#define AUTO_OFF_DEFAULT_MINUTES 360
 
 // How long the screen stays dark before standby. Saved in seconds under
 // [power] standby_mem_seconds, which power.c reads at startup.
@@ -66,13 +68,13 @@ static int charge_index(void) {
 }
 
 static int auto_off_index(void) {
-	int minutes = (int)config_get_int("power", "auto_off_minutes", 30);
+	int minutes = (int)config_get_int("power", "auto_off_minutes", AUTO_OFF_DEFAULT_MINUTES);
 	for (int i = 0; i < AUTO_OFF_COUNT; i++) {
 		if (AUTO_OFF[i].minutes == minutes) {
 			return i;
 		}
 	}
-	return 1;
+	return AUTO_OFF_COUNT - 1; // 6 hours, the default
 }
 
 // A wait saved by hand that is not one of the four lands on the next one up,
@@ -113,7 +115,7 @@ void powersettings_apply(void) {
 		power_set_charge_limit(CHARGE_LIMIT_MIN + (charge_index() * CHARGE_LIMIT_STEP));
 	}
 
-	power_set_auto_off(config_get_bool("power", "auto_off", false), (uint32_t)AUTO_OFF[auto_off_index()].minutes);
+	power_set_auto_off(config_get_bool("power", "auto_off", true), (uint32_t)AUTO_OFF[auto_off_index()].minutes);
 
 	// Suspend-to-RAM standby, on by default: saves battery by suspending the
 	// player shortly after the screen goes off.
@@ -179,7 +181,7 @@ static void refresh_labels(void) {
 	}
 
 	// One card: the slider is only on it while the toggle is on.
-	bool auto_off = config_get_bool("power", "auto_off", false);
+	bool auto_off = config_get_bool("power", "auto_off", true);
 	if (auto_off) {
 		lv_obj_add_state(auto_off_switch, LV_STATE_CHECKED);
 	} else {
