@@ -740,7 +740,7 @@ static void check_dirty_card(const char *device) {
 // Mounts the card with the mount(2) syscall, and ntfs-3g for NTFS. The
 // syscall reaches only filesystems built into the kernel, which on these
 // players include exFAT and FAT.
-static int mount_sd_directly(const char *device, const char *mount_point) {
+int storage_mount_device(const char *device, const char *mount_point) {
 	// Cards come formatted every which way and the kernel does not guess, so
 	// the plausible types are tried in order of likelihood.
 	//
@@ -852,7 +852,7 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 
 	// mount(2), with ntfs-3g for NTFS: exFAT and FAT are in the kernel, so
 	// this covers every card the stock mount daemon did.
-	if (mount_sd_directly(device, mount_point) == 0) {
+	if (storage_mount_device(device, mount_point) == 0) {
 		return mount_settled(mount_point);
 	}
 

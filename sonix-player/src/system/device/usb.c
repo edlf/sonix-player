@@ -1,8 +1,10 @@
 #include "usb.h"
 
 #include "src/system/device/adb.h"
+#include "src/system/device/gadget.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/system.h"
 
 #include <dirent.h>
 #include <limits.h>
@@ -12,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "src/system/library/audiobookdb.h"
@@ -148,16 +152,7 @@ static bool vbus_present(void) {
 // True while the ADB gadget exists and is bound to the USB controller (its
 // UDC file holds the controller's name). Bound means the controller is busy
 // and the mass-storage script's own gadget could never attach.
-static bool adb_gadget_bound(void) {
-	char *content = read_file_content(ADB_GADGET "/UDC");
-	if (!content) {
-		return false;
-	}
-	content[strcspn(content, "\r\n")] = '\0';
-	bool bound = content[0] != '\0';
-	free(content);
-	return bound;
-}
+static bool adb_gadget_bound(void) { return gadget_is_bound(ADB_GADGET); }
 
 // Set while DAC mode owns the USB controller: nothing in this file may touch
 // the gadget then. Without it the watcher thread sees a cable, calls
@@ -312,48 +307,66 @@ static void ensure_storage_gadget(void) {
 	usb_inquiry_string(inquiry, sizeof(inquiry));
 	const char *product = usb_product();
 
-	char cmd[2048];
 	// The descriptors are written every time the gadget is about to be bound,
 	// not only when it is created. DAC mode builds its audio function in this
 	// same gadget (usbdac.c) and leaves its own class, configuration name and
 	// power draw behind; a card reader bound over those looks to the host like
 	// an audio device with a disk in it, and a phone gives up on it.
-	snprintf(cmd, sizeof(cmd),
-			 "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
-			 "mkdir -p %s/strings/0x409 %s/configs/c.1/strings/0x409 && cd %s && "
-			 "if ! grep -q '[a-zA-Z0-9]' UDC; then "
-			 "echo 0x00 > bDeviceClass; "
-			 "echo 0x00 > bDeviceSubClass; "
-			 "echo 0x00 > bDeviceProtocol; "
-			 "echo 0x0200 > bcdUSB; "
-			 "echo 0x0100 > bcdDevice; "
-			 "echo %s > idVendor; "
-			 "echo %s > idProduct; "
-			 "echo '%s' > strings/0x409/manufacturer; "
-			 "echo '%s' > strings/0x409/product; "
-			 "echo '%s %s' > strings/0x409/serialnumber; "
-			 "echo 500 > configs/c.1/MaxPower; "
-			 "echo 0x80 > configs/c.1/bmAttributes; "
-			 "echo storage > configs/c.1/strings/0x409/configuration; "
-			 "for l in configs/c.1/*; do "
-			 "[ -L \"$l\" ] && [ \"$l\" != configs/c.1/mass_storage.0 ] && rm -f \"$l\"; "
-			 "done; "
-			 "fi; "
-			 "if [ ! -d functions/mass_storage.0 ]; then "
-			 "mkdir functions/mass_storage.0; "
-			 "echo 0 > functions/mass_storage.0/lun.0/ro; "
-			 "echo 1 > functions/mass_storage.0/lun.0/removable; "
-			 "echo 1 > functions/mass_storage.0/lun.0/nofua; "
-			 "echo 0 > functions/mass_storage.0/lun.0/cdrom; "
-			 "echo '' > functions/mass_storage.0/lun.0/file; "
-			 "echo '%s' > functions/mass_storage.0/lun.0/inquiry_string 2>/dev/null; "
-			 "fi; "
-			 "[ -e configs/c.1/mass_storage.0 ] || ln -s functions/mass_storage.0 configs/c.1; "
-			 "grep -q '[a-zA-Z0-9]' UDC || echo $(ls /sys/class/udc/ | head -n1) > UDC",
-			 STORAGE_GADGET, STORAGE_GADGET, STORAGE_GADGET, USB_ID_VENDOR, USB_ID_PRODUCT, USB_MANUFACTURER,
-			 product, USB_MANUFACTURER, product, inquiry);
-	int rc = system(cmd);
-	(void)rc;
+	const char *g = STORAGE_GADGET;
+	if (!gadget_configfs_mount() || !gadget_mkdirs(g, "strings/0x409") ||
+		!gadget_mkdirs(g, "configs/c.1/strings/0x409")) {
+		fprintf(stderr, "usb: cannot build the storage gadget\n");
+		return;
+	}
+
+	if (!gadget_is_bound(g)) {
+		char serial[128];
+		snprintf(serial, sizeof(serial), "%s %s", USB_MANUFACTURER, product);
+
+		gadget_attr(g, "bDeviceClass", "0x00");
+		gadget_attr(g, "bDeviceSubClass", "0x00");
+		gadget_attr(g, "bDeviceProtocol", "0x00");
+		gadget_attr(g, "bcdUSB", "0x0200");
+		gadget_attr(g, "bcdDevice", "0x0100");
+		gadget_attr(g, "idVendor", USB_ID_VENDOR);
+		gadget_attr(g, "idProduct", USB_ID_PRODUCT);
+		gadget_attr(g, "strings/0x409/manufacturer", USB_MANUFACTURER);
+		gadget_attr(g, "strings/0x409/product", product);
+		gadget_attr(g, "strings/0x409/serialnumber", serial);
+		gadget_attr(g, "configs/c.1/MaxPower", "500");
+		gadget_attr(g, "configs/c.1/bmAttributes", "0x80");
+		gadget_attr(g, "configs/c.1/strings/0x409/configuration", "storage");
+
+		// Whatever DAC mode linked into the configuration goes; the card
+		// reader's own function stays.
+		DIR *config = opendir(STORAGE_GADGET "/configs/c.1");
+		if (config) {
+			struct dirent *de;
+			while ((de = readdir(config)) != NULL) {
+				char path[PATH_MAX];
+				snprintf(path, sizeof(path), STORAGE_GADGET "/configs/c.1/%s", de->d_name);
+				struct stat st;
+				if (strcmp(de->d_name, "mass_storage.0") != 0 && lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
+					unlink(path);
+				}
+			}
+			closedir(config);
+		}
+	}
+
+	if (access(STORAGE_GADGET "/functions/mass_storage.0", F_OK) != 0 &&
+		gadget_mkdirs(g, "functions/mass_storage.0")) {
+		const char *lun = STORAGE_GADGET "/functions/mass_storage.0/lun.0";
+		gadget_attr(lun, "ro", "0");
+		gadget_attr(lun, "removable", "1");
+		gadget_attr(lun, "nofua", "1");
+		gadget_attr(lun, "cdrom", "0");
+		gadget_attr(lun, "file", "");
+		gadget_attr(lun, "inquiry_string", inquiry); // not on every kernel
+	}
+
+	gadget_link(g, "mass_storage.0", "c.1");
+	gadget_bind(g);
 }
 
 // Makes the host enumerate the gadget again, without rebuilding it: the same
@@ -371,14 +384,9 @@ static void storage_reenumerate(void) {
 		if (access(PATHS[i], W_OK) != 0) {
 			continue;
 		}
-		char cmd[256];
-		snprintf(cmd, sizeof(cmd), "echo 1 > %s", PATHS[i]);
-		int rc = system(cmd);
-		(void)rc;
+		gadget_attr(NULL, PATHS[i], "1");
 		usleep(300 * 1000);
-		snprintf(cmd, sizeof(cmd), "echo 0 > %s", PATHS[i]);
-		rc = system(cmd);
-		(void)rc;
+		gadget_attr(NULL, PATHS[i], "0");
 		fprintf(stderr, "usb: re-enumerated with the medium in, via %s\n", PATHS[i]);
 		return;
 	}
@@ -388,25 +396,6 @@ static void storage_reenumerate(void) {
 // tells a PC apart from a wall charger. VBUS alone cannot: a charger raises
 // it too, and exporting on VBUS meant every plug-in-to-charge stopped the
 // music and unmounted the card mid-listen.
-// The name of the one USB device controller, or false when there is none.
-static bool first_udc(char *out, size_t out_size) {
-	DIR *dir = opendir("/sys/class/udc");
-	if (!dir) {
-		return false;
-	}
-	bool found = false;
-	struct dirent *de;
-	while (!found && (de = readdir(dir)) != NULL) {
-		if (de->d_name[0] == '.') {
-			continue;
-		}
-		snprintf(out, out_size, "%s", de->d_name);
-		found = true;
-	}
-	closedir(dir);
-	return found;
-}
-
 static bool udc_configured(void) {
 	char *content = read_file_content("/sys/class/udc/13500000.otg_new/state");
 	if (!content) {
@@ -418,7 +407,7 @@ static bool udc_configured(void) {
 		// fifty-six, once a second, next to a thread that has to hand the card
 		// a period of audio on time. A directory and a small read cost nothing.
 		char name[NAME_MAX + 1];
-		if (!first_udc(name, sizeof(name))) {
+		if (!gadget_first_udc(name, sizeof(name))) {
 			return false;
 		}
 		char path[NAME_MAX + 32];
@@ -444,29 +433,19 @@ static bool udc_configured(void) {
 // Binds the gadget to the controller, or lets go of it. Two writes to one file:
 // the controller's name to take it, an empty line to give it back.
 //
-// Written straight, not through a shell, and for the same reason as first_udc()
-// above: this pair runs on the standby and wake path, which is exactly when
+// Written straight, not through a shell, and for the same reason as
+// udc_configured() above: this pair runs on the standby and wake path, which is exactly when
 // music is playing with the screen dark. A fork here is heard.
-static bool gadget_write_udc(const char *text) {
-	FILE *f = fopen(STORAGE_GADGET "/UDC", "w");
-	if (!f) {
-		return false;
-	}
-	bool ok = fprintf(f, "%s\n", text) >= 0;
-	if (fclose(f) != 0) {
-		ok = false; // the driver refusing the bind surfaces here, at close
-	}
-	return ok;
-}
+static bool gadget_write_udc(const char *text) { return gadget_attr(STORAGE_GADGET, "UDC", text); }
 
-static void gadget_unbind(void) { gadget_write_udc(""); }
+static void storage_unbind(void) { gadget_write_udc(""); }
 
 // Puts the gadget back on the controller. False when there is no gadget to put
 // back -- it has never been built, or something removed it -- and the caller
 // falls back to building one.
 static bool gadget_rebind(void) {
 	char udc[NAME_MAX + 1];
-	if (access(STORAGE_GADGET "/UDC", W_OK) != 0 || !first_udc(udc, sizeof(udc))) {
+	if (access(STORAGE_GADGET "/UDC", W_OK) != 0 || !gadget_first_udc(udc, sizeof(udc))) {
 		return false;
 	}
 	return gadget_write_udc(udc);
@@ -481,7 +460,7 @@ static bool gadget_rebind(void) {
 void usb_gadget_yield_to_adb(void) {
 	take_card_back("ADB is starting");
 	owner_changed();
-	gadget_unbind();
+	storage_unbind();
 }
 
 // Called after ADB shuts down. Its stop script also unmounts the whole
@@ -494,11 +473,7 @@ void usb_gadget_reclaim_from_adb(void) {
 	// The composite restore binds ADB's gadget again, and with adbd gone that
 	// gadget has nothing left to carry but still holds the controller.
 	if (!adb_is_running()) {
-		FILE *f = fopen(ADB_GADGET "/UDC", "w");
-		if (f) {
-			fputs("\n", f);
-			fclose(f);
-		}
+		gadget_unbind(ADB_GADGET);
 	}
 	owner_changed();
 	ensure_storage_gadget();
@@ -527,19 +502,12 @@ static void adb_keep_controller(void) {
 	}
 
 	char udc[NAME_MAX + 1];
-	if (!first_udc(udc, sizeof(udc))) {
+	if (!gadget_first_udc(udc, sizeof(udc))) {
 		return;
 	}
-	gadget_unbind(); // the card reader lets go; failing when it holds nothing is fine
+	storage_unbind(); // the card reader lets go; failing when it holds nothing is fine
 
-	bool ok = false;
-	FILE *f = fopen(ADB_GADGET "/UDC", "w");
-	if (f) {
-		ok = fprintf(f, "%s\n", udc) >= 0;
-		if (fclose(f) != 0) {
-			ok = false;
-		}
-	}
+	bool ok = gadget_attr(ADB_GADGET, "UDC", udc);
 
 	// Once per outcome: adbd not yet ready is retried every poll.
 	static int said = -1;
@@ -577,8 +545,7 @@ void usb_suspend_prepare(void) {
 	}
 	// Every gadget, not just ours: with ADB on it is adbd's gadget that holds
 	// the controller.
-	int rc = system("for u in /sys/kernel/config/usb_gadget/*/UDC; do echo '' > $u 2>/dev/null; done");
-	(void)rc;
+	gadget_unbind_all();
 	fprintf(stderr, "usb: gadgets unbound for suspend\n");
 }
 
@@ -591,44 +558,38 @@ void usb_resume_restore(void) {
 }
 
 // Adds the mass-storage function to the ADB gadget and rebinds it, giving the
-// host a composite adb+storage device. Shell, because this is precisely the
-// firmware's own scripting style and the sequence is standard configfs work:
-// unbind, add function, link into the config, rebind. The lun settings match
-// what the stock binary writes (ro=0 removable=1 nofua=1 cdrom=0). The adb
-// connection drops for a moment at the rebind and comes back on its own.
+// host a composite adb+storage device: unbind, add the function, link it into
+// the configuration, rebind. The lun settings match what the stock binary
+// writes (ro=0 removable=1 nofua=1 cdrom=0). The adb connection drops for a
+// moment at the rebind and comes back on its own.
 static void composite_export(void) {
-	char cmd[1024];
-	snprintf(cmd, sizeof(cmd),
-			 "cd %s && "
-			 "echo '' > UDC; "
-			 "echo '" USB_MANUFACTURER "' > strings/0x409/manufacturer 2>/dev/null; "
-			 "echo '%s' > strings/0x409/product 2>/dev/null; "
-			 "mkdir -p functions/mass_storage.0 && "
-			 "echo 0 > functions/mass_storage.0/lun.0/ro; "
-			 "echo 1 > functions/mass_storage.0/lun.0/removable; "
-			 "echo 1 > functions/mass_storage.0/lun.0/nofua; "
-			 "echo 0 > functions/mass_storage.0/lun.0/cdrom; "
-			 "echo %s > functions/mass_storage.0/lun.0/file; "
-			 "[ -e configs/c.1/mass_storage.0 ] || ln -s functions/mass_storage.0 configs/c.1; "
-			 "echo $(ls /sys/class/udc/ | head -n1) > UDC",
-			 ADB_GADGET, usb_product(), sd_device);
+	const char *g = ADB_GADGET;
+	const char *lun = ADB_GADGET "/functions/mass_storage.0/lun.0";
 	fprintf(stderr, "usb: adding storage to the adb gadget\n");
-	int rc = system(cmd);
-	fprintf(stderr, "usb: composite export exit code %d\n", rc);
+
+	gadget_unbind(g);
+	gadget_attr(g, "strings/0x409/manufacturer", USB_MANUFACTURER);
+	gadget_attr(g, "strings/0x409/product", usb_product());
+	bool ok = gadget_mkdirs(g, "functions/mass_storage.0");
+	if (ok) {
+		gadget_attr(lun, "ro", "0");
+		gadget_attr(lun, "removable", "1");
+		gadget_attr(lun, "nofua", "1");
+		gadget_attr(lun, "cdrom", "0");
+		ok = gadget_attr(lun, "file", sd_device);
+	}
+	ok = gadget_link(g, "mass_storage.0", "c.1") && ok;
+	ok = gadget_bind(g) && ok;
+	fprintf(stderr, "usb: composite export %s\n", ok ? "done" : "FAILED");
 }
 
 static void composite_restore(void) {
-	char cmd[1024];
-	snprintf(cmd, sizeof(cmd),
-			 "cd %s && "
-			 "echo '' > UDC; "
-			 "echo '' > functions/mass_storage.0/lun.0/file; "
-			 "rm -f configs/c.1/mass_storage.0; "
-			 "rmdir functions/mass_storage.0; "
-			 "echo $(ls /sys/class/udc/ | head -n1) > UDC",
-			 ADB_GADGET);
-	int rc = system(cmd);
-	fprintf(stderr, "usb: composite restore exit code %d\n", rc);
+	const char *g = ADB_GADGET;
+	gadget_unbind(g);
+	gadget_attr(g, "functions/mass_storage.0/lun.0/file", "");
+	gadget_remove_function(g, "mass_storage.0", "c.1");
+	bool ok = gadget_bind(g);
+	fprintf(stderr, "usb: composite restore %s\n", ok ? "done" : "FAILED");
 }
 
 // True while something is mounted on sd_mount (paths resolved, because the
@@ -709,10 +670,7 @@ static void storage_export(void) {
 	logging_suspend_for_usb();
 	btlog_card_release();
 
-	char umount_cmd[512];
-	snprintf(umount_cmd, sizeof(umount_cmd), "umount %s", sd_mount);
-	int umount_rc = system(umount_cmd);
-	(void)umount_rc;
+	umount(sd_mount);
 
 	// Handing the raw device to a PC while the card is still mounted here would
 	// corrupt the filesystem. If the first unmount did not take (a straggler
@@ -721,13 +679,11 @@ static void storage_export(void) {
 	// The loop also gives up if DAC mode takes the controller meanwhile:
 	// carrying on would insert the medium into what is by then the audio
 	// gadget, and the card would appear on the PC in DAC mode.
+	static const int UMOUNT_FLAGS[] = {0, MNT_FORCE, MNT_DETACH};
+	static const char *const UMOUNT_NAMES[] = {"plain", "forced", "lazy"};
 	for (int attempt = 0; attempt < 3 && mount_still_up() && !dac_owns_usb; attempt++) {
-		const char *flags = (attempt == 0) ? "" : (attempt == 1) ? "-f " : "-l ";
-		char cmd[512];
-		snprintf(cmd, sizeof(cmd), "umount %s%s", flags, sd_mount);
-		fprintf(stderr, "usb: card still mounted, retrying: %s\n", cmd);
-		int urc = system(cmd);
-		(void)urc;
+		fprintf(stderr, "usb: card still mounted, retrying: %s unmount of %s\n", UMOUNT_NAMES[attempt], sd_mount);
+		umount2(sd_mount, UMOUNT_FLAGS[attempt]);
 		sleep(1);
 	}
 	if (dac_owns_usb) {
@@ -747,10 +703,8 @@ static void storage_export(void) {
 		composite_export();
 		export_mode = EXPORT_ADB_COMPOSITE;
 	} else {
-		char cmd[512];
-		snprintf(cmd, sizeof(cmd), "echo %s > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file", sd_device);
-		int rc = system(cmd);
-		fprintf(stderr, "usb: medium inserted (%s), exit code %d\n", sd_device, rc);
+		bool ok = gadget_attr(STORAGE_GADGET "/functions/mass_storage.0/lun.0", "file", sd_device);
+		fprintf(stderr, "usb: medium inserted (%s): %s\n", sd_device, ok ? "ok" : "FAILED");
 		export_mode = EXPORT_OWN_GADGET;
 
 		// And then the host is asked to look again. It enumerated a card reader
@@ -764,8 +718,7 @@ static void storage_export(void) {
 
 	// What the controller thinks now, for the log: "CONFIGURED" means the PC
 	// accepted the device.
-	int lrc = system("for u in /sys/class/udc/*/state; do echo \"usb: udc $u: $(cat $u)\" >&2; done");
-	(void)lrc;
+	gadget_log_udc_state();
 
 	if (!suppress_popups) {
 		gui_post(popup_connected_cb, NULL);
@@ -782,8 +735,8 @@ static void storage_restore(void) {
 	} else {
 		// Take the medium out; the gadget stays bound (the PC now sees a card
 		// reader with no card, which is exactly the truth).
-		int rc = system("echo '' > " STORAGE_GADGET "/functions/mass_storage.0/lun.0/file");
-		fprintf(stderr, "usb: medium removed, exit code %d\n", rc);
+		bool ok = gadget_attr(STORAGE_GADGET "/functions/mass_storage.0/lun.0", "file", "");
+		fprintf(stderr, "usb: medium removed: %s\n", ok ? "ok" : "FAILED");
 	}
 	export_mode = EXPORT_NONE;
 
@@ -802,31 +755,21 @@ static void storage_restore(void) {
 	// firmware update.
 	if (mount_still_up()) {
 		fprintf(stderr, "usb: dropping the pre-export mount before reading the card again\n");
-		char cmd[2 * sizeof(sd_mount) + 64];
-		snprintf(cmd, sizeof(cmd), "umount %s 2>/dev/null || umount -l %s", sd_mount, sd_mount);
-		int urc = system(cmd);
-		(void)urc;
+		if (umount(sd_mount) != 0) {
+			umount2(sd_mount, MNT_DETACH);
+		}
 	}
 
 	// Mount it back, and check rather than hope: a remount that fails silently
-	// leaves the player with no card until a reboot. Try busybox until the mount
-	// point actually reads.
+	// leaves the player with no card until a reboot. The same mount as at
+	// startup (storage_mount_device, in system.c: the kernel's filesystems in
+	// order, ntfs-3g before the kernel's read-only ntfs), until the mount point
+	// actually reads.
 	for (int attempt = 0; attempt < 6 && !mount_still_up(); attempt++) {
 		if (attempt) {
 			sleep(1);
 		}
-		// The same order as at startup (mount_sd_directly in system.c): NTFS
-		// last, and ntfs-3g before the kernel's ntfs module, which mounts
-		// read-only and would leave the card browsable and nothing else after
-		// every USB session. The types are named rather than guessed: busybox
-		// guessing tries ntfs like any other type.
-		char remount[1600];
-		snprintf(remount, sizeof(remount),
-				 "mount -t exfat,vfat,ext4,ext3,ext2,ntfs3 %s %s 2>/dev/null || "
-				 "ntfs-3g %s %s -o big_writes,noatime 2>/dev/null || mount -t ntfs %s %s",
-				 sd_device, sd_mount, sd_device, sd_mount, sd_device, sd_mount);
-		int mrc = system(remount);
-		(void)mrc;
+		storage_mount_device(sd_device, sd_mount);
 	}
 	fprintf(stderr, "usb: card remounted on %s: %s\n", sd_mount, mount_still_up() ? "yes" : "NO");
 
@@ -973,7 +916,7 @@ static void *usb_thread(void *arg) {
 			}
 
 			if (!parked && !power_screen_is_on() && !adb_is_running()) {
-				gadget_unbind();
+				storage_unbind();
 				parked = true;
 				fprintf(stderr, "usb: no cable and the screen is dark; gadget unbound\n");
 			} else if (parked && power_screen_is_on()) {
