@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #include "src/system/core/utils.h"
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 #include "src/system/library/library.h" // library_collate_listorder: the shared ordering
 
 #define SCAN_MAX_DEPTH 12

@@ -35,9 +35,9 @@ The core produces RGB565, which is the framebuffer format of this device, so bet
 
 Gearboy pulls in miniz for two things: the CRC32 it identifies the M161 and MultiMBC1 multi-game cartridges with, and reading ROMs out of a `.zip`. Only the first is used here - ROMs arrive from a file path.
 
-Real miniz also cannot sit beside what the player already carries. `src/system/image/miniz` is the inflate subset that decodes cover-art PNGs, and the two export the same symbols; the link stops at `multiple definition of tinfl_decompressor_free`.
+Real miniz would be a second inflate beside zlib, which the player already links.
 
-So `miniz/` here is 130 lines: the real zlib CRC32, and a zip reader that always answers "not a zip". Gearboy's own sources stay byte-identical to upstream. If an update starts calling a miniz symbol that is not in the stand-in, the link says so.
+So `miniz/` here is a few dozen lines: `mz_crc32` passed on to zlib's `crc32`, and a zip reader that always answers "not a zip". Gearboy's own sources stay byte-identical to upstream. If an update starts calling a miniz symbol that is not in the stand-in, the link says so.
 
 ## Building
 

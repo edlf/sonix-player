@@ -794,7 +794,7 @@ const char *radio_station_problem(const radio_station_t *station) {
 // could not be written): they do nothing and say so by returning zero.
 // ---------------------------------------------------------------------------
 
-#include "src/system/db/sqlite3.h"
+#include <sqlite3.h>
 
 static pthread_mutex_t store_lock = PTHREAD_MUTEX_INITIALIZER;
 static sqlite3 *store;

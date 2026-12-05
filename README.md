@@ -88,7 +88,7 @@ sudo dnf install gcc gcc-c++ make git pkgconf-pkg-config \
 sudo apt install build-essential git pkg-config \
                  libsdl2-dev libfreetype-dev libopusfile-dev \
                  libwavpack-dev libasound2-dev libssl-dev \
-                 libfdk-aac-dev libsndfile1-dev zlib1g-dev
+                 libfdk-aac-dev libsndfile1-dev zlib1g-dev libsqlite3-dev
 ```
 
 `libfdk-aac-dev` is in Debian's `non-free` component (Ubuntu: `multiverse`).
@@ -97,7 +97,7 @@ sudo apt install build-essential git pkg-config \
 
 ```bash
 sudo pacman -S base-devel git sdl2 freetype2 opusfile wavpack alsa-lib openssl \
-                libfdk-aac libsndfile zlib
+                libfdk-aac libsndfile zlib sqlite
 ```
 
 `opusfile` pulls in `opus` and `libogg` by itself.
@@ -489,7 +489,7 @@ sonix-player/
 │   ├── src/
 │   │   ├── gb/                      Gearboy, upstream and untouched
 │   │   │   ├── core/                78 files: the emulator itself
-│   │   │   └── miniz/               reads a ROM straight out of a .zip
+│   │   │   └── miniz/               CRC32 (zlib) and a zip reader that reads nothing
 │   │   │
 │   │   ├── gui/                     
 │   │   │   ├── audio/               EQ, PEQ, AutoEq, MSEB, the DAC page and the metronome
@@ -511,10 +511,9 @@ sonix-player/
 │   │   ├── system/                  
 │   │   │   ├── audio/               ALSA, volume, filter chain, USB audio, headset
 │   │   │   ├── bluetooth/           the whole stack, run by the player and not by the firmware
-│   │   │   ├── core/                config, language, logging, paths, utils
-│   │   │   ├── db/                  SQLite
+│   │   │   ├── core/                config, language, logging, paths, utils, crash guard
 │   │   │   ├── decode/              one file per format, plus the dispatcher and CUE handling
-│   │   │   ├── device/              power, screen, buttons, USB, storage, ADB, firmware and online
+│   │   │   ├── device/              power, screen (display.c), buttons, USB, storage, ADB, firmware and online
 │   │   │   │                        updates, LED, clock and time zones, boot logo, charging screen
 │   │   │   ├── ebook/               EPUB parsing: zip, XML, XHTML, CSS, OPF, arenas
 │   │   │   ├── gearboy/             the emulator's glue: input, ROM database, save states
@@ -529,7 +528,7 @@ sonix-player/
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink
 │   │   │   └── streaming/           Tidal, Qobuz, radio and podcast clients, downloads, OPML, caches
 │   │   │
-│   │   └── main.c                   entry point: display, input, and the startup order
+│   │   └── main.c                   entry point: the startup order and the main loop
 │   │
 │   ├── tools/                       generators, seal_streamkeys.py, and system-programs/, our changes
 │   │                                to the programs Buildroot builds for the player (dmrd, shairport,

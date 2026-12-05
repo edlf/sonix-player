@@ -3,12 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The inflate the player already has. It is compiled into png_scaled.c, which
-// includes miniz's tinfl_impl.inc to decode the PNG covers; the symbols are
-// global, so this file declares what it needs and links against that one copy.
-// Including the .inc again here would be a second inflate in the binary and a
-// duplicate-symbol error at the link.
-#include "src/system/image/miniz/miniz_tinfl.h"
+#include <zlib.h>
 
 // The end-of-central-directory record, and how far back from the end of the
 // file it may sit. It is 22 bytes plus a comment of up to 64 KB; EPUBs have no
@@ -263,13 +258,21 @@ void *epub_zip_extract(const epub_zip_t *zip, int index, epub_arena_t *arena, ui
 		}
 
 		// A raw deflate stream, not a zlib one: a ZIP member has no zlib
-		// header. The output buffer holds the whole result, whose size the
-		// directory already gave, so the non-wrapping flag applies and tinfl
-		// needs no window of its own.
-		size_t written = tinfl_decompress_mem_to_mem(out, e->uncomp_size, packed, e->comp_size,
-													 TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+		// header (negative window bits). The output buffer holds the whole
+		// result, whose size the directory already gave, so one call does it.
+		z_stream zs;
+		memset(&zs, 0, sizeof(zs));
+		int rc = inflateInit2(&zs, -MAX_WBITS);
+		if (rc == Z_OK) {
+			zs.next_in = packed;
+			zs.avail_in = (uInt)e->comp_size;
+			zs.next_out = (Bytef *)out;
+			zs.avail_out = (uInt)e->uncomp_size;
+			rc = inflate(&zs, Z_FINISH);
+			inflateEnd(&zs);
+		}
 		free(packed);
-		if (written != e->uncomp_size) {
+		if (rc != Z_STREAM_END || zs.total_out != e->uncomp_size) {
 			return NULL;
 		}
 	}

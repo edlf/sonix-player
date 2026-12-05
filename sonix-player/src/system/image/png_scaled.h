@@ -9,9 +9,9 @@
 // stb_image inflates the whole image before handing it over, which for a large
 // PNG is tens of megabytes of pixels plus the filtered stream -- over any budget
 // a 64 MB device can offer. Unlike progressive JPEG, PNG can be decoded one
-// scanline at a time: this decoder inflates the IDAT stream through miniz's
-// tinfl, unfilters each row against the previous one, and box-averages k x k
-// blocks straight into the output. Peak memory is two rows, a 32 KB inflate
+// scanline at a time: this decoder inflates the IDAT stream through zlib,
+// unfilters each row against the previous one, and box-averages k x k blocks
+// straight into the output. Peak memory is two rows, zlib's 32 KB inflate
 // window and the (small) output, whatever the source size.
 //
 // Handles 8-bit non-interlaced PNGs in grayscale, gray+alpha, RGB, RGBA and

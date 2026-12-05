@@ -2132,7 +2132,7 @@ void input_host_button(int code, bool down) {
 // controller probing late moves them. event0 and event2, the numbers they
 // usually have, only when neither name is found.
 //
-// The touch panel is watched too, as the node main.c found for it: with
+// The touch panel is watched too, as the node display.c found for it: with
 // double-tap wake on, its controller reports the wake tap as a power-key
 // press while the panel is blanked. Its coordinates are ABS events, which
 // these threads ignore.

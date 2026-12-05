@@ -5,7 +5,7 @@
 
 // Who owns the touchscreen.
 //
-// Declared here, defined in main.c -- that is where touch is opened -- with an
+// Declared here, defined in display.c -- that is where touch is opened -- with an
 // empty version for the host build. Same shape as display_rotation_supported()
 // and friends in power.h, which live there for the same reason (and
 // display_get_rotated() is what a caller reading the panel itself needs:

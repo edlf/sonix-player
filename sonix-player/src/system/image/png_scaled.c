@@ -4,9 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-// miniz's streaming inflate, compiled into this translation unit. Nothing
-// else links it, so there are no symbol clashes to manage.
-#include "miniz/tinfl_impl.inc"
+#include <zlib.h>
+
+// How much inflated data one inflate() call hands back to be cut into
+// scanlines. zlib keeps its own 32 KB window; this is only the hand-over.
+#define PNG_INFLATE_CHUNK 8192
 
 // ---------------------------------------------------------------------------
 // PNG plumbing
@@ -285,13 +287,18 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 	s.acc = calloc((size_t)s.out_w * 3, sizeof(uint32_t));
 	s.out = malloc((size_t)s.out_w * s.out_h * 3);
 
-	tinfl_decompressor *inflator = malloc(sizeof(tinfl_decompressor));
-	uint8_t *window = malloc(TINFL_LZ_DICT_SIZE); // 32 KB inflate window
+	uint8_t *chunk = malloc(PNG_INFLATE_CHUNK);
+	z_stream zs;
+	memset(&zs, 0, sizeof(zs));
+	bool zs_open = false;
 
-	bool ok = s.row && s.prev_row && s.acc && s.out && inflator && window;
+	bool ok = s.row && s.prev_row && s.acc && s.out && chunk;
+	if (ok) {
+		zs_open = inflateInit(&zs) == Z_OK; // zlib header: PNG's IDAT is a zlib stream
+		ok = zs_open;
+	}
 
 	if (ok) {
-		tinfl_init(inflator);
 
 		// The IDAT walk, restartable: `chunk_pos` is where the next chunk search
 		// resumes, so the inflate can be fed one chunk at a time.
@@ -300,8 +307,7 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 		size_t in_left = 0;
 		bool last_chunk = false;
 
-		// The inflate window fills and drains into scanlines as decoding runs.
-		size_t window_pos = 0;
+		// Each inflate() call fills `chunk`, which drains into scanlines.
 		size_t line_have = 0; // bytes of the current scanline gathered so far
 		uint8_t filter = 0;
 		bool have_filter = false;
@@ -335,19 +341,19 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 			}
 
 			{
-				size_t in_bytes = in_left;
-				size_t out_bytes = TINFL_LZ_DICT_SIZE - window_pos;
+				zs.next_in = (Bytef *)in;
+				zs.avail_in = (uInt)in_left;
+				zs.next_out = chunk;
+				zs.avail_out = PNG_INFLATE_CHUNK;
 
-				tinfl_status status =
-					tinfl_decompress(inflator, in, &in_bytes, window, window + window_pos, &out_bytes,
-									 (!last_chunk ? TINFL_FLAG_HAS_MORE_INPUT : 0) | TINFL_FLAG_PARSE_ZLIB_HEADER);
+				int status = inflate(&zs, Z_NO_FLUSH);
 
-				in += in_bytes;
-				in_left -= in_bytes;
+				in = zs.next_in;
+				in_left = zs.avail_in;
 
-				// Drain the fresh window bytes into scanlines.
-				uint8_t *fresh = window + window_pos;
-				size_t fresh_len = out_bytes;
+				// Drain the fresh bytes into scanlines.
+				uint8_t *fresh = chunk;
+				size_t fresh_len = PNG_INFLATE_CHUNK - zs.avail_out;
 				while (fresh_len > 0 && rows_done < info.height) {
 					if (!have_filter) {
 						filter = *fresh++;
@@ -370,20 +376,19 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 					}
 				}
 
-				window_pos = (window_pos + out_bytes) & (TINFL_LZ_DICT_SIZE - 1);
-
-				if (status == TINFL_STATUS_DONE) {
+				if (status == Z_STREAM_END) {
 					break;
 				}
-				if (status < TINFL_STATUS_DONE) {
+				if (status == Z_BUF_ERROR) {
+					// No progress: the input ran out. The loop top refills it
+					// from the next IDAT; with none left the file is truncated.
+					if (last_chunk) {
+						break; // emit whatever arrived
+					}
+				} else if (status != Z_OK) {
 					ok = false; // corrupt stream
 					break;
 				}
-				if (status == TINFL_STATUS_NEEDS_MORE_INPUT && last_chunk) {
-					break; // truncated: emit whatever arrived
-				}
-				// NEEDS_MORE_INPUT refills from the next chunk at the loop
-				// top; HAS_MORE_OUTPUT loops again on the now-drained window.
 			}
 		}
 		if (rows_done < info.height) {
@@ -398,8 +403,10 @@ uint8_t *png_scaled_decode(const uint8_t *data, size_t size, int min_box, int *o
 		}
 	}
 
-	free(window);
-	free(inflator);
+	if (zs_open) {
+		inflateEnd(&zs);
+	}
+	free(chunk);
 	free(s.acc);
 	free(s.prev_row);
 	free(s.row);

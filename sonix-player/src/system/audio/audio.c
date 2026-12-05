@@ -246,7 +246,7 @@ static bool play_request = false;
 // picks the request up, so a value that stops moving is a thread that has
 // stopped coming back for work -- which is what a stall looks like from
 // outside: the interface answers, the request is logged, and no track starts.
-// Read by the watchdog in main.c.
+// Read by the watchdog in guard.c.
 static long play_request_ms;
 static bool write_fail_retry_used = false; // one automatic track retry per play request
 

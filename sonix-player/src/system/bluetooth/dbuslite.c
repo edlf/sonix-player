@@ -592,7 +592,7 @@ static int open_socket(const char *path) {
 }
 
 // MSG_NOSIGNAL keeps a bus that has gone away from killing the process. Defined
-// defensively: where libc lacks it, the explicit SIGPIPE handling in main.c is
+// defensively: where libc lacks it, the explicit SIGPIPE handling in guard.c is
 // the remaining protection.
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0

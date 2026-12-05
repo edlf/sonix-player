@@ -156,7 +156,7 @@ static void drain_held(FILE *held, FILE *destination) {
 //
 // The descriptors stay where they were: redirect_to() still moves 1 and 2 with
 // dup2, and whatever writes to them directly goes out unstamped but in place.
-// That is the crash handler in main.c (write(2) only, which is all a signal
+// That is the crash handler in guard.c (write(2) only, which is all a signal
 // handler may use) and the child processes, which inherit the descriptors and
 // not the streams.
 //

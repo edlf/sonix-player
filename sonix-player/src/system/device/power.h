@@ -53,7 +53,7 @@ typedef struct {
 // display blanking. Call once, after lv_init() and gui_init().
 void power_init(const power_config_t *cfg, lv_display_t *disp);
 
-// Implemented by main.c, because only the display owner knows which
+// Implemented by display.c, because only the display owner knows which
 // framebuffer path is in use (the page-flipping display or LVGL's plain fbdev
 // driver -- calling the fbdev driver's functions on the page-flipping display
 // dereferences driver data it does not have). The blank/unblank cycle tears
@@ -65,7 +65,7 @@ void display_wake_begin(lv_display_t *disp);
 void display_wake_end(lv_display_t *disp);
 
 // Screen rotation: turns the picture (and the touch panel with it) through
-// 180 degrees. Also implemented by main.c, for the same reason -- only the
+// 180 degrees. Also implemented by display.c, for the same reason -- only the
 // display owner knows how the framebuffer is being fed. LVGL 9.1 has no
 // rotation of its own, so this switches rendering to RAM pages that are
 // copied into the framebuffer upside down. Unsupported (and a no-op) on the
@@ -75,7 +75,7 @@ bool display_get_rotated(void);
 void display_set_rotated(bool rotated);
 
 // A copy of what is on screen right now, in RGB565, for screenshots. Lives in
-// main.c for the same reason as the three above: only the framebuffer owner
+// display.c for the same reason as the three above: only the framebuffer owner
 // knows which of the two pages is the visible one.
 //
 // Must be called from the GUI thread: the pages are swapped inside the flush,

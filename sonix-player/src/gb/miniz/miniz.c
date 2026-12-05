@@ -2,31 +2,11 @@
 
 #include "miniz.h"
 
-// The zlib CRC32, polynomial 0xEDB88320. The table is built on first use.
+#include <zlib.h>
+
+// miniz's CRC32 is zlib's, which the player links anyway.
 mz_ulong mz_crc32(mz_ulong crc, const unsigned char *ptr, size_t buf_len) {
-	static unsigned long table[256];
-	static int built;
-
-	if (!built) {
-		for (unsigned i = 0; i < 256; i++) {
-			unsigned long c = i;
-			for (int k = 0; k < 8; k++) {
-				c = (c & 1) ? (0xEDB88320UL ^ (c >> 1)) : (c >> 1);
-			}
-			table[i] = c;
-		}
-		built = 1;
-	}
-
-	if (!ptr) {
-		return 0;
-	}
-
-	unsigned long c = (unsigned long)crc ^ 0xFFFFFFFFUL;
-	for (size_t i = 0; i < buf_len; i++) {
-		c = table[(c ^ ptr[i]) & 0xFF] ^ (c >> 8);
-	}
-	return (mz_ulong)((c ^ 0xFFFFFFFFUL) & 0xFFFFFFFFUL);
+	return (mz_ulong)crc32((uLong)crc, ptr, (uInt)buf_len);
 }
 
 // --- the zip that is not there ----------------------------------------------
