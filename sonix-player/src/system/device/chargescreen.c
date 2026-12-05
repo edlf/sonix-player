@@ -125,12 +125,14 @@ static bool read_line(const char *path, char *out, size_t size) {
 
 // The level of the first battery that reports one above zero, as the status
 // bar takes it (system.c): a second gauge node can answer every read with 0.
+// A CW2015 with a level wins, as there: the AXP2101's own gauge is stuck.
 static int battery_percent(int fallback) {
 	DIR *dir = opendir(SUPPLY_DIR);
 	if (!dir) {
 		return fallback;
 	}
 	int percent = -1;
+	bool from_cw2015 = false;
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
 		if (de->d_name[0] == '.') {
@@ -143,8 +145,10 @@ static int battery_percent(int fallback) {
 		}
 		snprintf(path, sizeof(path), SUPPLY_DIR "/%s/capacity", de->d_name);
 		int value = read_int(path, -1);
-		if (value > 0 && percent <= 0) {
+		bool cw2015 = strncmp(de->d_name, "cw2015", 6) == 0;
+		if (value > 0 && (percent <= 0 || (cw2015 && !from_cw2015))) {
 			percent = value;
+			from_cw2015 = cw2015;
 		} else if (value == 0 && percent < 0) {
 			percent = 0;
 		}

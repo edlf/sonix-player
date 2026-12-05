@@ -180,6 +180,7 @@ static void log_power_supplies(void) {
 static void scan_power_supplies(int *percent, bool *charging) {
 	*percent = -1;
 	*charging = false;
+	bool source_is_cw2015 = false;
 
 	DIR *dir = opendir(POWER_SUPPLY_DIR);
 	if (!dir) {
@@ -205,8 +206,16 @@ static void scan_power_supplies(int *percent, bool *charging) {
 			// level, and only fall back to a zero reading if nothing better
 			// turns up -- a player that always says 0% is worse than one that
 			// admits it does not know.
-			if (value > 0 && *percent <= 0) {
+			//
+			// The R1 and R3 Pro II have two: the CW2015 fuel gauge, which is
+			// the one the stock firmware reads, and the AXP2101's own, which
+			// never moves: stock keeps the PMIC's battery voltage measurement
+			// off, and so do we. A CW2015 with a level wins
+			// over anything found before it, whatever order readdir gives.
+			bool cw2015 = strncmp(de->d_name, "cw2015", 6) == 0;
+			if (value > 0 && (*percent <= 0 || (cw2015 && !source_is_cw2015))) {
 				*percent = value;
+				source_is_cw2015 = cw2015;
 				snprintf(battery_source, sizeof(battery_source), "%s", de->d_name);
 			} else if (value == 0 && *percent < 0) {
 				*percent = 0;
