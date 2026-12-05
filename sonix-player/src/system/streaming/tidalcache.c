@@ -39,7 +39,6 @@ const char *tidalcache_last_error(void) { return last_error; }
 
 static void set_error(const char *what) { snprintf(last_error, sizeof(last_error), "%s", what ? what : ""); }
 
-void tidalcache_abandon_all(void);
 
 static void register_abandon_once(void) {
 	static bool done;

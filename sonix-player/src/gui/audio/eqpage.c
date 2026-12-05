@@ -197,8 +197,8 @@ static void render_plot(void) {
 	// the engine. One band is one octave, so frequency doubles every column.
 	float col = column_width();
 	float first = col / 2.0f;
-	double lo = log2(FIRST_CENTRE) - first / col;
-	double hi = log2(FIRST_CENTRE) + (w - first) / col;
+	double lo = log2(FIRST_CENTRE) - (double)(first / col);
+	double hi = log2(FIRST_CENTRE) + (double)((w - first) / col);
 	int freqs[CURVE_POINTS + 1];
 	int tenths_at[CURVE_POINTS + 1];
 	for (int i = 0; i <= CURVE_POINTS; i++) {

@@ -1608,7 +1608,6 @@ static void sel_fav_cb(lv_event_t *e) {
 	path_list_free(&list);
 }
 
-static void window_update(panel_t *p);
 
 // Taking rows out of the list on screen. Asked first: a slip of the finger on a
 // selection of fifty is fifty tracks to find again.
@@ -2042,7 +2041,6 @@ int medialist_artist_lists(void) {
 	return artist_lists;
 }
 
-static void rebind_all_panels(void);
 
 void medialist_set_show_artist(bool on, int lists) {
 	load_view_settings();
@@ -2750,8 +2748,6 @@ static int drag_from = -1; // the entry being carried, by position in the list
 static int drag_to = -1;   // where it would land if the finger lifted now
 static lv_obj_t *drop_line;
 
-static void row_bind(panel_t *p, row_t *row, int index);
-static void window_update(panel_t *p);
 
 // The ellipsis or the grip, and whether a drag on it scrolls the list.
 //
@@ -4394,8 +4390,6 @@ static lv_obj_t *head_line(lv_obj_t *parent, int width, const char *text, const 
 	return label;
 }
 
-static void play_artist(panel_t *p, bool shuffled);
-static void queue_random_track(panel_t *p);
 static void show_corner(lv_obj_t *btn, bool shown);
 
 // The head's three buttons, each one of the circle-play menu's choices.

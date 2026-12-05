@@ -43,20 +43,11 @@
 #define LV_FONT_MONTSERRAT_16 0
 #define LV_FONT_MONTSERRAT_28 0
 
-/* Declared by hand rather than through LV_FONT_DECLARE, which would add
- * `const`: the objects are filled in at startup by fonts_init(). Keep this
- * list in step with src/gui/fonts/fonts.h: same symbols, same types. */
-#define LV_FONT_CUSTOM_DECLARE                                                                                         \
-	extern lv_font_t font_ui_14;                                                                                       \
-	extern lv_font_t font_ui_16;                                                                                       \
-	extern lv_font_t font_ui_18;                                                                                       \
-	extern lv_font_t font_ui_20;                                                                                       \
-	extern lv_font_t font_ui_22;                                                                                       \
-	extern lv_font_t font_ui_24;                                                                                       \
-	extern lv_font_t font_ui_24_bold;                                                                                  \
-	extern lv_font_t font_ui_26;                                                                                       \
-	extern lv_font_t font_ui_28;                                                                                       \
-	extern lv_font_t font_ui_32;
+/* LVGL's default font, the one LVGL itself has to know of: declared by hand
+ * rather than through LV_FONT_DECLARE, which would add `const` -- the object is
+ * filled in at startup by fonts_init(). The other sizes are declared in
+ * src/gui/fonts/fonts.h, which leaves this one to here. */
+#define LV_FONT_CUSTOM_DECLARE extern lv_font_t font_ui_14;
 
 /* Used by every widget that does not ask for a specific font. */
 #define LV_FONT_DEFAULT &font_ui_14

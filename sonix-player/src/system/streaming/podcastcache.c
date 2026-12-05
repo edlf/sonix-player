@@ -35,7 +35,6 @@ const char *podcastcache_last_error(void) { return last_error; }
 
 static void set_error(const char *what) { snprintf(last_error, sizeof(last_error), "%s", what ? what : ""); }
 
-void podcastcache_abandon_all(void);
 
 // Registers with the shared turn once, at the first opportunity: from then on a
 // track requested from Tidal can make a podcast download let go, and the other
@@ -313,7 +312,6 @@ static void prune(long long keep_room_for) {
 	free(entries);
 }
 
-static bool is_recent_stem(const char *stem);
 
 // Episodes still ahead in the queue, which the periodic clear must not touch.
 static pthread_mutex_t protected_lock = PTHREAD_MUTEX_INITIALIZER;

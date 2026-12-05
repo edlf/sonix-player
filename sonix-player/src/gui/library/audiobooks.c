@@ -83,7 +83,7 @@ static sort_choice_t list_sort(list_id_t list) {
 	const list_sorts_t *sorts = &LIST_SORTS[list];
 	long value = config_get_int("audiobook", sorts->config_key, sorts->fallback);
 	for (int i = 0; i < sorts->choice_count; i++) {
-		if (sorts->choices[i] == value) {
+		if ((long)sorts->choices[i] == value) {
 			return (sort_choice_t)value;
 		}
 	}

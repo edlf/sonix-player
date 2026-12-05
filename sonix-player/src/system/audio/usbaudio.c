@@ -436,7 +436,7 @@ static void find_volume_control(int card) {
 			continue;
 		}
 
-		snprintf(volume_control, sizeof(volume_control), "%s", elem);
+		snprintf(volume_control, sizeof(volume_control), "%.*s", (int)sizeof(volume_control) - 1, elem);
 		volume_min = snd_ctl_elem_info_get_min(info);
 		volume_max = snd_ctl_elem_info_get_max(info);
 		volume_count = snd_ctl_elem_info_get_count(info);

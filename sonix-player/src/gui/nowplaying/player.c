@@ -3491,7 +3491,6 @@ const lv_image_dsc_t *player_backdrop_image(void) {
 	return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
 }
 
-static void update_repeat_button(void);
 
 // Repaints the bits that are coloured by hand, and rebuilds the blurred
 // artwork behind the controls -- it is dimmed towards the page background, so
@@ -3616,7 +3615,6 @@ static void refresh_live_texts(const device_state_t *state) {
 // The mirror of the Qobuz favourites has arrived, so the star may need to
 // change face. It comes from the qobuzsync worker, hence the bounce onto the
 // UI thread.
-static void update_fav_button(void);
 
 static void fav_refresh_async(void *user) {
 	(void)user;

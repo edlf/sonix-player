@@ -974,7 +974,7 @@ static void import_close_cb(lv_event_t *e) {
 	import_layer_hide();
 }
 
-char* get_playlist_location_tr(playlists_candidate_t candidate) {
+static const char *get_playlist_location_tr(playlists_candidate_t candidate) {
 	switch (candidate.playlist_location) {
 	case PLAYLIST_LOCATION_SD_ROOT:
 		return "playlist_in_the_root_of_the_card";

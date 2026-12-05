@@ -348,7 +348,6 @@ static int tz_selected_index(void) {
 	return -1;
 }
 
-static void seed_rollers_from_clock(void);
 
 static void tz_paint(void) {
 	int selected = tz_selected_index();

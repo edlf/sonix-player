@@ -75,6 +75,47 @@ endif
 #                               or offset wider than 32 bits, which an exFAT
 #                               card produces routinely.
 CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
+
+# Warnings on top of -Wall, for the player's own C (src/, not LVGL and not the
+# Game Boy core's C++). Each one either found nothing in this code or found
+# something that was fixed; none is there for show.
+#
+#   -Wextra                     less -Wmissing-field-initializers: a partly
+#                               filled initializer is ordinary C
+#   -Wstrict-prototypes         f() is "any arguments" in C; f(void) is none
+#   -Wold-style-definition
+#   -Wmissing-prototypes        an exported function with no declaration in a
+#                               header, or a local one missing its `static`
+#   -Wredundant-decls
+#   -Wwrite-strings             string literals are const
+#   -Wshadow
+#   -Wdouble-promotion          float maths silently done in double
+#   -Wnull-dereference -Wundef -Wpointer-arith -Wvla
+#   -Wduplicated-cond -Wnested-externs -Wformat-security
+#
+# Left out, measured: -Wconversion and -Wsign-conversion (over 1300, nearly
+# all deliberate sample and size conversions), -Wswitch-enum (the default:
+# cases mean it), -Wformat-nonliteral (translated strings are format strings
+# on purpose), -Wcast-qual, -Wbad-function-cast, -Wfloat-equal,
+# -Wlogical-op / -Wduplicated-branches, whose every hit was a false positive,
+# and -Wjump-misses-init: a C++ rule, and in this code every goto it names lands
+# on an exit that reads none of what it skipped (-Wmaybe-uninitialized, in
+# -Wall, is what catches one that does). And -Wcast-align: silent on x86 and,
+# on MIPS, about 60 casts of byte buffers to wider types (sample buffers,
+# LVGL draw buffers, socket addresses), aligned in fact; it cannot tell those
+# from one that is not.
+#
+# `make warn` builds the host binary with these as errors.
+APP_WARN = -Wextra -Wno-missing-field-initializers -Wstrict-prototypes -Wold-style-definition \
+		   -Wmissing-prototypes -Wredundant-decls -Wwrite-strings -Wshadow \
+		   -Wdouble-promotion -Wnull-dereference -Wundef -Wpointer-arith -Wvla \
+		   -Wduplicated-cond -Wnested-externs -Wformat-security
+# Vendored decoders stay as upstream wrote them.
+VENDORED_WARN_OFF = -Wno-shadow -Wno-missing-prototypes -Wno-double-promotion
+VENDORED_OBJS = build_host/system/decode/stb_vorbis.o build_target/system/decode/stb_vorbis.o \
+				build_host/system/image/stb_image_impl.o build_target/system/image/stb_image_impl.o \
+				build_host/system/decode/alac/%.o build_target/system/decode/alac/%.o
+$(VENDORED_OBJS): APP_WARN += $(VENDORED_WARN_OFF)
 # The libraries the player links, found through pkg-config: on the host the
 # system's (libfreetype-dev, libopusfile-dev, libwavpack-dev, libssl-dev,
 # libfdk-aac-dev, libsndfile1-dev, zlib1g-dev, libsqlite3-dev), on the target the root fs's
@@ -190,11 +231,19 @@ HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(APP_CXX_SRCS:src/%.cpp=build_ho
 TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
 			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o)
 
-.PHONY: all host target clean compile_commands.json
+.PHONY: all host target clean compile_commands.json warn
 
 all: host compile_commands.json
 
 host: $(HOST_BIN) compile_commands.json
+
+# The player's C, compiled for the host with its warnings as errors (see
+# APP_WARN). Everything is recompiled: an object already built would otherwise
+# keep its warnings to itself. Not part of the firmware build, where a newer
+# compiler's new warnings must not stop a release.
+warn:
+	rm -rf build_host
+	$(MAKE) host WARN_ERROR=-Werror
 
 $(HOST_BIN): $(HOST_OBJS)
 	$(HOST_LD) -o $@ $(HOST_OBJS) $(HOST_LDFLAGS)
@@ -224,7 +273,7 @@ build_host/system/streaming/streamkeys.o build_target/system/streaming/streamkey
 
 build_host/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(HOST_CFLAGS) -c $< -o $@
+	$(CC) $(HOST_CFLAGS) $(APP_WARN) $(WARN_ERROR) -c $< -o $@
 
 build_host/%.opp: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -316,7 +365,7 @@ strip-target:
 # included. Rewritten only when they differ, so a change of flags rebuilds
 # everything and nothing else does.
 TARGET_FLAGS_STAMP = build_target/.flags
-TARGET_FLAGS_LINE = $(TARGET_CFLAGS) | $(TARGET_CXXFLAGS) | $(TARGET_DEFAULT_OPT) $(TARGET_HOT_OPT) $(TARGET_HOT_PATTERNS)
+TARGET_FLAGS_LINE = $(TARGET_CFLAGS) $(APP_WARN) | $(TARGET_CXXFLAGS) | $(TARGET_DEFAULT_OPT) $(TARGET_HOT_OPT) $(TARGET_HOT_PATTERNS)
 $(TARGET_FLAGS_STAMP): FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(TARGET_FLAGS_LINE)' | cmp -s - $@ || \
@@ -325,7 +374,7 @@ FORCE:
 
 build_target/%.o: src/%.c $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CROSS_CC) $(TARGET_CFLAGS) $(TARGET_OPT) -c $< -o $@
+	$(CROSS_CC) $(TARGET_CFLAGS) $(APP_WARN) $(TARGET_OPT) -c $< -o $@
 
 build_target/%.opp: src/%.cpp $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)

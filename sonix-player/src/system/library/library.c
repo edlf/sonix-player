@@ -2798,8 +2798,8 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	if (order == LIBRARY_ORDER_ADDED && (kind == LIBRARY_LIST_ARTISTS || kind == LIBRARY_LIST_ALBUM_ARTISTS)) {
 		const char *table = kind == LIBRARY_LIST_ARTISTS ? "ARTIST_TABLE" : "ALBUM_ARTIST_TABLE";
 		const char *column = kind == LIBRARY_LIST_ARTISTS ? "artist" : "album_artist";
-		char by_name[64];
-		snprintf(by_name, sizeof(by_name), "%s%s", list_uses_sortkey(kind) ? "sortkey" : column,
+		char artist_order[64];
+		snprintf(artist_order, sizeof(artist_order), "%s%s", list_uses_sortkey(kind) ? "sortkey" : column,
 				 list_uses_sortkey(kind) ? "" : " COLLATE listorder");
 		// An artist that is one of the names a tag split into is also as new as
 		// the newest of those tracks.
@@ -2813,7 +2813,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 		snprintf(sql, size,
 				 "SELECT %s FROM %s WHERE %s <> ''"
 				 " ORDER BY (SELECT MAX(m.ctime) FROM MEDIA_TABLE m WHERE m.%s = %s.%s%s), %s",
-				 select, table, column, column, table, column, linked, by_name);
+				 select, table, column, column, table, column, linked, artist_order);
 		return;
 	}
 

@@ -41,7 +41,7 @@ typedef void (*system_notification_cb_t)(const char *message, void *user_data);
 // Re-reads the battery level and charging state from sysfs into the cache the
 // two readers below serve.
 void sync_battery_from_sysfs(void);
-char *read_battery_percent();
+char *read_battery_percent(void);
 
 // True while the charger is plugged in (sysfs status "Charging" or "Full").
 bool read_battery_charging(void);

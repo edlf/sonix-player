@@ -410,8 +410,9 @@ void report_memory(const char *when) {
 // If /proc/self/maps cannot be read, mlockall(MCL_CURRENT) is the fallback --
 // pinning too much costs memory, never correctness.
 
-// Provided by the linker: the first address past the code.
-extern char etext[];
+// etext, the first address past the code, is the linker's: declared weak with
+// the crash handler's symbols above. Were it missing, the whole mapping would be
+// pinned, which costs memory and nothing else.
 
 void lock_code_pages(void) {
 	FILE *maps = fopen("/proc/self/maps", "r");
