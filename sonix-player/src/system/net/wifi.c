@@ -408,6 +408,107 @@ static bool ssid_is_hidden(const char *ssid, size_t length) {
 	return true;
 }
 
+// The WIFI_SEC_* bits of one scan_results flags field. Each element is one
+// bracket: "[WPA2-PSK+SAE-CCMP]" is RSN with both a passphrase and SAE,
+// "[WPA-PSK-TKIP]" WPA (1), "[WPA2-EAP-CCMP]" 802.1X, "[WEP]". Brackets that are
+// not a security element ([ESS], [SAE-H2E], [OWE-TRANS], [WPS]) are skipped.
+static unsigned security_from_flags(const char *flags) {
+	unsigned sec = 0;
+
+	for (const char *p = strchr(flags, '['); p; p = strchr(p + 1, '[')) {
+		const char *end = strchr(p, ']');
+		if (!end) {
+			break;
+		}
+		char elem[64];
+		size_t len = (size_t)(end - p - 1);
+		if (len >= sizeof(elem)) {
+			len = sizeof(elem) - 1;
+		}
+		memcpy(elem, p + 1, len);
+		elem[len] = '\0';
+
+		if (strcmp(elem, "WEP") == 0) {
+			sec |= WIFI_SEC_WEP;
+			continue;
+		}
+		bool wpa1 = strncmp(elem, "WPA-", 4) == 0;
+		bool rsn = strncmp(elem, "WPA2-", 5) == 0 || strncmp(elem, "RSN-", 4) == 0;
+		if (!wpa1 && !rsn) {
+			continue;
+		}
+		if (strstr(elem, "PSK")) {
+			sec |= wpa1 ? WIFI_SEC_WPA_PSK : WIFI_SEC_WPA2_PSK;
+		}
+		if (strstr(elem, "SAE")) {
+			sec |= WIFI_SEC_SAE;
+		}
+		if (strstr(elem, "EAP")) {
+			sec |= wpa1 ? WIFI_SEC_WPA_EAP : WIFI_SEC_WPA2_EAP;
+		}
+		if (strstr(elem, "OWE")) {
+			sec |= WIFI_SEC_OWE;
+		}
+	}
+	return sec ? sec : WIFI_SEC_OPEN;
+}
+
+const char *wifi_security_name(unsigned sec) {
+	// The strongest name first; a transition mode says both halves, as the
+	// access point's own settings page does.
+	if (sec & WIFI_SEC_SAE) {
+		return (sec & WIFI_SEC_WPA2_PSK) ? "WPA2/WPA3-Personal" : "WPA3-Personal";
+	}
+	if (sec & WIFI_SEC_WPA2_PSK) {
+		return (sec & WIFI_SEC_WPA_PSK) ? "WPA/WPA2-Personal" : "WPA2-Personal";
+	}
+	if (sec & WIFI_SEC_WPA_PSK) {
+		return "WPA-Personal";
+	}
+	if (sec & WIFI_SEC_WPA2_EAP) {
+		return "WPA2-Enterprise";
+	}
+	if (sec & WIFI_SEC_WPA_EAP) {
+		return "WPA-Enterprise";
+	}
+	if (sec & WIFI_SEC_OWE) {
+		return "Enhanced Open";
+	}
+	if (sec & WIFI_SEC_WEP) {
+		return "WEP";
+	}
+	if (sec & WIFI_SEC_OPEN) {
+		return "";
+	}
+	return NULL;
+}
+
+// key_mgmt as wpa_cli status writes it: "SAE", "FT-SAE", "WPA2-PSK",
+// "WPA-PSK", "FT-PSK", "WPA2-PSK-SHA256", "WPA2/IEEE 802.1X/EAP", "OWE",
+// "NONE". NONE is open or WEP, which the link alone does not tell apart: NULL,
+// so the caller falls back to the scan.
+const char *wifi_link_security_name(const char *key_mgmt) {
+	if (!key_mgmt || !key_mgmt[0] || strcmp(key_mgmt, "NONE") == 0) {
+		return NULL;
+	}
+	if (strstr(key_mgmt, "SAE")) {
+		return "WPA3-Personal";
+	}
+	if (strstr(key_mgmt, "OWE")) {
+		return "Enhanced Open";
+	}
+	if (strstr(key_mgmt, "802.1X") || strstr(key_mgmt, "EAP")) {
+		return strncmp(key_mgmt, "WPA/", 4) == 0 ? "WPA-Enterprise" : "WPA2-Enterprise";
+	}
+	if (strncmp(key_mgmt, "WPA-PSK", 7) == 0) {
+		return "WPA-Personal";
+	}
+	if (strstr(key_mgmt, "PSK")) {
+		return "WPA2-Personal";
+	}
+	return NULL;
+}
+
 // One line of scan_results:
 //   bssid <tab> frequency <tab> signal <tab> flags <tab> ssid
 // The header line and anything with fewer fields is skipped.
@@ -437,6 +538,7 @@ static bool parse_scan_line(char *line, wifi_network_t *out) {
 	out->signal = atoi(fields[2]);
 	out->bars = bars_for(out->signal);
 	out->secured = strstr(fields[3], "WPA") != NULL || strstr(fields[3], "WEP") != NULL;
+	out->security = security_from_flags(fields[3]);
 	out->id = -1;
 	return true;
 }
@@ -561,6 +663,7 @@ static void refresh_networks(void) {
 					found[i].bars = net.bars;
 				}
 				found[i].secured = found[i].secured || net.secured;
+				found[i].security |= net.security;
 				merged = true;
 				break;
 			}
@@ -1179,6 +1282,7 @@ static void poll_status(void) {
 	ssid_unescape(status.ssid); // wpa_supplicant escapes this one too
 	status_field(buf, "ip_address", status.ip, sizeof(status.ip));
 	status_field(buf, "address", status.mac, sizeof(status.mac));
+	status_field(buf, "key_mgmt", status.key_mgmt, sizeof(status.key_mgmt));
 
 	if (status.state == WIFI_STATE_CONNECTED) {
 		char signal_buf[512];

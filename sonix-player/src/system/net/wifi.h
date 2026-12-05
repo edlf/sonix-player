@@ -24,6 +24,21 @@ typedef enum {
 	WIFI_STATE_CONNECTED,  // associated, and with an address
 } wifi_state_t;
 
+// What a network offers, from the flags in its scan results. A bit mask: an
+// access point can offer several (transition modes), and a name seen on
+// several access points (a mesh) has all of theirs. 0 when unknown (a saved
+// network out of range).
+enum {
+	WIFI_SEC_OPEN = 1 << 0,		// no WPA or WEP element
+	WIFI_SEC_WEP = 1 << 1,
+	WIFI_SEC_WPA_PSK = 1 << 2,	// WPA (1) with a passphrase
+	WIFI_SEC_WPA2_PSK = 1 << 3, // RSN with a passphrase
+	WIFI_SEC_SAE = 1 << 4,		// WPA3-Personal
+	WIFI_SEC_WPA_EAP = 1 << 5,	// WPA (1) with 802.1X
+	WIFI_SEC_WPA2_EAP = 1 << 6, // RSN with 802.1X
+	WIFI_SEC_OWE = 1 << 7,		// Enhanced Open
+};
+
 // One entry of the network list the page draws. Scan results and saved
 // networks are merged into a single list, so a network that is both shows up
 // once.
@@ -32,6 +47,7 @@ typedef struct {
 	int signal;	 // dBm as reported by the scan, 0 when unknown
 	int bars;	 // 0..3, what the status bar and the row draw
 	bool secured; // needs a passphrase
+	unsigned security; // WIFI_SEC_* bits, 0 when unknown
 	bool saved;	 // wpa_supplicant already has it
 	bool current; // the one currently joined
 	int id;		 // wpa_supplicant network id, -1 when not saved
@@ -44,6 +60,7 @@ typedef struct {
 	char mac[24];
 	int signal; // dBm of the live link, 0 when unknown
 	int bars;	// 0..3
+	char key_mgmt[32]; // what the link negotiated (wpa_cli's key_mgmt), "" when unknown
 } wifi_status_t;
 
 // What the last operation the user asked for is doing. The pages show a
@@ -95,6 +112,15 @@ void wifi_set_enabled_transient(bool on);
 
 // A snapshot of where the radio is. Never blocks.
 void wifi_get_status(wifi_status_t *out);
+
+// The name of a security type, as other devices show it: "WPA3-Personal",
+// "WPA2/WPA3-Personal", "WPA2-Enterprise", "Enhanced Open", "WEP". These are
+// the standard's names and are not translated. "" for an open network (the
+// caller has its own word for that), NULL when there is nothing to say.
+//   wifi_security_name       from a network's WIFI_SEC_* bits (what it offers)
+//   wifi_link_security_name  from wifi_status_t.key_mgmt (what the link uses)
+const char *wifi_security_name(unsigned security);
+const char *wifi_link_security_name(const char *key_mgmt);
 
 // The address wlan0 actually has, asked of the kernel rather than of the
 // supplicant: an ioctl, no fork, and no flapping. True when there is one.
