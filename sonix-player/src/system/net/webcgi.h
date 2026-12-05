@@ -1,9 +1,10 @@
 #ifndef WEBCGI_H
 #define WEBCGI_H
 
-#include <stdbool.h>
+#include <stddef.h>
 
-// The player, wearing a second hat: the transfer page's CGI programs.
+// The Wi-Fi transfer page's CGI programs: sonix_webcgi (webcgi/sonix_webcgi.c
+// in this repository), a small program of its own, not the player.
 //
 // The firmware shipped six closed ones in /usr/share/web/cgi-bin -- list,
 // upload, download, create, move and delete, built by Ingenic from sources
@@ -12,11 +13,9 @@
 // with a dot, a byte compare on d_name[0] in the readdir loop that the page
 // could do nothing about.
 //
-// So the player answers all six itself, busybox-style: it is linked into
-// thttpd's document root under each name (Buildroot's sonix-player package
-// puts the links in /usr/share/web), and main() checks whether it was run as one of them before it does anything
-// else. If it was, it answers the one request and exits without ever opening
-// a display.
+// sonix_webcgi answers all of them, busybox-style: it is linked into
+// /usr/share/web under each name (Buildroot's sonix-player package makes the
+// links), and answers the request its name says, one per run:
 //
 //     GET  list?path=<dir>[&hidden=1]   [{"path","name","ctime"[,"size"]}, ...]
 //     GET  download?path=<file>         the file, as an attachment
@@ -33,16 +32,10 @@
 // "sonix-list" is the listing's name from when the firmware's programs still
 // answered the rest; it is kept for a page cached from then.
 
-// The names, NULL-terminated, for whoever makes the links.
-extern const char *const webcgi_names[];
-
-// True when this process was started by a web server rather than by the user.
-// Call it first thing in main(); everything else in the player assumes it is
-// the player.
-bool webcgi_should_run(int argc, char **argv);
-
-// Answers the request on stdout and returns the process exit code. Only
-// meaningful when webcgi_should_run() said yes.
-int webcgi_main(void);
+// The names, NULL-terminated: what sonix_webcgi answers to, and what
+// wifitransfer.c stops by name with the server (a CGI runs under its URL's
+// name). The links themselves are buildroot/package/sonix-player's, and
+// thttpd's cgipat is wifitransfer.c's: keep all three in step.
+static const char *const webcgi_names[] = {"list", "sonix-list", "upload", "download", "create", "move", "delete", NULL};
 
 #endif /* WEBCGI_H */

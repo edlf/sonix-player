@@ -194,7 +194,7 @@ static void unbind_card(void) {
 //   index.html     the page (web/build/index.html, which Buildroot's
 //                  sonix-player package installs)
 //   list, upload, download, create, move, delete, sonix-list
-//                  links to /usr/bin/sonix_player, which answers them
+//                  links to /usr/bin/sonix_webcgi, which answers them
 //                  (webcgi.h)
 //   fonts/         default.otf and bold.otf, links to the faces the player
 //                  draws with
@@ -302,8 +302,8 @@ static bool write_config(const char *web_root, int port, const char *conf_path, 
 	// thttpd resolves symlinks in the requested path itself, and refuses
 	// anything that ends up outside the document root -- "The requested URL
 	// resolves to a file outside the permitted web server directory tree".
-	// Every CGI name is such a symlink, to the player binary, and so are the
-	// fonts and config.json.
+	// Every CGI name is such a symlink, to /usr/bin/sonix_webcgi, and so are
+	// the fonts and config.json.
 	//
 	// Nothing is given away by switching it off here that the server does not
 	// already give away: it runs as root, without chroot, without a password,

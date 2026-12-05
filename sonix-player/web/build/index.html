@@ -26,8 +26,8 @@
   starts the server: the page's text in the device's language and the
   device's accent colour (see "the device's language and colour" below).
 
-  It talks to six CGI programs, which are the player itself under their names
-  (src/system/net/webcgi.h), with the paths and parameter names of the
+  It talks to six CGI programs, which are sonix_webcgi under their names
+  (webcgi/sonix_webcgi.c, src/system/net/webcgi.h), with the paths and parameter names of the
   firmware's own programs they replace:
 
     GET  list?path=<dir>      -> [{"path","name","ctime"[,"size"]}, ...]

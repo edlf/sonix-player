@@ -12,8 +12,8 @@
 //   /usr/bin/thttpd          the web server (Buildroot's sonix-thttpd)
 //   /usr/share/web           the page and the links it needs, as the image
 //                            ships it (see "the document root" in
-//                            wifitransfer.c); the six CGI programs are this
-//                            player under their names (webcgi.h)
+//                            wifitransfer.c); the six CGI programs are
+//                            sonix_webcgi under their names (webcgi.h)
 //   the beacon               a thread here, in place of HiBy's udp_server:
 //                            how HiBy's phone app finds the player
 //

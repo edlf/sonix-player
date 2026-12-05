@@ -1,6 +1,16 @@
+// sonix_webcgi: the Wi-Fi transfer page's CGI programs, one program for all
+// of them. thttpd runs it under the name of the URL it answers; see
+// src/system/net/webcgi.h for the requests and why they are what they are.
+//
+// A program of its own, not part of the player: libc only, so a request
+// starts something of a few dozen kB rather than the whole player with its
+// libraries.
+
 #define _GNU_SOURCE // nftw
 
-#include "webcgi.h"
+#include "src/system/net/webcgi.h"
+
+#include <stdbool.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -836,16 +846,8 @@ static const struct {
 	{"create", ACT_CREATE}, {"move", ACT_MOVE},		  {"delete", ACT_DELETE},
 };
 
-const char *const webcgi_names[] = {"list", "sonix-list", "upload", "download", "create", "move", "delete", NULL};
-
-bool webcgi_should_run(int argc, char **argv) {
-	// Every web server sets this before running a CGI, and nothing else does.
-	if (getenv("GATEWAY_INTERFACE") == NULL) {
-		return false;
-	}
-
-	// And argv[0] has to be one of the published CGI names, not the player
-	// started from a shell that happens to have that variable exported.
+// Which request this is, from the name it was run under.
+static bool pick_action(int argc, char **argv) {
 	const char *name = (argc > 0 && argv[0]) ? argv[0] : "";
 	const char *slash = strrchr(name, '/');
 	if (slash) {
@@ -861,7 +863,18 @@ bool webcgi_should_run(int argc, char **argv) {
 	return false;
 }
 
-int webcgi_main(void) {
+int main(int argc, char **argv) {
+	// Every web server sets this before running a CGI, and nothing else does;
+	// and the name has to be one of the page's.
+	if (getenv("GATEWAY_INTERFACE") == NULL || !pick_action(argc, argv)) {
+		fprintf(stderr, "sonix_webcgi: run by thttpd for the Wi-Fi transfer page, as one of:");
+		for (unsigned i = 0; webcgi_names[i]; i++) {
+			fprintf(stderr, " %s", webcgi_names[i]);
+		}
+		fputc('\n', stderr);
+		return 2;
+	}
+
 	if (g_action == ACT_LIST) {
 		return do_list();
 	}

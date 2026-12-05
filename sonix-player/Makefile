@@ -7,6 +7,8 @@ TARGET_BIN = sonix_player
 LAUNCH_BIN = sonix_launch
 # Built from logo/, see "sonix_logo" below.
 LOGO_BIN = sonix_logo
+# Built from webcgi/, see "sonix_webcgi" below.
+WEBCGI_BIN = sonix_webcgi
 
 # The unstripped copy of the target binary, kept beside the stripped one.
 #
@@ -231,7 +233,7 @@ build_host/lvgl/%.o: $(LVGL_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -c $< -o $@
 
-target: $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json
+target: $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN) $(WEBCGI_BIN) compile_commands.json
 
 $(TARGET_BIN): $(TARGET_OBJS)
 	$(TARGET_LD) -o $@ $(TARGET_OBJS) $(TARGET_LDFLAGS)
@@ -273,6 +275,23 @@ $(LOGO_BIN): logo/sonix_logo.c src/system/image/stb_image.h
 	$(CROSS_CC) $(LOGO_CFLAGS) -o $@ $< $(LOGO_LDFLAGS)
 	$(CROSS_STRIP) $@
 	@echo "sonix_logo: $$(wc -c < $@) bytes"
+
+# ---------------------------------------------------------------------------
+# sonix_webcgi
+#
+# The Wi-Fi transfer page's CGI programs, one program under all their names
+# (webcgi/sonix_webcgi.c, src/system/net/webcgi.h). libc only: thttpd starts
+# it once per request.
+# ---------------------------------------------------------------------------
+
+WEBCGI_CFLAGS = -Os -Wall -Wextra -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -fdata-sections \
+				-I. $(NOPIE_CFLAGS)
+WEBCGI_LDFLAGS = -Wl,--gc-sections $(NOPIE_LDFLAGS)
+
+$(WEBCGI_BIN): webcgi/sonix_webcgi.c src/system/net/webcgi.h
+	$(CROSS_CC) $(WEBCGI_CFLAGS) -o $@ $< $(WEBCGI_LDFLAGS)
+	$(CROSS_STRIP) $@
+	@echo "sonix_webcgi: $$(wc -c < $@) bytes"
 
 # ---------------------------------------------------------------------------
 # Splitting the link output in two
@@ -320,7 +339,7 @@ compile_commands.json:
 	@python3 generate_compile_commands.py
 
 clean:
-	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json compile_flags.txt
+	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) $(LOGO_BIN) $(WEBCGI_BIN) compile_commands.json compile_flags.txt
 
 # Header dependencies recorded by -MMD (see CFLAGS). The dashes keep make quiet
 # on the first build, when no .d files exist yet. The C++ objects end in .opp

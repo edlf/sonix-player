@@ -7,6 +7,7 @@ sonix-player/sonix_player_debug
 sonix-player/sonix_player_host
 sonix-player/sonix_launch
 sonix-player/sonix_logo
+sonix-player/sonix_webcgi
 
 sonix-player/build_target
 sonix-player/build_host
