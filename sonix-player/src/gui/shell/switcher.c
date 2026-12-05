@@ -109,6 +109,15 @@ void screen_history_reset(void) {
 	switcher_set_player_return(NULL);
 }
 
+bool switcher_in_history(lv_obj_t *screen) {
+	for (int i = 0; i < screen_history_len; i++) {
+		if (screen_history[i] == screen) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Loads a screen without touching the back-stack. For restoring a page that
 // was never really left -- the player sheet putting its opener back.
 void switch_screen_no_history(lv_obj_t *target_screen) { load_screen(target_screen); }

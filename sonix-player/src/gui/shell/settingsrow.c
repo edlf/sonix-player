@@ -106,7 +106,12 @@ int settingsrow_content_top(gui_config_t *cfg) {
 }
 
 // Every page built by settingsrow_page() reopens scrolled to the top; a long
-// page would otherwise stay wherever it was last left.
+// page would otherwise stay wherever it was last left. But only when it is
+// left behind: a page that opened a sub-page is still on the back-stack, and
+// going back to it -- chevron or swipe -- must land on the row that was
+// tapped, not at the top of the list. switch_screen() records the history
+// before lv_screen_load() sends the unload, so the stack already says which
+// of the two this is.
 //
 // The reset runs on unload, not on load. On load it would race: many pages
 // rebuild their content inside LV_EVENT_SCREEN_LOADED, and LVGL calls callbacks
@@ -118,7 +123,7 @@ int settingsrow_content_top(gui_config_t *cfg) {
 // screen change, so the page beneath is never unloaded and keeps its position.
 static void page_scroll_top_cb(lv_event_t *e) {
 	lv_obj_t *container = (lv_obj_t *)lv_event_get_user_data(e);
-	if (container) {
+	if (container && !switcher_in_history(lv_event_get_current_target(e))) {
 		lv_obj_scroll_to_y(container, 0, LV_ANIM_OFF);
 	}
 }
