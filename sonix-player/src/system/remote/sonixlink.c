@@ -33,6 +33,7 @@
 #include <sqlite3.h>
 #include "src/system/device/sysinfo.h"
 #include "src/system/core/utils.h"
+#include "src/system/net/mdns.h"
 #include "src/system/net/wifi.h"
 
 // ---------------------------------------------------------------------------
@@ -53,12 +54,8 @@
 // The most rows one /api/browse answer carries: the file browser's own ceiling.
 #define BROWSE_MAX 5000
 
-#define MDNS_ADDR "224.0.0.251"
-#define MDNS_PORT 5353
-#define MDNS_TTL 120
-#define MDNS_ANNOUNCE_MS 30000
-
-#define SERVICE_TYPE "_sonixlink._tcp.local"
+// What the phone app browses for over mDNS (src/system/net/mdns.c answers).
+#define SERVICE_TYPE "_sonixlink._tcp"
 
 #define NAME_PATH RESOURCE_DIR "/bt_name"
 #define DEFAULT_NAME "Sonix Player"
@@ -2711,210 +2708,6 @@ static void send_beacon(int fd, const char *ip) {
 	sendto(fd, message, (size_t)n, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
-// --- mDNS ---
-//
-// Enough of it to be found, and no more: the record set for one service, sent
-// when asked for and a few times unprompted. No probing and no conflict
-// resolution -- there is one of these on the network, and if there are two the
-// worst case is a phone offering a choice of two players with the same name.
-
-static int open_mdns(void) {
-	int fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd < 0) {
-		return -1;
-	}
-	int one = 1;
-	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-
-	struct sockaddr_in addr;
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = htonl(INADDR_ANY);
-	addr.sin_port = htons(MDNS_PORT);
-	if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-		close(fd);
-		return -1;
-	}
-
-	struct ip_mreq mreq;
-	memset(&mreq, 0, sizeof(mreq));
-	mreq.imr_multiaddr.s_addr = inet_addr(MDNS_ADDR);
-	mreq.imr_interface.s_addr = htonl(INADDR_ANY);
-	setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-
-	unsigned char ttl = 255; // what the specification asks for
-	setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
-	return fd;
-}
-
-// A DNS name, written as a run of length-prefixed labels ending in a zero. No
-// compression pointers are produced: the packet is small and a reader that
-// handles pointers also handles their absence.
-static size_t put_name(uint8_t *out, size_t at, size_t max, const char *name) {
-	const char *p = name;
-	while (*p) {
-		const char *dot = strchr(p, '.');
-		size_t len = dot ? (size_t)(dot - p) : strlen(p);
-		if (len == 0 || len > 63 || at + len + 1 >= max) {
-			return at;
-		}
-		out[at++] = (uint8_t)len;
-		memcpy(out + at, p, len);
-		at += len;
-		p = dot ? dot + 1 : p + len;
-	}
-	if (at < max) {
-		out[at++] = 0;
-	}
-	return at;
-}
-
-static size_t put_u16(uint8_t *out, size_t at, size_t max, uint16_t v) {
-	if (at + 2 > max) {
-		return at;
-	}
-	out[at++] = (uint8_t)(v >> 8);
-	out[at++] = (uint8_t)(v & 0xff);
-	return at;
-}
-
-static size_t put_u32be(uint8_t *out, size_t at, size_t max, uint32_t v) {
-	if (at + 4 > max) {
-		return at;
-	}
-	out[at++] = (uint8_t)(v >> 24);
-	out[at++] = (uint8_t)((v >> 16) & 0xff);
-	out[at++] = (uint8_t)((v >> 8) & 0xff);
-	out[at++] = (uint8_t)(v & 0xff);
-	return at;
-}
-
-// The whole answer: PTR for the service type, SRV and TXT for the instance, and
-// A for the host. Sent as one packet so a resolver needs no second round trip.
-static size_t build_mdns_answer(uint8_t *out, size_t max, const char *instance, const char *host, const char *ip) {
-	size_t at = 0;
-	at = put_u16(out, at, max, 0);		// id: zero in a response
-	at = put_u16(out, at, max, 0x8400); // response, authoritative
-	at = put_u16(out, at, max, 0);		// no questions
-	at = put_u16(out, at, max, 4);		// four answers
-	at = put_u16(out, at, max, 0);
-	at = put_u16(out, at, max, 0);
-
-	// PTR: the service type points at this instance.
-	at = put_name(out, at, max, SERVICE_TYPE);
-	at = put_u16(out, at, max, 12); // PTR
-	at = put_u16(out, at, max, 1);	// IN
-	at = put_u32be(out, at, max, MDNS_TTL);
-	size_t len_at = at;
-	at = put_u16(out, at, max, 0);
-	size_t start = at;
-	at = put_name(out, at, max, instance);
-	put_u16(out, len_at, max, (uint16_t)(at - start));
-
-	// SRV: where the instance actually is.
-	at = put_name(out, at, max, instance);
-	at = put_u16(out, at, max, 33); // SRV
-	at = put_u16(out, at, max, 0x8001);
-	at = put_u32be(out, at, max, MDNS_TTL);
-	len_at = at;
-	at = put_u16(out, at, max, 0);
-	start = at;
-	at = put_u16(out, at, max, 0); // priority
-	at = put_u16(out, at, max, 0); // weight
-	at = put_u16(out, at, max, SONIXLINK_PORT);
-	at = put_name(out, at, max, host);
-	put_u16(out, len_at, max, (uint16_t)(at - start));
-
-	// TXT: one key, so the record is never empty.
-	at = put_name(out, at, max, instance);
-	at = put_u16(out, at, max, 16); // TXT
-	at = put_u16(out, at, max, 0x8001);
-	at = put_u32be(out, at, max, MDNS_TTL);
-	len_at = at;
-	at = put_u16(out, at, max, 0);
-	start = at;
-	{
-		const char *txt = "api=1";
-		size_t txt_len = strlen(txt);
-		if (at + txt_len + 1 < max) {
-			out[at++] = (uint8_t)txt_len;
-			memcpy(out + at, txt, txt_len);
-			at += txt_len;
-		}
-	}
-	put_u16(out, len_at, max, (uint16_t)(at - start));
-
-	// A: the host's address.
-	at = put_name(out, at, max, host);
-	at = put_u16(out, at, max, 1); // A
-	at = put_u16(out, at, max, 0x8001);
-	at = put_u32be(out, at, max, MDNS_TTL);
-	at = put_u16(out, at, max, 4);
-	struct in_addr parsed;
-	if (inet_aton(ip, &parsed) && at + 4 <= max) {
-		memcpy(out + at, &parsed.s_addr, 4);
-		at += 4;
-	}
-	return at;
-}
-
-static void send_mdns(int fd, const char *instance, const char *host, const char *ip) {
-	uint8_t packet[512];
-	size_t len = build_mdns_answer(packet, sizeof(packet), instance, host, ip);
-	if (len == 0) {
-		return;
-	}
-	struct sockaddr_in to;
-	memset(&to, 0, sizeof(to));
-	to.sin_family = AF_INET;
-	to.sin_port = htons(MDNS_PORT);
-	to.sin_addr.s_addr = inet_addr(MDNS_ADDR);
-	sendto(fd, packet, len, 0, (struct sockaddr *)&to, sizeof(to));
-}
-
-// Whether a query packet asks about this service. The question name is walked
-// label by label and compared with the service type; a compression pointer in a
-// question is not something a querier sends, so meeting one ends the walk.
-static bool mdns_asks_for_us(const uint8_t *packet, size_t len) {
-	if (len < 12) {
-		return false;
-	}
-	if (packet[2] & 0x80) {
-		return false; // a response, not a question
-	}
-	uint16_t questions = (uint16_t)((packet[4] << 8) | packet[5]);
-
-	size_t at = 12;
-	for (uint16_t q = 0; q < questions && at < len; q++) {
-		char name[256];
-		size_t n = 0;
-		while (at < len && packet[at]) {
-			size_t label = packet[at];
-			if (label & 0xc0) {
-				return false;
-			}
-			at++;
-			if (at + label > len || n + label + 2 > sizeof(name)) {
-				return false;
-			}
-			if (n) {
-				name[n++] = '.';
-			}
-			memcpy(name + n, packet + at, label);
-			n += label;
-			at += label;
-		}
-		at++; // the zero that ends the name
-		name[n] = '\0';
-		at += 4; // type and class
-
-		if (strcasecmp(name, SERVICE_TYPE) == 0 || strcasecmp(name, "_services._dns-sd._udp.local") == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
 // ---------------------------------------------------------------------------
 // The worker
 // ---------------------------------------------------------------------------
@@ -2923,11 +2716,10 @@ static void *sonixlink_worker(void *unused) {
 	(void)unused;
 	thread_be_background("sonixlink");
 
-	int listener = -1, beacon = -1, mdns = -1;
-	uint32_t last_beacon = 0, last_mdns = 0;
+	int listener = -1, beacon = -1;
+	uint32_t last_beacon = 0;
 	char ip[INET6_ADDRSTRLEN] = "";
-	char instance[192] = "";
-	char host[160] = "";
+	char mdns_name[64] = ""; // the instance and host label published, while on
 
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		clients[i].fd = -1;
@@ -2979,9 +2771,10 @@ static void *sonixlink_worker(void *unused) {
 					close(beacon);
 					beacon = -1;
 				}
-				if (mdns >= 0) {
-					close(mdns);
-					mdns = -1;
+				if (mdns_name[0]) {
+					mdns_unpublish_service(SERVICE_TYPE);
+					mdns_unpublish_host(mdns_name);
+					mdns_name[0] = '\0';
 				}
 				pthread_mutex_lock(&lock);
 				address_text[0] = '\0';
@@ -2999,23 +2792,22 @@ static void *sonixlink_worker(void *unused) {
 				continue;
 			}
 			beacon = open_beacon();
-			mdns = open_mdns();
 			read_device_name(device_name_text, sizeof(device_name_text));
 
-			// The instance name is what a phone shows in its list. A dot in the
-			// device's name would split the label, so it becomes a space.
-			char clean[128];
-			snprintf(clean, sizeof(clean), "%s", device_name_text);
-			for (char *p = clean; *p; p++) {
+			// The instance name is what a phone shows in its list, and the host
+			// the service points at is named the same. A dot in the device's
+			// name would split the label, so it becomes a space; a DNS label
+			// holds 63 bytes at most.
+			snprintf(mdns_name, sizeof(mdns_name), "%.63s", device_name_text);
+			for (char *p = mdns_name; *p; p++) {
 				if (*p == '.') {
 					*p = ' ';
 				}
 			}
-			snprintf(instance, sizeof(instance), "%s.%s", clean, SERVICE_TYPE);
-			snprintf(host, sizeof(host), "%s.local", clean);
+			bool published = mdns_name[0] && mdns_publish_host(mdns_name) &&
+							 mdns_publish_service(SERVICE_TYPE, mdns_name, mdns_name, SONIXLINK_PORT, "api=1");
 			printf("sonixlink: listening on port %d as \"%s\"%s\n", SONIXLINK_PORT, device_name_text,
-				   mdns >= 0 ? "" : " (without mDNS)");
-			last_mdns = 0;
+				   published ? "" : " (without mDNS)");
 		}
 
 		bool have_ip = local_address(ip, sizeof(ip));
@@ -3031,23 +2823,12 @@ static void *sonixlink_worker(void *unused) {
 			last_beacon = now_ms();
 			send_beacon(beacon, ip);
 		}
-		if (have_ip && mdns >= 0 && (uint32_t)(now_ms() - last_mdns) >= MDNS_ANNOUNCE_MS) {
-			last_mdns = now_ms();
-			send_mdns(mdns, instance, host, ip);
-		}
 
-		struct pollfd fds[2 + MAX_CLIENTS];
+		struct pollfd fds[1 + MAX_CLIENTS];
 		int n = 0;
 		fds[n].fd = listener;
 		fds[n].events = POLLIN;
 		n++;
-		int mdns_slot = -1;
-		if (mdns >= 0) {
-			mdns_slot = n;
-			fds[n].fd = mdns;
-			fds[n].events = POLLIN;
-			n++;
-		}
 		// Which client each descriptor belongs to. Kept explicitly rather than
 		// worked out again afterwards: a client accepted further down this same
 		// pass would shift a positional guess by one, and every client after it
@@ -3080,16 +2861,6 @@ static void *sonixlink_worker(void *unused) {
 			if (fds[0].revents & POLLIN) {
 				accept_client(listener);
 			}
-			if (mdns_slot >= 0 && (fds[mdns_slot].revents & POLLIN)) {
-				uint8_t packet[1500];
-				struct sockaddr_in from;
-				socklen_t from_len = sizeof(from);
-				ssize_t got = recvfrom(mdns, packet, sizeof(packet), 0, (struct sockaddr *)&from, &from_len);
-				if (got > 0 && have_ip && mdns_asks_for_us(packet, (size_t)got)) {
-					send_mdns(mdns, instance, host, ip);
-				}
-			}
-
 			// Only the clients that were actually in the poll set, each with
 			// its own events. A client accepted a moment ago is served on the
 			// next pass, which is the very next tick.

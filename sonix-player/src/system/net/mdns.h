@@ -4,17 +4,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// A minimal multicast-DNS responder, so the Wi-Fi transfer page can be reached
-// by name -- http://sonix-transfer.local -- instead of by address.
+// The player's one multicast-DNS responder: one thread, one socket on 5353,
+// answering for whatever the rest of the player has published.
 //
-// It answers exactly one question: "what is the A record for <name>.local?".
-// That is what a browser asks when someone types the name, and it is all this
-// needs to do.
+//   hosts      "<label>.local" -> this device's address (an A record). The Wi-Fi
+//              transfer page publishes "sonix-transfer", so a browser reaches
+//              it as http://sonix-transfer.local.
+//   services   DNS-SD: the service type points at an instance (PTR), and the
+//              instance says where it is (SRV) and carries a TXT record.
+//              SonixLink publishes "_sonixlink._tcp", which is how the phone
+//              app finds the player.
 //
 // Why it is here at all: the firmware has no mDNS responder. There is one
-// statically linked inside /usr/bin/shairport (tinysvcmdns, for the _raop._tcp
-// advertisement AirPlay needs) but nothing that can be told to publish another
-// name, and no avahi anywhere.
+// statically linked inside shairport (tinysvcmdns, for AirPlay's _raop._tcp)
+// but nothing that can be told to publish another name, and no avahi. The
+// socket is shared with that one (SO_REUSEPORT).
 //
 // What resolves .local names, and what does not:
 //
@@ -22,32 +26,37 @@
 //   Windows 10 1803+      built in
 //   Linux desktops        with avahi-daemon + nss-mdns, which most have
 //   Android browsers      no -- Chrome and Firefox on Android do not resolve
-//                         .local at all
+//                         .local at all (apps can, through NsdManager)
 //
-// That last line is why the player's screen shows the address as well as the
-// name. Anyone whose client cannot do this still has a way in.
+// That last line is why the player's screen shows the transfer page's address
+// as well as its name.
 //
-// Deliberately not implemented: service advertisement (_http._tcp PTR/SRV/TXT,
-// which would make it show up in Bonjour browsers), IPv6, and the conflict
-// probing RFC 6762 asks for before claiming a name. The first is a nicety, and
-// the last matters only if something else on the network has already taken
-// "sonix-transfer", which is not a name anything else uses.
-
-// Starts answering for "<name>.local" on the current Wi-Fi address. `name` is
-// copied. Calling it twice replaces the name.
+// Deliberately not implemented: IPv6, and the conflict probing RFC 6762 asks
+// for before claiming a name. Probing matters only if something else on the
+// network has already taken the name; for two players with the same device
+// name, the worst case is a phone listing both under it.
 //
-// Returns immediately: the socket work happens on this module's own thread,
-// which also notices when the address changes under it and re-joins the group.
-bool mdns_start(const char *name, uint16_t port);
+// The thread starts with the first thing published and ends when the last one
+// is withdrawn. It notices when the Wi-Fi address changes and re-joins the
+// group; everything published is announced on joining, on every change, and
+// every 30 seconds.
 
-// Stops answering and closes the socket.
-void mdns_stop(void);
+// Answers "<label>.local" with this device's IPv4 address. `label` is a single
+// DNS label (no dots), at most 63 bytes. Publishing the same label twice is a
+// no-op. False when the table is full or the responder cannot start.
+bool mdns_publish_host(const char *label);
+void mdns_unpublish_host(const char *label);
 
-// True while the responder thread is up.
-bool mdns_running(void);
+// True while `label` is published and the responder is up.
+bool mdns_host_published(const char *label);
 
-// The name being answered for, with ".local" on the end, or an empty string.
-// Safe to call from the interface thread.
-void mdns_hostname(char *out, int size);
+// Publishes the instance "<instance>.<type>.local" of the service `type`
+// ("_sonixlink._tcp"), on `port`, at "<host_label>.local" -- which has to be
+// published with mdns_publish_host() for its A record to be answered. `txt` is
+// one "key=value" string, or NULL for an empty TXT record. Publishing a type
+// again replaces its instance.
+bool mdns_publish_service(const char *type, const char *instance, const char *host_label, uint16_t port,
+						  const char *txt);
+void mdns_unpublish_service(const char *type);
 
 #endif /* MDNS_H */

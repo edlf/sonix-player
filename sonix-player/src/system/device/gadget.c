@@ -13,17 +13,18 @@
 
 #include "src/system/core/utils.h"
 
-static void join(char *out, size_t size, const char *dir, const char *name) {
-	if (dir) {
-		snprintf(out, size, "%s/%s", dir, name);
-	} else {
-		snprintf(out, size, "%s", name);
-	}
+// dir/name into out, or name alone when dir is NULL. False when it does not
+// fit: a path cut short would name some other file.
+static bool join(char *out, size_t size, const char *dir, const char *name) {
+	int n = dir ? snprintf(out, size, "%s/%s", dir, name) : snprintf(out, size, "%s", name);
+	return n >= 0 && (size_t)n < size;
 }
 
 bool gadget_attr(const char *dir, const char *name, const char *value) {
 	char path[PATH_MAX];
-	join(path, sizeof(path), dir, name);
+	if (!join(path, sizeof(path), dir, name)) {
+		return false;
+	}
 
 	FILE *f = fopen(path, "w");
 	if (!f) {
@@ -49,7 +50,9 @@ bool gadget_configfs_mount(void) {
 
 bool gadget_mkdirs(const char *dir, const char *sub) {
 	char path[PATH_MAX];
-	join(path, sizeof(path), sub ? dir : NULL, sub ? sub : dir);
+	if (!join(path, sizeof(path), sub ? dir : NULL, sub ? sub : dir)) {
+		return false;
+	}
 
 	// Every component in turn, as mkdir -p does. In configfs a directory that
 	// exists may still refuse to be made again with EEXIST: that is success.
@@ -110,7 +113,9 @@ bool gadget_first_udc(char *out, size_t out_size) {
 
 bool gadget_is_bound(const char *dir) {
 	char path[PATH_MAX];
-	join(path, sizeof(path), dir, "UDC");
+	if (!join(path, sizeof(path), dir, "UDC")) {
+		return false;
+	}
 	char *content = read_file_content(path);
 	if (!content) {
 		return false;
