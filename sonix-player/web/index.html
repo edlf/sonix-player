@@ -2,10 +2,10 @@
 <!--
   sonix_player -- Trasferimento Wi-Fi
 
-  TEMPLATE. This is not the page that gets served: tools/web_to_c.py assembles
-  it, replacing three placeholders, and writes both the finished page
-  (web/build/index.html, openable in a browser) and the C string the player
-  carries (src/system/webpage.h).
+  TEMPLATE. This is not the page that gets served: tools/build_webpage.py
+  assembles it, replacing three placeholders and the text markers, into
+  web/build/index.html, which the firmware carries as
+  /usr/share/web/index.html (Buildroot's sonix-player package installs it).
 
   The placeholders are HTML comments named ICONS, LOGO and FAVICON. They are
   spelled out below without their comment markers on purpose -- writing one of
@@ -17,16 +17,18 @@
       LOGO       web/img/logo-web.png, as a data: URL
       FAVICON    web/img/favicon-web.png, as a data: URL
 
-  Assembled rather than linked so the page itself stays a single file: the
-  player writes one file into thttpd's document root, and a page with no
-  stylesheet or script to fetch cannot half-load on a flaky link.
+  Assembled rather than linked so the page itself stays a single file: a page
+  with no stylesheet or script to fetch cannot half-load on a flaky link.
 
-  The one subresource is the typeface -- see the @font-face below. It is
-  deliberately not inlined: it is 6.5 MB, the page is perfectly readable
-  without it, and the browser caches it.
+  Two subresources. The typeface -- see the @font-face below -- deliberately
+  not inlined: it is 6.5 MB, the page is perfectly readable without it, and
+  the browser caches it. And config.json, which the player writes when it
+  starts the server: the page's text in the device's language and the
+  device's accent colour (see "the device's language and colour" below).
 
-  It talks to the firmware's own six CGI programs, whose paths and parameter
-  names are compiled into them and cannot be changed:
+  It talks to six CGI programs, which are the player itself under their names
+  (src/system/net/webcgi.h), with the paths and parameter names of the
+  firmware's own programs they replace:
 
     GET  list?path=<dir>      -> [{"path","name","ctime"[,"size"]}, ...]
                                  no "size" means it is a directory, and its
@@ -37,8 +39,9 @@
     POST move                 -> urlencoded: "oldPath", "newPath"
     POST delete               -> urlencoded: "path"
     GET  hostname             -> the device name, as text
+    GET  config.json          -> {"accent", "accentPressed", "strings"}
 -->
-<html lang="it">
+<html lang="it" class="untranslated">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -50,19 +53,15 @@
 /* ---------------------------------------------------------------------------
    The device's own typeface.
 
-   /usr/resource/fonts holds the faces the player itself draws with -- the same
-   files src/gui/fonts/fonts.c opens. The player symlinks them into thttpd's
-   document root when it starts the server, so the page renders in the face of
-   the screen it came from.
-
-   Two names for each, because the container is not the same on every firmware:
-   some ship .ttf, some .otf. A `src` list is exactly the right tool for that --
-   the browser tries each in turn and keeps the first that loads and parses.
+   fonts/default.otf and fonts/bold.otf are links, in the image, to the faces
+   the player itself draws with (/usr/resource/sonix/fonts, the files
+   src/gui/fonts/fonts.c opens), so the page renders in the face of the screen
+   it came from.
 
    Not inlined: the regular face alone is 6.5 MB of full CJK coverage. `swap`
    means the page draws immediately in the system font and changes over when the
-   file lands; if it never lands -- a firmware without it, or the page opened
-   from somewhere else -- the system font is simply what stays.
+   file lands; if it never lands -- the page opened from somewhere else -- the
+   system font is simply what stays.
 
    The bold is a family of its own rather than weight 700 of this one, and that
    is deliberate. As weight 700 of "HiBy UI", a missing bold file would send
@@ -73,16 +72,14 @@
    --------------------------------------------------------------------------- */
 @font-face {
   font-family: "HiBy UI";
-  src: url("fonts/default.ttf") format("truetype"),
-       url("fonts/default.otf") format("opentype");
+  src: url("fonts/default.otf") format("opentype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "HiBy UI Bold";
-  src: url("fonts/bold.ttf") format("truetype"),
-       url("fonts/bold.otf") format("opentype");
+  src: url("fonts/bold.otf") format("opentype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -98,10 +95,8 @@
   --panel: #1e1e1e;
   --text: #ffffff;
   --text-dim: #a0a0a0;
-  /* These two are rewritten byte-for-byte by the player when it installs the
-     page (see install_page() in src/system/wifitransfer.c), so the browser
-     gets the accent colour the device is actually wearing. Both must stay
-     exactly seven characters of "#rrggbb" and appear exactly once. */
+  /* The blue the player ships with. config.json carries the accent the
+     device is actually wearing, and the page sets these two from it. */
   --accent: #3584e4;
   --accent-pressed: #2b6fc4;
   --danger: #e01b24;
@@ -130,6 +125,10 @@ html, body {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
+
+/* Hidden until the text is in the device's language (config.json, below), so
+   the page does not show its source language first. */
+html.untranslated body { visibility: hidden; }
 
 body.dragging { outline: 3px solid var(--accent); outline-offset: -3px; }
 
@@ -679,25 +678,61 @@ function normalise(p) { return p.replace(/\/+/g, "/"); }
 /* The name of the card's own level: the device, if it told us what it is. */
 function rootLabel() { return deviceName || "{{js|Trasferimento}}"; }
 
-/* The two markers, and why there are two.
+/* ---------------------------------------------------------------------------
+   The device's language and colour.
 
-   A doubled-brace marker is replaced by the player when it writes this page out
-   (install_page in src/system/wifitransfer.c). A plain one is escaped as HTML,
-   which is right for the markup and for the fragments built below with
-   innerHTML -- and, because HTML escaping leaves no quotes and no backslashes
-   behind, it is safe inside a JavaScript string literal as well. One prefixed
-   with "js|" is escaped for JavaScript instead, and is for text that reaches
-   the page through textContent or a DOM property, where an escaped entity
-   would be shown literally.
+   The page's text is written in the source language, the key the player's
+   language files translate (tools/build_webpage.py turns each marker into
+   one of the two calls below). config.json, which the player writes when it
+   starts the server, holds the translation of every one of them and the
+   accent the device wears; until it has been read, the page stays hidden.
 
-   Getting that the wrong way round is not cosmetic. The French for "is not"
-   carries an apostrophe, and an apostrophe closes a string: the page would not
-   parse at all.
+   T() is for text that reaches the page through textContent or a DOM
+   property; H() for text that goes into innerHTML, escaped. Getting that the
+   wrong way round is not cosmetic: the French for "is not" carries an
+   apostrophe.
 
    fill() puts {1}, {2}... back into a translated string. Numbered rather than
    taken in order, because a translation is allowed to want the pieces
    somewhere else in the sentence than the Italian puts them, and a sentence
    that has been reordered would otherwise take the wrong values. */
+var STRINGS = {};
+
+function T(key) {
+  return Object.prototype.hasOwnProperty.call(STRINGS, key) ? STRINGS[key] : key;
+}
+
+function H(key) {
+  return T(key).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+/* The markup's own text: every text node, title and aria-label that is a key. */
+function translateMarkup() {
+  var walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+  var node;
+  while ((node = walker.nextNode())) {
+    var text = node.nodeValue.trim();
+    if (text && Object.prototype.hasOwnProperty.call(STRINGS, text)) {
+      node.nodeValue = node.nodeValue.replace(text, STRINGS[text]);
+    }
+  }
+  ["title", "aria-label"].forEach(function (attr) {
+    document.querySelectorAll("[" + attr + "]").forEach(function (el) {
+      el.setAttribute(attr, T(el.getAttribute(attr)));
+    });
+  });
+}
+
+function applyConfig(config) {
+  STRINGS = config.strings || {};
+  var css = document.documentElement.style;
+  if (config.accent)        { css.setProperty("--accent", config.accent); }
+  if (config.accentPressed) { css.setProperty("--accent-pressed", config.accentPressed); }
+  translateMarkup();
+}
+
 function fill(s) {
   var args = arguments;
   return s.replace(/\{(\d)\}/g, function (whole, n) {
@@ -1368,8 +1403,15 @@ fetch("hostname", { cache: "no-store" })
   })
   .catch(function () { /* the name is decoration; the page works without it */ });
 
-updateHiddenButton();
-load(CARD);
+fetch("config.json", { cache: "no-store" })
+  .then(function (res) { return res.ok ? res.json() : {}; })
+  .then(applyConfig)
+  .catch(function () { /* the source language, and the default blue */ })
+  .then(function () {
+    document.documentElement.classList.remove("untranslated");
+    updateHiddenButton();
+    load(CARD);
+  });
 </script>
 </body>
 </html>
