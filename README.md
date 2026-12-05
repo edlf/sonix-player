@@ -196,7 +196,7 @@ compiler (gcc, glibc) and against the root fs's own FreeType, opusfile,
 wavpack and ALSA. From sonix-tree:
 
 ```bash
-./build_rootfs.sh                        # the root fs, with sonix_player, sonix_launch and sonix_logo in it
+./build_rootfs.sh                        # the root fs, with sonix_player, sonix_launch, sonix_logo and sonix_webcgi in it
 ./build_rootfs.sh sonix-player-rebuild   # the player again, after a change here
 ```
 
@@ -535,6 +535,8 @@ sonix-player/
 │   │   ├── icons/                   26 Lucide glyphs, inlined as <symbol>
 │   │   ├── img/                     favicon-web.png, logo-web.png
 │   │   └── index.html               the template
+│   │
+│   ├── webcgi/                      sonix_webcgi.c: the transfer page's CGI programs (list, upload, ...)
 │   │
 │   ├── generate_compile_commands.py 
 │   ├── lv_conf.h                    
