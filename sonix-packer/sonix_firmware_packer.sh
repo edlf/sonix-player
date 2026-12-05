@@ -1,10 +1,10 @@
 #!/bin/bash
 #
-# Builds HiByOS firmware images that boot Sonix Player instead of the stock
-# music player -- one per model, from one binary and one set of assets -- on
-# a root fs built from source (Buildroot, sonix-tree's build_rootfs.sh). The
-# stock firmware only contributes what is the device's own (STOCK_KEPT):
-# firmware files, kernel modules, the Wi-Fi transfer page.
+# Builds HiByOS firmware images that boot Sonix Player -- one per model, from
+# one binary and one set of assets -- on a root fs built from source
+# (Buildroot, sonix-tree's build_rootfs.sh). The stock firmware is only read:
+# the files of it that are HiBy's and have no source (STOCK_FILES, below) are
+# copied onto that root fs, and the rest of it is left behind.
 #
 # sonix-tree's pack_firmware.sh runs it, with everything in place. What it
 # needs sits next to it:
@@ -15,19 +15,13 @@
 #   sonix_player               the binary to install, the same one for both
 #   sonix_launch               waits for the player and reboots when it exits
 #                              (optional: without it the launcher's shell does)
-#   sonix_logo                 draws the boot logo, in place of the stock
-#                              cmd_jpeg_display (required: the boot logo
+#   sonix_logo                 draws the boot logo (required: the boot logo
 #                              script and the player call it)
-#   kernel/xImage-R3PII        a kernel to install instead of the stock one
-#   kernel/xImage-R1           (optional, per model: without it the stock
-#                              kernel stays, untouched)
-#   kernel/modules.builtin-R3PII  the drivers that kernel has built in, one
-#   kernel/modules.builtin-R1     name per line: their .ko and loader scripts
-#                              are taken out of module_driver/ (optional,
-#                              read only with the xImage beside it)
+#   kernel/xImage-R3PII        the kernel, one per model
+#   kernel/xImage-R1
 #   assets/
-#       R3PII/
-#       R1/
+#       R3PII/                 the overlay, module_driver/ (the kernel's
+#       R1/                    modules and their scripts) among it
 #       |
 #       v
 #   r3proii.upt                one result per stock firmware present
@@ -52,19 +46,14 @@
 #   ./sonix_firmware_packer.sh --base-rootfs FILE    the images, on the root fs
 #                                                    FILE (a tar, from
 #                                                    build_rootfs.sh in
-#                                                    sonix-tree): see step 1b
-#   ... --strip-debug-tools                          the same, without the
-#                                                    debugging tools (see
-#                                                    STOCK_DEBUG_TOOLS below)
+#                                                    sonix-tree)
 
 set -euo pipefail
 
 # --- options ---
-STRIP_DEBUG_TOOLS=0
 BASE_ROOTFS=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--strip-debug-tools) STRIP_DEBUG_TOOLS=1 ;;
 	--base-rootfs)
 		[ $# -ge 2 ] || { echo "--base-rootfs needs a file" >&2; exit 1; }
 		BASE_ROOTFS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
@@ -126,196 +115,45 @@ SQUASH_DIR="$SCRIPT_DIR/squashfs-root"
 MERGED_SQUASHFS="$SCRIPT_DIR/rootfs_original.squashfs"
 
 # Paths inside the rootfs.
-STOCK_PLAYER="usr/bin/hiby_player"
 NEW_LAUNCHER="usr/bin/sonix_player.sh"
 INIT_SCRIPT="etc/init.d/S92_03_start_music_player"
 SYSTEM_INFO="usr/resource/sonix/components/system-info.json"
-
-# The stock interface's own resources. Nothing on the device reads them once
-# the player is replaced, and they are several megabytes of an image that has
-# to fit in flash.
-#
-# Note what is NOT in this list: usr/resource/sonix, which is where the assets
-# folder lands. The stock fonts and strings live one level above it and go;
-# ours stay.
-STOCK_UI_DIRS=(usr/resource/litegui usr/resource/layout usr/resource/str usr/resource/fonts)
-
-# Other parts of the stock firmware nothing uses once the stock player is gone:
-# checked against both models' images, with nothing left that starts, links,
-# loads (dlopen) or names them. Paths in the rootfs; shell patterns are
-# allowed, and a library goes with its symlinks. A path the assets bring is
-# never removed here.
-#
-#   etc/logo1.jpeg, logo2.jpeg   unused; etc/logo.jpeg stays, the boot logo's
-#                                fallback (S11jpeg_display_shell, bootlogo.c)
-#   usr/share/zoneinfo           the player sets TZ from its own rules
-#                                (src/system/device/tzrules.c)
-#   usr/resource/unicode         the stock player's codepage tables
-#   usr/resource/...             the stock player's settings and lists; the
-#                                player reads bt_name and hostname, which stay,
-#                                and radio.txt from the card, not from here
-#   bsa_server, bt_enable_bsa.sh Broadcom's BSA Bluetooth stack; the player
-#                                uses bluetoothd and bluealsa
-#   module_driver/sau.*          HiBy's check that it runs on a HiBy kernel,
-#                                asked only by the stock bluealsa, which
-#                                the base replaces with one that does not
-#                                ask; no init script loads it
-#   aserver, cmd_fb, cmd_gpio    closed test tools (HiBy's and Ingenic's)
-#   cmd_jpeg_display             Ingenic's boot logo program: sonix_logo
-#                                (5d, below) draws the logo instead
-#   libhardware2, libutils2      Ingenic's closed libraries, linked only by
-#                                cmd_jpeg_display, cmd_fb and cmd_gpio
-#   lbh_server                   a closed AICSemi tool in the AIC firmware
-#                                folder; the driver reads only the firmware
-#                                and config files there
-#   sys_server, S50sys_server    HiBy's closed system daemon: Sonix Player
-#                                runs the Wi-Fi, DLNA and AirPlay scripts and
-#                                mounts the card itself. Its init script also
-#                                emptied /mnt with rm -rf, which nothing needs
-#   libwpa_client                linked only by sys_server
-#   udp_server                   HiBy's closed beacon for its phone app:
-#                                Sonix Player sends it itself
-#                                (src/system/net/wifitransfer.c). cgic_enable,
-#                                which nothing runs, would start it, and
-#                                cgic_disable kills it by name: both cope with
-#                                it missing
-#   bt_test                      AIC's closed tool, which set the AIC8800's
-#                                Bluetooth UART up: Sonix Player runs
-#                                bt_uart_setup (sonix-bt-uart-setup) instead.
-#                                Only the stock bt_init and bt_enable_aic.sh
-#                                ran it, and neither is run
-#   usr/share/web/cgi-bin, and   the transfer page's six closed CGI programs
-#   the six links to it          (list, upload, download, create, move,
-#                                delete): Sonix Player answers those URLs
-#                                itself (src/system/net/webcgi.h), and step 6b
-#                                links the names to it
-#   usr/lib/...                  the stock player's codecs and libraries,
-#                                linked by nothing that is left (libpcrecpp,
-#                                PCRE's C++ wrapper, needs libstdc++ and goes
-#                                with it)
-#
-# The debugging tools (strace, btmon, the bt-* and dbus-* tools...), obexd
-# and ntpd are unused too, but are kept on purpose -- and so is libical,
-# which obexd links. --strip-debug-tools takes out the debugging tools
-# (STOCK_DEBUG_TOOLS, below).
-STOCK_UNUSED=(
-	etc/logo1.jpeg etc/logo2.jpeg
-	usr/share/zoneinfo
-	usr/resource/unicode
-	usr/resource/hl_json usr/resource/eula usr/resource/tzlookup.xml
-	usr/resource/radio.txt usr/resource/coordinate usr/resource/region
-	usr/resource/ot_devices.json usr/resource/r1pro_ot_devices.json
-	usr/resource/song_genre.ini usr/resource/set_functions.json
-	usr/resource/midi_set_functions.json usr/resource/midi_config.json
-	usr/resource/r1pro_config.json usr/resource/r1pro_bt_name
-	usr/resource/province.txt usr/resource/eq.ini usr/resource/diff_layout.txt
-	usr/resource/config.json usr/resource/audio_back.conf
-	usr/resource/dac_out_more_than_384k_fail usr/resource/bt_more_than_192k_fail
-	usr/bin/bsa_server usr/bin/bt_enable_bsa.sh
-	'usr/lib/libstdc++.so*' 'usr/lib/libcurl.so*'
-	usr/lib/libwma.so usr/lib/libaac.so usr/lib/libmp3.so usr/lib/libopus.so
-	usr/lib/libvorbis.so usr/lib/libdsd2pcm.so usr/lib/libqrencode.so
-	'usr/lib/libjson-glib-1.0.so*' 'usr/lib/libevent*.so*'
-	'usr/lib/libpcrecpp.so*'
-	module_driver/sau.ko module_driver/sau.sh
-	usr/bin/aserver usr/bin/cmd_fb usr/bin/cmd_gpio
-	usr/bin/cmd_jpeg_display usr/lib/libhardware2.so usr/lib/libutils2.so
-	lib/firmware/aic8800d40_sdio_fw/lbh_server
-	usr/bin/sys_server etc/init.d/S50sys_server usr/lib/libwpa_client.so
-	usr/bin/udp_server usr/bin/bt_test
-	usr/share/web/cgi-bin
-	usr/share/web/list usr/share/web/upload usr/share/web/download
-	usr/share/web/create usr/share/web/move usr/share/web/delete
-)
 
 # The names thttpd runs the player under, for the transfer page. Kept in step
 # with webcgi_names[] in src/system/net/webcgi.c.
 WEB_CGI_NAMES=(list sonix-list upload download create move delete)
 
-# With --base-rootfs (step 1b), all the stock firmware brings to that root fs:
-# the files that are HiBy's and have no source -- the radios' firmware that
-# linux-firmware does not have, the kernel modules (the Wi-Fi drivers' among
-# them, and the R3 Pro II's sa_sound_hbc3000.ko, which step 4b reads), the
-# Wi-Fi transfer page. Folders are taken whole. Nothing else: the start scripts
-# and the shell scripts the player runs are the base's own (sonix-tree's
-# buildroot/board/hiby/rootfs-overlay) and the assets'; stock programs and
-# libraries are listed at the end of the step, not carried over.
+# All the stock firmware brings to the image: the files that are HiBy's and
+# have no source. Paths in the stock root fs, copied to the same path in the
+# new one; shell patterns are allowed, a folder is copied whole, and a pattern
+# that matches nothing is skipped (the R3 Pro II has no AIC8800, and its
+# bt_bcm/ has two more patch files than the R1's).
 #
-# Not lib/firmware whole: the base brings its own there, the BCM43430 Wi-Fi
-# firmware from linux-firmware (lib/firmware/cypress), which does WPA3 where
-# HiBy's two blobs in wifi_bcm/ do not. Of wifi_bcm/ only the modules' nvram
-# files are HiBy's own; wlbt-wifi falls back to HiBy's blobs only on a root fs
-# without the Cypress one. A path the stock firmware does not have is skipped
-# (the R3 Pro II has no AIC8800 folder).
-STOCK_KEPT=(
-	lib/firmware/aic8800d40_sdio_fw
-	lib/firmware/bt_bcm
-	lib/firmware/wifi_bcm/nvram_ap6212a.txt
-	lib/firmware/wifi_bcm/nvram_azw372.txt
-	module_driver
-	usr/share/web
+#   aic8800d40_sdio_fw/          the R1's AIC8800 Wi-Fi and Bluetooth firmware
+#                                and its configuration (not lbh_server, AIC's
+#                                closed tool in the same folder)
+#   bt_bcm/                      the Broadcom Bluetooth patch files
+#   wifi_bcm/nvram_*.txt         the BCM43430 modules' nvram; its firmware is
+#                                linux-firmware's (lib/firmware/cypress, in
+#                                the base), which does WPA3 where HiBy's two
+#                                blobs in wifi_bcm/ do not
+#   usr/share/web/...            the Wi-Fi transfer page; not its six closed
+#                                CGI programs (cgi-bin/): Sonix Player answers
+#                                those URLs itself (src/system/net/webcgi.h)
+#                                and step 6 links their names to it
+#
+# The stock module_driver/ is not copied: the kernel's modules and scripts
+# come with the assets. Only the R3 Pro II's sa_sound_hbc3000.ko is read, for
+# the HBC3000 configuration in it (step 1c).
+STOCK_FILES=(
+	'lib/firmware/aic8800d40_sdio_fw/*.bin'
+	'lib/firmware/aic8800d40_sdio_fw/*.txt'
+	'lib/firmware/bt_bcm/*.hcd'
+	'lib/firmware/wifi_bcm/nvram_*.txt'
+	usr/share/web/index.html usr/share/web/favicon.ico usr/share/web/hostname
+	usr/share/web/css usr/share/web/fonts usr/share/web/js usr/share/web/pages
 )
-
-# The stock debugging tools, removed only with --strip-debug-tools: about
-# 4.5 MB on each model. Checked against both models' images: nothing that
-# stays starts or links any of them -- not the init scripts, not the scripts
-# the stock bt_init runs, not Sonix Player. A tool missing on
-# one model is skipped there. Without them, debugging over adb has no strace
-# and no UBI or flash maintenance tools.
-#
-# Kept, although they look like debugging tools, because something uses them:
-#   btmon                        Sonix Player's Bluetooth log (btlog.c)
-#   hciconfig, hciattach,        the stock bt_init and the bt_* scripts,
-#   sdptool, bt-media,           which Sonix Player still copes with, and
-#   rfkill, aic_radio.sh         wlbt-wifi (aic_radio.sh)
-#   bt-adapter, bt-device,       the stock Bluetooth scripts
-#   bt-agent, bluealsa-cli,
-#   dbus-send
-#   dbus-uuidgen                 S30dbus and Sonix Player
-#   nanddump, nandwrite,         the boot logo marker (bootlogo.c) and the
-#   flash_erase, mtdinfo         OTA scripts
-#   ubiattach, ubidetach,        mount_ubifs.sh
-#   ubimkvol
-#
-#   strace                       system call tracing
-#   hcidump ... sbcinfo          Bluetooth tests and extras; hcitool goes
-#                                with dut.sh, its only user
-#   dbus-*, gdbus, gio ...       D-Bus and GLib command line tools
-#   alsamixer ... arecord        ALSA command line tools
-#   pcregrep ... cmd_gpio        tests
-#   mtd_debug ... ubiupdatevol   flash and UBI maintenance
-#   usr/lib/...                  linked only by the tools above: the ncurses
-#                                form, menu and panel libraries (alsamixer),
-#                                libbsd (hcitop), libpcreposix (pcregrep,
-#                                pcretest), libiperf (iperf3)
-
-STOCK_DEBUG_TOOLS=(
-	usr/bin/strace usr/bin/strace-log-merge
-	usr/bin/hcidump usr/bin/hcitop usr/bin/bccmd usr/bin/bluemoon
-	usr/bin/ciptool usr/bin/l2ping usr/bin/l2test usr/bin/rctest
-	usr/bin/gatttool usr/bin/btattach usr/bin/hex2hcd
-	usr/bin/hcitool usr/bin/dut.sh
-	usr/bin/bt-network usr/bin/bt-obex usr/bin/bt-connect
-	usr/bin/bluealsa-aplay usr/bin/bluealsa-rfcomm usr/bin/mpris-proxy
-	usr/bin/sbcdec usr/bin/sbcenc usr/bin/sbcinfo
-	usr/bin/dbus-monitor usr/bin/dbus-test-tool usr/bin/dbus-binding-tool
-	usr/bin/dbus-launch usr/bin/dbus-run-session usr/bin/dbus-cleanup-sockets
-	usr/bin/dbus-update-activation-environment
-	usr/bin/gdbus usr/bin/gio usr/bin/gio-launch-desktop
-	usr/bin/gio-querymodules usr/bin/gresource usr/bin/gsettings
-	usr/bin/gapplication
-	usr/bin/alsamixer usr/bin/amixer usr/bin/aplay usr/bin/arecord
-	usr/bin/pcregrep usr/bin/pcretest usr/bin/xmlwf usr/bin/memtester
-	usr/bin/iperf3 usr/bin/tree usr/bin/getevent usr/bin/cmd_fb
-	usr/bin/cmd_gpio
-	usr/sbin/mtd_debug usr/sbin/nandtest usr/sbin/flashcp
-	usr/sbin/flash_lock usr/sbin/flash_unlock
-	usr/sbin/ubiblock usr/sbin/ubicrc32 usr/sbin/ubiformat usr/sbin/ubinfo
-	usr/sbin/ubinize usr/sbin/ubirename usr/sbin/ubirmvol usr/sbin/ubirsvol
-	usr/sbin/ubiupdatevol
-	'usr/lib/libform.so*' 'usr/lib/libmenu.so*' 'usr/lib/libpanel.so*'
-	'usr/lib/libbsd.so*' 'usr/lib/libpcreposix.so*' 'usr/lib/libiperf.so*'
-)
+STOCK_HBC="module_driver/sa_sound_hbc3000.ko"
 
 # The working folders always go, whether the run succeeded or not.
 cleanup() { rm -rf "$WORK_DIR" "$SQUASH_DIR" "$MERGED_SQUASHFS" 2>/dev/null || true; }
@@ -455,6 +293,7 @@ for entry in "${MODELS[@]}"; do
 		warn "$m_src is not next to this script: $m_name will be skipped."
 		continue
 	fi
+	[ -f "$KERNEL_DIR/xImage-$m_dir" ] || die "there is no kernel/xImage-$m_dir for $m_name."
 	BUILDABLE="$BUILDABLE$entry
 "
 	say "    $m_name: $m_src -> $m_out"
@@ -483,9 +322,8 @@ else
 	warn "sonix_launch is not next to this script: the launcher keeps its shell for the whole session."
 fi
 
-# sonix_logo too: S11jpeg_display_shell and the player run it, and the stock
-# cmd_jpeg_display it replaces is taken out (STOCK_UNUSED), so without it there
-# is no boot logo.
+# sonix_logo too: S11jpeg_display_shell and the player run it, so without it
+# there is no boot logo.
 [ -f "$LOGO_BIN" ] || die "sonix_logo is not next to this script.
 	  It is built by Buildroot (sonix-tree: ./build_rootfs.sh)."
 ELF_HEAD="$(od -An -tx1 -N20 "$LOGO_BIN" | tr -d ' \n')"
@@ -496,171 +334,6 @@ say "    logo:    sonix_logo, $(get_size "$LOGO_BIN") bytes"
 say ""
 
 # ==========================================================================
-# Modules the kernel has built in
-# ==========================================================================
-# drop_builtin_modules LIST: for every name in LIST (module names, one per
-# line) that has a module_driver/<name>.ko in the image, removes the .ko, the
-# module_driver/*.sh whose only job is to insmod it, and the `sh <script>`
-# line that runs that script from driver_default_init_script.sh. A script that
-# does anything else as well is kept and named, to be edited by hand.
-#
-# The parameters a removed script passed are printed: a built-in driver gets
-# none and runs on its defaults, so one that was there on purpose has to
-# become the driver's default in the kernel.
-drop_builtin_modules() {
-	local list="$1" md="$SQUASH_DIR/module_driver"
-	local drv_list="$md/driver_default_init_script.sh"
-	local name ko kore sh shre other args left removed=0
-	[ -d "$md" ] || return 0
-	step "[$MODEL_NAME] removing the modules kernel/xImage-$MODEL_DIR has built in"
-	while IFS= read -r name; do
-		# module names treat - and _ as the same character
-		name="${name%%#*}"; name="$(echo "$name" | tr -d ' \t\r' | tr - _)"
-		[ -n "$name" ] || continue
-		ko=""
-		for f in "$md"/*.ko; do
-			[ -e "$f" ] || continue
-			if [ "$(basename "$f" .ko | tr - _)" = "$name" ]; then ko="$f"; break; fi
-		done
-		[ -n "$ko" ] || continue
-		kore="$(basename "$ko" | sed 's/\./\\./g')"
-		rm -f "$ko"
-		removed=$((removed + 1))
-		say "    module_driver/$(basename "$ko") removed: built into the kernel"
-		# the scripts that load it
-		for sh in "$md"/*.sh; do
-			[ -e "$sh" ] || continue
-			[ "$sh" != "$drv_list" ] || continue
-			grep -qE "insmod[[:space:]]+(\./)?$kore([[:space:]]|\\\\|$)" "$sh" || continue
-			# anything besides comments, blank lines and that one insmod
-			# (with its continuation lines)?
-			other="$(awk '
-				/^[[:space:]]*(#|$)/ { next }
-				cont { cont = /\\[[:space:]]*$/; next }
-				/^[[:space:]]*insmod[[:space:]]/ && !seen { seen = 1; cont = /\\[[:space:]]*$/; next }
-				{ print }' "$sh")"
-			if [ -n "$other" ]; then
-				warn "module_driver/$(basename "$sh") loads $(basename "$ko") but does more than that: kept, edit it by hand"
-				continue
-			fi
-			args="$(awk '
-				/^[[:space:]]*#/ { next }
-				/^[[:space:]]*insmod[[:space:]]/ || cont { line = line " " $0; cont = /\\[[:space:]]*$/ }
-				END { print line }' "$sh" | tr -d '\\' | tr -s ' \t' ' ' |
-				sed -E 's/^ *insmod +[^ ]+ *//; s/ *$//')"
-			rm -f "$sh"
-			say "    module_driver/$(basename "$sh") removed"
-			if [ -n "$args" ]; then
-				say "      it passed: $args"
-				say "      (a built-in driver runs on its defaults instead)"
-			fi
-			if [ -f "$drv_list" ]; then
-				shre="$(basename "$sh" | sed 's/\./\\./g')"
-				sed -i.bak -E "/^[[:space:]]*(sh|\.)[[:space:]]+(\.\/)?$shre[[:space:]]*$/d" "$drv_list"
-				rm -f "$drv_list.bak"
-			fi
-		done
-		# anything else that still names the .ko
-		left="$(grep -rlE "$kore" "$md" "$SQUASH_DIR/etc/init.d" 2>/dev/null | sed "s|^$SQUASH_DIR/||" | tr '\n' ' ' || true)"
-		[ -z "$left" ] || warn "$(basename "$ko") is still named in: $left"
-	done < "$list"
-	say "    $removed modules removed"
-	say ""
-}
-
-# Removes paths of the rootfs, given as patterns (see STOCK_UNUSED), and says
-# what went and how much it was. A path the assets bring is kept; a symlink
-# left pointing into something that went is reported. Runs inside
-# build_one(), whose SQUASH_DIR and MODEL_DIR it uses.
-remove_stock_paths() {
-	local pattern path rel freed=0 count=0 kb dangling removed_paths=""
-	for pattern in "$@"; do
-		# the pattern expands inside the rootfs; no match leaves it as it is
-		for path in "$SQUASH_DIR"/$pattern; do
-			[ -e "$path" ] || [ -L "$path" ] || continue
-			rel="${path#"$SQUASH_DIR"/}"
-			if [ -e "$ASSETS_DIR/$MODEL_DIR/$rel" ] || [ -L "$ASSETS_DIR/$MODEL_DIR/$rel" ]; then
-				warn "$rel is in the assets: kept"
-				continue
-			fi
-			kb=""
-			[ -L "$path" ] || kb="$(du -sk "$path" | cut -f1)"
-			rm -rf "$path"
-			[ ! -e "$path" ] && [ ! -L "$path" ] || die "could not remove $rel."
-			freed=$((freed + ${kb:-0}))
-			count=$((count + 1))
-			removed_paths="$removed_paths/$rel"$'\n'
-			say "    $rel removed${kb:+ (${kb} KiB)}"
-		done
-	done
-	# A symlink left pointing into something that went. Only those: the stock
-	# tree has links to files that exist only at runtime (/etc/resolv.conf in
-	# /tmp, /etc/localtime on userdata), which are fine.
-	dangling="$(cd "$SQUASH_DIR" && find . -type l 2>/dev/null |
-		while IFS= read -r l; do
-			t="$(readlink "$l")"
-			case "$t" in
-			/*) ;;
-			*) t="/$(cd "$(dirname "$l")" && pwd -P | sed "s|^$(cd "$SQUASH_DIR" && pwd -P)||")/$t" ;;
-			esac
-			t="$(echo "$t" | sed -E ':a; s|/[^/]+/\.\./|/|; ta; s|/\./|/|g; s|//+|/|g')"
-			while IFS= read -r r; do
-				[ -n "$r" ] || continue
-				case "$t" in "$r"|"$r"/*) echo "${l#./}"; break ;; esac
-			done <<< "$removed_paths"
-		done)"
-	[ -z "$dangling" ] || warn "symlinks left pointing at removed files: $(echo "$dangling" | tr '\n' ' ')"
-	say "    $count removed, $freed KiB"
-}
-
-# Step 1b (see there). Runs inside build_one(), on its SQUASH_DIR, which holds
-# the stock root fs when it is called and the new one when it returns.
-use_base_rootfs() {
-	local stock="$WORK_DIR/stock-root" rel f name kept=0 left=""
-
-	rm -rf "$stock"
-	mv "$SQUASH_DIR" "$stock"
-	mkdir -p "$SQUASH_DIR"
-	tar -xf "$BASE_ROOTFS" -C "$SQUASH_DIR" || die "cannot unpack $BASE_ROOTFS"
-	say "    $(basename "$BASE_ROOTFS") unpacked"
-
-	# take REL: the stock REL in place of the base's, whatever either is.
-	take() {
-		[ -e "$stock/$1" ] || [ -L "$stock/$1" ] || return 0
-		rm -rf "${SQUASH_DIR:?}/$1"
-		mkdir -p "$(dirname "$SQUASH_DIR/$1")"
-		cp -a "$stock/$1" "$SQUASH_DIR/$1"
-		kept=$((kept + 1))
-	}
-
-	for rel in "${STOCK_KEPT[@]}"; do
-		take "$rel"
-	done
-
-	say "    $kept paths taken from the stock firmware"
-
-	# What is left behind: stock programs and libraries the base has no file
-	# of the same name for. The overlay (step 5) may still bring some.
-	left="$(cd "$stock" && find . -type f ! -path './module_driver/*' ! -path './lib/firmware/*' |
-		while IFS= read -r f; do
-			head -c 4 "$f" | grep -q 'ELF' || continue
-			[ -e "$SQUASH_DIR/$f" ] && continue
-			[ -e "$ASSETS_DIR/$MODEL_DIR/$f" ] && continue
-			# A library counts by its name, not its version: libc-2.22.so is
-			# the base's libc.so.6, libglib-2.0.so.0.6200.4 its libglib-2.0.so.0.
-			name="$(basename "$f" | sed -E 's/-[0-9][0-9.]*\.so$/.so/; s/\.so\..*$/.so/')"
-			[ -n "$(find "$SQUASH_DIR" -name "$name*" -print -quit)" ] && continue
-			echo "${f#./}"
-		done | sort)"
-	if [ -n "$left" ]; then
-		say "    stock programs and libraries not carried over (no equivalent in the base):"
-		echo "$left" | sed 's/^/        /' | while IFS= read -r line; do say "$line"; done
-	fi
-
-	rm -rf "$stock"
-}
-
-# ==========================================================================
 # One image, start to finish
 # ==========================================================================
 # Called once per model. Everything it touches -- the work folder, the unpacked
@@ -669,6 +342,7 @@ use_base_rootfs() {
 build_one() {
 	local MODEL_DIR="$1" MODEL_NAME="$2"
 	local SOURCE_UPT="$SCRIPT_DIR/$3" OUTPUT_UPT="$SCRIPT_DIR/$4"
+	local STOCK_DIR="$WORK_DIR/stock-root" pattern path rel copied=0
 
 	say "${YELLOW}###############################################${NC}"
 	say "${YELLOW}###   $MODEL_NAME${NC}"
@@ -676,8 +350,10 @@ build_one() {
 	say ""
 
 	# ==========================================================================
-	# 1. Unpack the stock firmware
+	# 1. The stock firmware
 	# ==========================================================================
+	# Unpacked for its package (ota_v0/, which the image is written back into)
+	# and for the files STOCK_FILES names; its root fs is not used otherwise.
 	step "[$MODEL_NAME] unpacking $(basename "$SOURCE_UPT")"
 
 	rm -rf "$WORK_DIR" "$SQUASH_DIR" "$MERGED_SQUASHFS"
@@ -687,29 +363,53 @@ build_one() {
 
 	[ -d "$OTA_DIR" ] || die "there is no ota_v0 folder inside the .upt: not a firmware of this kind."
 
-	say "    Joining the rootfs chunks..."
 	( cd "$OTA_DIR" && cat rootfs.squashfs.* ) > "$MERGED_SQUASHFS"
-
-	say "    Extracting the filesystem..."
-	unsquashfs -f -d "$SQUASH_DIR" "$MERGED_SQUASHFS" > /dev/null
+	unsquashfs -f -d "$STOCK_DIR" "$MERGED_SQUASHFS" > /dev/null
 	rm -f "$MERGED_SQUASHFS"
 
-	# The old chunks go now: what gets written back must not sit next to what it
-	# replaces, or the image ends up carrying both.
-	rm -f "$OTA_DIR/ota_md5_rootfs.squashfs."* "$OTA_DIR/rootfs."*
-
-	[ -d "$SQUASH_DIR/module_driver" ] || die "the rootfs has no module_driver/: unexpected firmware."
+	# The stock images go now: what gets written back must not sit next to
+	# what it replaces, or the image ends up carrying both.
+	rm -f "$OTA_DIR/ota_md5_rootfs.squashfs."* "$OTA_DIR/rootfs."* \
+		"$OTA_DIR/ota_md5_xImage."* "$OTA_DIR/xImage."*
 	say ""
 
 	# ==========================================================================
-	# 1b. The base
+	# 1b. The root fs, with the stock firmware's own files
 	# ==========================================================================
-	# The root fs becomes BASE_ROOTFS (Buildroot's, see buildroot/ in
-	# sonix-tree), and only what belongs to this device comes over from the
-	# stock one (STOCK_KEPT, above). Every step after this works on the result.
-	step "[$MODEL_NAME] the base: $(basename "$BASE_ROOTFS"), with the stock firmware's own files"
-	use_base_rootfs
+	step "[$MODEL_NAME] the root fs: $(basename "$BASE_ROOTFS"), with the stock firmware's own files"
+	mkdir -p "$SQUASH_DIR"
+	tar -xf "$BASE_ROOTFS" -C "$SQUASH_DIR" || die "cannot unpack $BASE_ROOTFS"
 	[ -f "$SQUASH_DIR/$INIT_SCRIPT" ] || die "$(basename "$BASE_ROOTFS") has no $INIT_SCRIPT: not sonix-tree's root fs."
+
+	for pattern in "${STOCK_FILES[@]}"; do
+		# the pattern expands inside the stock root fs; no match leaves it as it is
+		for path in "$STOCK_DIR"/$pattern; do
+			[ -e "$path" ] || continue
+			rel="${path#"$STOCK_DIR"/}"
+			rm -rf "${SQUASH_DIR:?}/$rel"
+			mkdir -p "$(dirname "$SQUASH_DIR/$rel")"
+			cp -a "$path" "$SQUASH_DIR/$rel"
+			copied=$((copied + 1))
+		done
+	done
+	say "    $copied files and folders copied from the stock firmware"
+
+	# ==========================================================================
+	# 1c. The HBC3000's configuration
+	# ==========================================================================
+	# The open HBC3000 driver (the R3 Pro II's) loads the FPGA's configuration
+	# from lib/firmware/hbc3000.fw. The configuration is HiBy's and is not in
+	# the assets: it is read here out of the stock module, which is not itself
+	# copied.
+	if [ -f "$STOCK_DIR/$STOCK_HBC" ]; then
+		command -v perl >/dev/null 2>&1 || die "perl is needed to read the stock sa_sound_hbc3000.ko."
+		mkdir -p "$SQUASH_DIR/lib/firmware"
+		hbc3000_firmware "$STOCK_DIR/$STOCK_HBC" "$SQUASH_DIR/lib/firmware/hbc3000.fw" ||
+			die "no configuration in the stock sa_sound_hbc3000.ko."
+		say "    lib/firmware/hbc3000.fw: $(wc -c < "$SQUASH_DIR/lib/firmware/hbc3000.fw" | tr -d ' ') bytes, from the stock $STOCK_HBC"
+	fi
+
+	rm -rf "$STOCK_DIR"
 	say ""
 
 	# ==========================================================================
@@ -718,12 +418,6 @@ build_one() {
 	step "[$MODEL_NAME] installing sonix_player"
 
 	chmod 777 "$PLAYER_BIN"
-
-	# The base carries no stock programs; this is for one that somehow did.
-	if [ -e "$SQUASH_DIR/$STOCK_PLAYER" ]; then
-		rm -f "$SQUASH_DIR/$STOCK_PLAYER"
-		say "    $STOCK_PLAYER removed"
-	fi
 
 	cp -f "$PLAYER_BIN" "$SQUASH_DIR/usr/bin/sonix_player"
 	chmod 777 "$SQUASH_DIR/usr/bin/sonix_player"
@@ -739,28 +433,6 @@ build_one() {
 		die "$INIT_SCRIPT in the base does not start $NEW_LAUNCHER."
 
 	# ==========================================================================
-	# 4b. The HBC3000's configuration
-	# ==========================================================================
-	#
-	# The open HBC3000 driver (the R3 Pro II's) loads the FPGA's configuration
-	# from lib/firmware/hbc3000.fw. The configuration is HiBy's and is not in
-	# the assets: it is taken here from the stock module, which is in the
-	# stock module_driver/ (STOCK_KEPT) of a model that has the chip. The
-	# stock module itself goes later, with the stock modules the new kernel
-	# does not load (kernel/modules.builtin-<model>).
-	STOCK_HBC="$SQUASH_DIR/module_driver/sa_sound_hbc3000.ko"
-	if [ -f "$STOCK_HBC" ]; then
-		step "[$MODEL_NAME] taking the HBC3000 configuration from the stock module"
-
-		command -v perl >/dev/null 2>&1 || die "perl is needed to read the stock sa_sound_hbc3000.ko."
-		mkdir -p "$SQUASH_DIR/lib/firmware"
-		hbc3000_firmware "$STOCK_HBC" "$SQUASH_DIR/lib/firmware/hbc3000.fw" ||
-			die "no configuration in the stock sa_sound_hbc3000.ko."
-		say "    lib/firmware/hbc3000.fw: $(wc -c < "$SQUASH_DIR/lib/firmware/hbc3000.fw" | tr -d ' ') bytes"
-		say ""
-	fi
-
-	# ==========================================================================
 	# 5. The overlay
 	# ==========================================================================
 	step "[$MODEL_NAME] copying the overlay onto the root of the rootfs"
@@ -769,6 +441,9 @@ build_one() {
 	# overwrites the files that clash, carries the hidden ones, and behaves the
 	# same way on macOS and on Linux -- none of which is true of `cp -a` on both.
 	( cd "$ASSETS_DIR/$MODEL_DIR" && tar cf - . ) | ( cd "$SQUASH_DIR" && tar xf - )
+
+	[ -f "$SQUASH_DIR/module_driver/driver_default_init_script.sh" ] ||
+		die "assets/$MODEL_DIR has no module_driver/driver_default_init_script.sh: the kernel's modules come with the assets."
 
 	MODEL_N="$(cd "$ASSETS_DIR/$MODEL_DIR" && find . -type f | wc -l | tr -d ' ')"
 	say "    $MODEL_DIR/: $MODEL_N files"
@@ -785,42 +460,17 @@ build_one() {
 		warn "no streaming-keys.bin in $MODEL_DIR: Tidal, Qobuz, podcasts, and Last.fm will be off"
 	fi
 
-	# The stock Wi-Fi/Bluetooth driver goes once bcm_wlbt_power and brcmfmac
-	# have taken its place: only when the module list no longer loads it,
-	# directly or (R1) through r1_wireless_select.sh, which picks between the
-	# BCM and the AIC chip.
-	DRIVER_LIST="$SQUASH_DIR/module_driver/driver_default_init_script.sh"
-	WIRELESS_SELECT="$SQUASH_DIR/module_driver/r1_wireless_select.sh"
-	bcm_loader=
-	if grep -q '^sh bcm_wlbt_power\.sh' "$DRIVER_LIST" 2>/dev/null; then
-		bcm_loader="$DRIVER_LIST"
-	elif grep -q '^sh r1_wireless_select\.sh' "$DRIVER_LIST" 2>/dev/null &&
-		grep -q 'bcm_wlbt_power\.sh' "$WIRELESS_SELECT" 2>/dev/null &&
-		! grep -q 'cywdhd' "$WIRELESS_SELECT"; then
-		bcm_loader="$WIRELESS_SELECT"
-	fi
-	if [ -f "$ASSETS_DIR/$MODEL_DIR/module_driver/bcm_wlbt_power.ko" ] &&
-		[ -n "$bcm_loader" ] && ! grep -q 'cywdhd' "$DRIVER_LIST"; then
-		for rel in module_driver/cywdhd.ko module_driver/cywdhd.sh module_driver/cywdhd.r1; do
-			if [ -f "$SQUASH_DIR/$rel" ]; then
-				rm -f "$SQUASH_DIR/$rel"
-				say "    $rel removed (bcm_wlbt_power and brcmfmac replace it)"
-			fi
-		done
-	fi
-
 	# What the other model's tree carries and this one does not. Nothing is
-	# copied across and nothing fails: whatever the stock firmware had at that
-	# path is left alone, which for a boot logo is this model's own at its own
-	# size. It is listed because the other reason for the difference is having
-	# added a file to one tree and forgotten the other.
+	# copied across and nothing fails. It is listed because the other reason
+	# for the difference is having added a file to one tree and forgotten the
+	# other.
 	for other in "${MODELS[@]}"; do
 		IFS='|' read -r o_dir o_src o_out o_name <<< "$other"
 		[ "$o_dir" != "$MODEL_DIR" ] || continue
 		[ -d "$ASSETS_DIR/$o_dir" ] || continue
 		while IFS= read -r rel; do
 			[ -n "$rel" ] || continue
-			say "    only in $o_dir/: ${rel#./} -- the stock firmware's own is kept here"
+			say "    only in $o_dir/: ${rel#./}"
 		done < <(comm -23 \
 			<(cd "$ASSETS_DIR/$o_dir" && find . -type f | sort) \
 			<(cd "$ASSETS_DIR/$MODEL_DIR" && find . -type f | sort))
@@ -882,26 +532,6 @@ build_one() {
 	say ""
 
 	# ==========================================================================
-	# 5b'. Modules the new kernel has built in
-	# ==========================================================================
-	#
-	# kernel/modules.builtin-<model> lists them by name, one per line
-	# (hiby-custom-kernel's build writes it next to the xImage). A .ko of the
-	# same name -- stock or from the assets -- would only be refused at boot,
-	# so it goes, with the script that loads it and that script's line in the
-	# module list. Only with our own kernel: the stock one has none of them
-	# built in. After 5b, which walks the overlay's file list and would trip
-	# over a file taken out before it.
-	BUILTIN_LIST="$KERNEL_DIR/modules.builtin-$MODEL_DIR"
-	if [ -f "$KERNEL_DIR/xImage-$MODEL_DIR" ] && [ -f "$BUILTIN_LIST" ]; then
-		drop_builtin_modules "$BUILTIN_LIST"
-	elif [ -f "$BUILTIN_LIST" ]; then
-		warn "kernel/modules.builtin-$MODEL_DIR is here but kernel/xImage-$MODEL_DIR is not: the stock kernel stays, so no module is removed"
-	elif [ -f "$KERNEL_DIR/xImage-$MODEL_DIR" ]; then
-		warn "no kernel/modules.builtin-$MODEL_DIR: every module in module_driver/ is kept, built into kernel/xImage-$MODEL_DIR or not"
-	fi
-
-	# ==========================================================================
 	# 5c. sonix_launch
 	# ==========================================================================
 	#
@@ -950,48 +580,20 @@ build_one() {
 	say ""
 
 	# ==========================================================================
-	# 6. The stock interface's resources
+	# 6. The transfer page's programs
 	# ==========================================================================
-	step "[$MODEL_NAME] removing the stock interface's folders"
-
-	for dir in "${STOCK_UI_DIRS[@]}"; do
-		if [ -e "$SQUASH_DIR/$dir" ]; then
-			rm -rf "$SQUASH_DIR/$dir"
-			[ -e "$SQUASH_DIR/$dir" ] && die "could not remove $dir."
-			say "    $dir removed"
-		else
-			say "    $dir was not there"
-		fi
-	done
-	say ""
-
-	# ==========================================================================
-	# 6b. The rest of the stock firmware nothing uses
-	# ==========================================================================
-	step "[$MODEL_NAME] removing the stock files nothing uses"
-
-	remove_stock_paths "${STOCK_UNUSED[@]}"
-
-	# In place of the CGI programs that just went: the player, under each of
-	# their names. The player makes these links again in the copy thttpd
-	# actually serves (/usr/data/share/web); these are for the shipped tree,
-	# which it serves when that copy cannot be made, and which is what the
-	# copy is taken from.
+	# In place of the stock CGI programs, which are not copied: the player,
+	# under each of their names. The player makes these links again in the
+	# copy thttpd actually serves (/usr/data/share/web); these are for the
+	# shipped tree, which it serves when that copy cannot be made, and which
+	# is what the copy is taken from.
+	step "[$MODEL_NAME] linking the transfer page's programs to the player"
 	local cgi_name
 	for cgi_name in "${WEB_CGI_NAMES[@]}"; do
 		ln -sfn /usr/bin/sonix_player "$SQUASH_DIR/usr/share/web/$cgi_name"
 	done
 	say "    usr/share/web/{$(IFS=,; echo "${WEB_CGI_NAMES[*]}")} -> /usr/bin/sonix_player"
 	say ""
-
-	# ==========================================================================
-	# 6c. The debugging tools, with --strip-debug-tools
-	# ==========================================================================
-	if [ "$STRIP_DEBUG_TOOLS" = 1 ]; then
-		step "[$MODEL_NAME] removing the debugging tools (--strip-debug-tools)"
-		remove_stock_paths "${STOCK_DEBUG_TOOLS[@]}"
-		say ""
-	fi
 
 	# ==========================================================================
 	# 7. The build stamp
@@ -1057,23 +659,11 @@ build_one() {
 		die "rootfs.squashfs is $SIZE bytes, $((SIZE - ROOTFS_MAX)) more than the $ROOTFS_MAX-byte rootfs partition."
 
 	step "[$MODEL_NAME] updating ota_update.in"
-	if [ -f "$KERNEL_NEW" ]; then
-		# A kernel of our own: it replaces the stock one, chunks and md5 chain
-		# alike. It has to fit in the kernel partition.
-		X_SIZE="$(get_size "$KERNEL_NEW")"
-		X_MD5="$(get_md5 "$KERNEL_NEW")"
-		[ "$X_SIZE" -le "$KERNEL_MAX" ] ||
-			die "kernel/xImage-$MODEL_DIR is $X_SIZE bytes, $((X_SIZE - KERNEL_MAX)) more than the $KERNEL_MAX-byte kernel partition."
-		say "    xImage: kernel/xImage-$MODEL_DIR, $X_SIZE bytes, md5 $X_MD5 (max: $KERNEL_MAX bytes)"
-	else
-		# The stock kernel stays, so its two lines are carried over exactly as
-		# they were: recomputing them from a file this script never writes
-		# would be a way of getting them wrong.
-		X_SIZE="$(grep -A 3 'img_name=xImage' "$OTA_DIR/ota_update.in" | grep 'img_size' | cut -d= -f2 | tr -d '\r ')"
-		X_MD5="$(grep -A 3 'img_name=xImage' "$OTA_DIR/ota_update.in" | grep 'img_md5' | cut -d= -f2 | tr -d '\r ')"
-		[ -n "$X_SIZE" ] && [ -n "$X_MD5" ] || die "cannot read the kernel entry from ota_update.in."
-		say "    xImage: the stock kernel, unchanged"
-	fi
+	X_SIZE="$(get_size "$KERNEL_NEW")"
+	X_MD5="$(get_md5 "$KERNEL_NEW")"
+	[ "$X_SIZE" -le "$KERNEL_MAX" ] ||
+		die "kernel/xImage-$MODEL_DIR is $X_SIZE bytes, $((X_SIZE - KERNEL_MAX)) more than the $KERNEL_MAX-byte kernel partition."
+	say "    xImage: kernel/xImage-$MODEL_DIR, $X_SIZE bytes, md5 $X_MD5 (max: $KERNEL_MAX bytes)"
 
 	cat > "$OTA_DIR/ota_update.in" <<-EOF
 	ota_version=0
@@ -1091,11 +681,8 @@ build_one() {
 
 	step "[$MODEL_NAME] splitting into chunks and building the md5 chains"
 	write_chunks rootfs.squashfs "$ROOTFS_NEW"
-	if [ -f "$KERNEL_NEW" ]; then
-		rm -f "$OTA_DIR/ota_md5_xImage."* "$OTA_DIR/xImage."*
-		cp "$KERNEL_NEW" "$OTA_DIR/xImage"
-		write_chunks xImage "$OTA_DIR/xImage"
-	fi
+	cp "$KERNEL_NEW" "$OTA_DIR/xImage"
+	write_chunks xImage "$OTA_DIR/xImage"
 	say ""
 
 	# ==========================================================================

@@ -258,18 +258,20 @@ sonix-packer/
 ├── sonix_player             from the root fs Buildroot built
 ├── sonix_launch             the same
 ├── sonix_logo               the same
-├── kernel/                  xImage-<model> and modules.builtin-<model>: the 6.6 kernel
+├── kernel/                  xImage-<model>: the 6.6 kernel
 └── assets/
     ├── R3PII/               the overlay for the R3 Pro II
     └── R1/                  the overlay for the R1
 ```
 
-The image's root fs is Buildroot's (`--base-rootfs`). From the stock firmware
-only what is HiBy's and has no source comes across: the firmware files, the
-kernel modules and the Wi-Fi transfer page (`STOCK_KEPT` in the script). The
-start scripts and the shell scripts the player runs are the root fs's own
-(sonix-tree's `buildroot/board/hiby/rootfs-overlay`) and the assets'. It
-builds one image for each stock firmware it finds.
+The image's root fs is Buildroot's (`--base-rootfs`). The stock firmware is
+only read: the files of it that are HiBy's and have no source are copied onto
+that root fs - the radios' firmware and nvram files, the Wi-Fi transfer page
+(`STOCK_FILES` in the script) and the R3 Pro II's HBC3000 configuration - and
+nothing else of it goes into the image. The start scripts and the shell
+scripts the player runs are the root fs's own (sonix-tree's
+`buildroot/board/hiby/rootfs-overlay`) and the assets'. It builds one image
+for each stock firmware it finds.
 
 Each model has a complete overlay of its own and nothing is shared.
 
@@ -309,7 +311,8 @@ sonix-tree's `buildroot/`. Some carry our changes, which live here in
 | `bt_uart_setup` (R1, AIC8800 UART setup) | AIC's closed `bt_test` | `tools/system-programs/bt_uart_setup/`: only the `-s uart` setup the player runs before `hciattach` |
 
 The kernel modules are the 6.6 kernel's, with its own `module_driver/`
-scripts (`kernel/module_drivers/userspace/` in sonix-tree).
+scripts (`kernel/module_drivers/userspace/` in sonix-tree): `pack_firmware.sh`
+puts them in `assets/<model>/module_driver/`.
 
 `system-info.json` has to be there, and its `device-name` has to be the model
 the folder is for: `HiBy R3 Pro II` in `R3PII/`, `HiBy R1` in `R1/`. The packer
@@ -361,47 +364,39 @@ sudo dnf install p7zip squashfs-tools genisoimage
 ```
 
 perl as well, which most Linux systems already have: it reads the stock
-`sa_sound_hbc3000.ko` (see step 5).
+`sa_sound_hbc3000.ko` (see step 2).
 
 ### Build
 
 From sonix-tree, with HiBy's firmware in its `original_firmware/`:
 
 ```bash
-./pack_firmware.sh                       # both players
-./pack_firmware.sh --strip-debug-tools   # without the debugging tools
+./pack_firmware.sh         # both players
+./pack_firmware.sh r1      # only the ones named
 ```
-
-`--strip-debug-tools` takes out the debugging tools nothing in the image uses
-(strace, the Bluetooth test tools, the D-Bus, GLib and ALSA command line
-tools, the flash and UBI maintenance tools and the libraries only they link),
-at the cost of those tools over adb. The list, and what is kept and why, is
-`STOCK_DEBUG_TOOLS` in the script. Off by default.
 
 It runs through without asking anything, once for each model:
 
-1. unpacks the `.upt`, joins the rootfs chunks and extracts the squashfs
-2. puts Buildroot's root fs in its place, with the stock firmware's own files
-   on it (`STOCK_KEPT`)
+1. unpacks the `.upt` and the stock root fs in it
+2. unpacks Buildroot's root fs and copies the stock firmware's own files onto
+   it (`STOCK_FILES`); for the R3 Pro II, also the HBC3000's FPGA
+   configuration, read out of the stock `sa_sound_hbc3000.ko` into
+   `lib/firmware/hbc3000.fw`, where the open driver loads it from (it is
+   HiBy's, so it is not in the assets)
 3. installs `usr/bin/sonix_player` and checks that the root fs's
    `etc/init.d/S92_03_start_music_player` starts `usr/bin/sonix_player.sh`
    (which the assets bring)
-4. for the R3 Pro II, copies the HBC3000's FPGA configuration out of the stock
-   `sa_sound_hbc3000.ko` into `lib/firmware/hbc3000.fw`, where the open driver
-   loads it from (it is HiBy's, so it is not in the assets); then copies
-   `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch` and has
-   the launcher script exec it, and takes out the stock modules the new kernel
-   does not load
-5. deletes the stock interface's own resources - `litegui`, `layout`, `str`,
-   `fonts` - and the stock files nothing uses
-6. checks the `device-name` in `system-info.json` and writes the build stamp
+4. copies `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch`
+   and has the launcher script exec it, and links the transfer page's CGI
+   names to the player
+5. checks the `device-name` in `system-info.json` and writes the build stamp
    into it
-7. repacks the squashfs, splits it into 512 KB chunks and rebuilds the md5
-   chain the recovery kernel checks
-8. writes `r3proii.upt` or `r1.upt`
+6. repacks the squashfs, splits it and the kernel into 512 KB chunks and
+   rebuilds the md5 chains the recovery kernel checks
+7. writes `r3proii.upt` or `r1.upt`
 
-`kernel/xImage-<model>` replaces the stock kernel: it may not be bigger than
-the kernel partition, and its size and md5 go into `ota_update.in`.
+`kernel/xImage-<model>` is required and replaces the stock kernel: it may not
+be bigger than the kernel partition, and its size and md5 go into `ota_update.in`.
 
 ### Patches
 
