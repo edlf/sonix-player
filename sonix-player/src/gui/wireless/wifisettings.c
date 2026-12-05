@@ -198,16 +198,33 @@ static void details_action(void *user) {
 		lv_label_set_text(details_signal_value, "--");
 	}
 
-	// Security comes from the scan, not from the link: wpa_cli's status does
-	// not spell it out in a form worth showing.
-	const char *security = "--";
-	wifi_network_t networks[WIFI_MAX_NETWORKS];
-	int count = wifi_get_networks(networks, WIFI_MAX_NETWORKS);
-	for (int i = 0; i < count; i++) {
-		if (strcmp(networks[i].ssid, menu_ssid) == 0) {
-			security = networks[i].secured ? tr("wifi_secured") : tr("wifi_open");
-			break;
+	// Security: for the network the radio is on, what the link negotiated
+	// ("WPA3-Personal" on a WPA2/WPA3 network that took WPA3); otherwise, or
+	// when the link cannot tell (open and WEP both say NONE), what the scan
+	// says the network offers.
+	const char *security = NULL;
+	bool on_this_network = status.state == WIFI_STATE_CONNECTED && strcmp(status.ssid, menu_ssid) == 0;
+	if (on_this_network) {
+		security = wifi_link_security_name(status.key_mgmt);
+	}
+	bool secured = false;
+	if (!security) {
+		wifi_network_t networks[WIFI_MAX_NETWORKS];
+		int count = wifi_get_networks(networks, WIFI_MAX_NETWORKS);
+		for (int i = 0; i < count; i++) {
+			if (strcmp(networks[i].ssid, menu_ssid) == 0) {
+				security = wifi_security_name(networks[i].security);
+				secured = networks[i].secured;
+				break;
+			}
 		}
+	}
+	if (security && !security[0]) {
+		security = tr("wifi_open");
+	} else if (!security) {
+		// A saved network out of range: its kind is not known until it is
+		// seen again, only whether it was joined with a passphrase.
+		security = secured ? tr("wifi_secured") : "--";
 	}
 	lv_label_set_text(details_security_value, security);
 
