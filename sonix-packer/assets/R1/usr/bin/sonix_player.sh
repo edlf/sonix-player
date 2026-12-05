@@ -3,6 +3,13 @@
 ulimit -s 1024
 export MALLOC_ARENA_MAX=1
 
+# Runs the player: through sonix_launch, which replaces this shell and reboots
+# when the player exits; without it, here, and the lines at the end reboot.
+run_player() {
+    [ -x /usr/bin/sonix_launch ] && exec /usr/bin/sonix_launch "$1"
+    "$1"
+}
+
 killall    sonix_player >/dev/null 2>&1
 killall -9 sonix_player >/dev/null 2>&1
 
@@ -27,7 +34,7 @@ if [ -f /usr/data/copy-from-sd0 ] &&
 
     # start the player copied from from sd0
     chmod +x /tmp/sonix_player
-    /tmp/sonix_player
+    run_player /tmp/sonix_player
 else
     # ensure sd0 is not mounted before starting the player
     if mountpoint -q /mnt/sd_0; then
@@ -35,7 +42,7 @@ else
     fi
 
     # start original player
-    /usr/bin/sonix_player
+    run_player /usr/bin/sonix_player
 fi
 
 sleep 1
