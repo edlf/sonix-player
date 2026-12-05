@@ -440,7 +440,7 @@ static void beacon_end(void) {
 // ---------------------------------------------------------------------------
 
 static void stop_server(void) {
-	mdns_stop();
+	mdns_unpublish_host(WT_MDNS_NAME);
 	beacon_end();
 
 	// thttpd by name, so both instances go, and then any CGI a browser left
@@ -498,7 +498,7 @@ static bool start_server(void) {
 	// And the name itself. Failing to publish it is not failing to serve: the
 	// page's address still works, which is why the player's screen shows both.
 	if (up) {
-		mdns_start(WT_MDNS_NAME, WT_PORT_NAMED);
+		mdns_publish_host(WT_MDNS_NAME);
 	}
 
 	return up;
@@ -582,15 +582,10 @@ void wifitransfer_url(char *out, int size) {
 	}
 	out[0] = '\0';
 
-	if (!mdns_running()) {
+	if (!mdns_host_published(WT_MDNS_NAME)) {
 		return;
 	}
-
-	char host[80];
-	mdns_hostname(host, sizeof(host));
-	if (!host[0]) {
-		return;
-	}
+	const char *host = WT_MDNS_NAME ".local";
 
 	// No port: that is the whole point of the name, and why there is a thttpd
 	// on 80 for it to land on.

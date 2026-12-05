@@ -8,8 +8,10 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 // The group and port every mDNS responder on the network listens on.
@@ -19,29 +21,54 @@
 // RFC 6762 recommends 120 seconds for the records that name a host.
 #define MDNS_TTL 120
 
-// A query and the single-A-record answer both fit in a fraction of this; 1500
-// is one Ethernet frame, so nothing that arrives here can be truncated.
+// Everything published, said again unasked this often. A phone that missed the
+// answer to its own question still finds the player within this time.
+#define MDNS_ANNOUNCE_MS 30000
+
+// 1500 is one Ethernet frame: nothing that arrives can be truncated, and
+// everything this responder has to say fits with room to spare.
 #define MDNS_BUF 1500
 
 #define DNS_TYPE_A 1
+#define DNS_TYPE_PTR 12
+#define DNS_TYPE_TXT 16
+#define DNS_TYPE_SRV 33
 #define DNS_TYPE_ANY 255
 #define DNS_CLASS_IN 1
 // Set on a record whose owner is the only one allowed to publish it: tells
-// everyone else's cache to drop what it had for that name.
+// everyone else's cache to drop what it had for that name. Not on PTR, which
+// many responders share.
 #define DNS_CACHE_FLUSH 0x8000
 // Set by a querier that wants the answer sent straight back to it rather than
 // to the whole group.
 #define DNS_UNICAST_RESPONSE 0x8000
 
-static pthread_t thread;
+#define SERVICES_LIST "_services._dns-sd._udp.local"
+
+#define MAX_HOSTS 4
+#define MAX_SERVICES 4
+
+typedef struct {
+	char name[80]; // "sonix-transfer.local"; empty when the slot is free
+} host_t;
+
+typedef struct {
+	char type[80];	   // "_sonixlink._tcp.local"; empty when the slot is free
+	char instance[192]; // "HiBy R1._sonixlink._tcp.local"
+	char host[80];	   // "HiBy R1.local"
+	uint16_t port;
+	char txt[128];
+} service_t;
+
+typedef struct {
+	host_t hosts[MAX_HOSTS];
+	service_t services[MAX_SERVICES];
+} table_t;
+
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-
-static volatile bool running;
-static volatile bool stop_requested;
-
-static char host_label[64];	 // "sonix-transfer"
-static char host_full[80];	 // "sonix-transfer.local"
-static uint16_t host_port;	 // only used in the log line
+static table_t table;		// under `lock`
+static unsigned generation; // under `lock`: bumped on every change
+static bool running;		// under `lock`: the thread is up
 
 // ---------------------------------------------------------------------------
 // the local address
@@ -74,8 +101,14 @@ static uint32_t local_address(void) {
 	return address;
 }
 
+static uint32_t now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint32_t)(ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000));
+}
+
 // ---------------------------------------------------------------------------
-// DNS names
+// reading a query
 // ---------------------------------------------------------------------------
 
 // Walks a name in `buf` starting at `at`, writing the dotted form into `out`.
@@ -129,85 +162,258 @@ static int read_name(const uint8_t *buf, int len, int at, char *out, int out_siz
 	return -1;
 }
 
-// Writes "sonix-transfer.local" as the wire format: one length-prefixed label
-// per dotted part, then a zero. No compression -- the saving would be a dozen
-// bytes on a packet nothing is counting.
-static int write_name(uint8_t *buf, int size, int at, const char *name) {
-	const char *part = name;
-
-	while (*part) {
-		const char *dot = strchr(part, '.');
-		int length = dot ? (int)(dot - part) : (int)strlen(part);
-
-		if (length <= 0 || length > 63 || at + 1 + length >= size) {
-			return -1;
-		}
-
-		buf[at++] = (uint8_t)length;
-		memcpy(buf + at, part, (size_t)length);
-		at += length;
-
-		part = dot ? dot + 1 : part + length;
-	}
-
-	if (at >= size) {
-		return -1;
-	}
-	buf[at++] = 0;
-	return at;
-}
-
-static int put16(uint8_t *buf, int size, int at, uint16_t value) {
-	if (at + 2 > size) {
-		return -1;
-	}
-	buf[at++] = (uint8_t)(value >> 8);
-	buf[at++] = (uint8_t)(value & 0xFF);
-	return at;
-}
-
-static int put32(uint8_t *buf, int size, int at, uint32_t value) {
-	if (at + 4 > size) {
-		return -1;
-	}
-	buf[at++] = (uint8_t)(value >> 24);
-	buf[at++] = (uint8_t)((value >> 16) & 0xFF);
-	buf[at++] = (uint8_t)((value >> 8) & 0xFF);
-	buf[at++] = (uint8_t)(value & 0xFF);
-	return at;
-}
-
 static uint16_t get16(const uint8_t *buf, int at) { return (uint16_t)((buf[at] << 8) | buf[at + 1]); }
 
-// One answer: this host's name, an A record, this host's address.
-static int build_answer(uint8_t *out, int size, uint16_t id, const char *name, uint32_t address) {
-	int at = 0;
+// ---------------------------------------------------------------------------
+// writing an answer
+// ---------------------------------------------------------------------------
 
-	at = put16(out, size, at, id);
-	at = put16(out, size, at, 0x8400); // response, authoritative
-	at = put16(out, size, at, 0);	   // no questions echoed back
-	at = put16(out, size, at, 1);	   // one answer
-	at = put16(out, size, at, 0);	   // no authority records
-	at = put16(out, size, at, 0);	   // no additional records
-	if (at < 0) {
-		return -1;
+// A packet being written. `at` goes to -1 at the first thing that does not
+// fit, and everything after that is a no-op: the caller checks once, at the
+// end, instead of after every field.
+typedef struct {
+	uint8_t *buf;
+	int size;
+	int at;
+	int answers;
+} packet_t;
+
+static void put16(packet_t *p, uint16_t value) {
+	if (p->at < 0 || p->at + 2 > p->size) {
+		p->at = -1;
+		return;
+	}
+	p->buf[p->at++] = (uint8_t)(value >> 8);
+	p->buf[p->at++] = (uint8_t)(value & 0xFF);
+}
+
+static void put32(packet_t *p, uint32_t value) {
+	put16(p, (uint16_t)(value >> 16));
+	put16(p, (uint16_t)(value & 0xFFFF));
+}
+
+static void put_bytes(packet_t *p, const void *data, int length) {
+	if (p->at < 0 || length < 0 || p->at + length > p->size) {
+		p->at = -1;
+		return;
+	}
+	memcpy(p->buf + p->at, data, (size_t)length);
+	p->at += length;
+}
+
+// A dotted name as length-prefixed labels and a zero. No compression -- the
+// saving would be a few dozen bytes on a packet nothing is counting.
+static void put_name(packet_t *p, const char *name) {
+	const char *part = name;
+	while (*part && p->at >= 0) {
+		const char *dot = strchr(part, '.');
+		int length = dot ? (int)(dot - part) : (int)strlen(part);
+		if (length <= 0 || length > 63) {
+			p->at = -1;
+			return;
+		}
+		uint8_t prefix = (uint8_t)length;
+		put_bytes(p, &prefix, 1);
+		put_bytes(p, part, length);
+		part = dot ? dot + 1 : part + length;
+	}
+	uint8_t zero = 0;
+	put_bytes(p, &zero, 1);
+}
+
+// The start of a record, up to and including a placeholder for its data
+// length, whose offset is returned for record_end().
+static int record_begin(packet_t *p, const char *name, uint16_t type, bool unique) {
+	put_name(p, name);
+	put16(p, type);
+	put16(p, (uint16_t)(DNS_CLASS_IN | (unique ? DNS_CACHE_FLUSH : 0)));
+	put32(p, MDNS_TTL);
+	int length_at = p->at;
+	put16(p, 0);
+	return length_at;
+}
+
+static void record_end(packet_t *p, int length_at) {
+	if (p->at < 0 || length_at < 0) {
+		p->at = -1;
+		return;
+	}
+	uint16_t length = (uint16_t)(p->at - length_at - 2);
+	p->buf[length_at] = (uint8_t)(length >> 8);
+	p->buf[length_at + 1] = (uint8_t)(length & 0xFF);
+	p->answers++;
+}
+
+static void put_a(packet_t *p, const char *name, uint32_t address) {
+	int length_at = record_begin(p, name, DNS_TYPE_A, true);
+	put_bytes(p, &address, 4); // already network order, straight from the ioctl
+	record_end(p, length_at);
+}
+
+static void put_ptr(packet_t *p, const char *name, const char *target) {
+	int length_at = record_begin(p, name, DNS_TYPE_PTR, false);
+	put_name(p, target);
+	record_end(p, length_at);
+}
+
+static void put_service(packet_t *p, const service_t *s) {
+	put_ptr(p, s->type, s->instance);
+
+	int length_at = record_begin(p, s->instance, DNS_TYPE_SRV, true);
+	put16(p, 0); // priority
+	put16(p, 0); // weight
+	put16(p, s->port);
+	put_name(p, s->host);
+	record_end(p, length_at);
+
+	// A TXT record is never empty: no strings is one zero-length string.
+	length_at = record_begin(p, s->instance, DNS_TYPE_TXT, true);
+	uint8_t length = (uint8_t)strlen(s->txt);
+	put_bytes(p, &length, 1);
+	put_bytes(p, s->txt, length);
+	record_end(p, length_at);
+}
+
+// What one packet says: a bit per host and per service.
+typedef struct {
+	unsigned hosts;
+	unsigned services;
+	bool services_list; // the PTRs from _services._dns-sd._udp to each type
+} selection_t;
+
+static int host_index(const table_t *t, const char *name) {
+	for (int i = 0; i < MAX_HOSTS; i++) {
+		if (t->hosts[i].name[0] && strcasecmp(t->hosts[i].name, name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The packet for a selection: the records in the answer section, as one
+// response. `id` is the query's for a unicast reply, 0 otherwise. Returns its
+// length, or 0 when there is nothing to say.
+static int build_packet(const table_t *t, const selection_t *sel, uint32_t address, uint16_t id, uint8_t *out,
+						int size) {
+	packet_t p = {.buf = out, .size = size, .at = 0, .answers = 0};
+	put16(&p, id);
+	put16(&p, 0x8400); // response, authoritative
+	put16(&p, 0);	   // no questions echoed back
+	put16(&p, 0);	   // answers: filled in below
+	put16(&p, 0);	   // no authority records
+	put16(&p, 0);	   // no additional records
+
+	unsigned hosts = sel->hosts;
+	for (int i = 0; i < MAX_SERVICES; i++) {
+		const service_t *s = &t->services[i];
+		if (!s->type[0]) {
+			continue;
+		}
+		if (sel->services_list) {
+			put_ptr(&p, SERVICES_LIST, s->type);
+		}
+		if (sel->services & (1u << i)) {
+			put_service(&p, s);
+			// The host the SRV names, in the same packet, so a resolver needs
+			// no second round trip.
+			int h = host_index(t, s->host);
+			if (h >= 0) {
+				hosts |= 1u << h;
+			}
+		}
+	}
+	for (int i = 0; i < MAX_HOSTS; i++) {
+		if ((hosts & (1u << i)) && t->hosts[i].name[0]) {
+			put_a(&p, t->hosts[i].name, address);
+		}
 	}
 
-	at = write_name(out, size, at, name);
-	if (at < 0) {
-		return -1;
+	if (p.at < 0 || p.answers == 0) {
+		return 0;
+	}
+	out[6] = (uint8_t)(p.answers >> 8);
+	out[7] = (uint8_t)(p.answers & 0xFF);
+	return p.at;
+}
+
+// Everything in the table, for announcing.
+static selection_t select_all(const table_t *t) {
+	selection_t sel = {0, 0, false};
+	for (int i = 0; i < MAX_HOSTS; i++) {
+		if (t->hosts[i].name[0]) {
+			sel.hosts |= 1u << i;
+		}
+	}
+	for (int i = 0; i < MAX_SERVICES; i++) {
+		if (t->services[i].type[0]) {
+			sel.services |= 1u << i;
+			sel.services_list = true;
+		}
+	}
+	return sel;
+}
+
+// What a query asks of this responder. False when nothing.
+static bool select_for_query(const table_t *t, const uint8_t *in, int len, selection_t *sel, bool *unicast) {
+	memset(sel, 0, sizeof(*sel));
+	*unicast = false;
+
+	if (len < 12 || (get16(in, 2) & 0x8000)) {
+		return false; // too short, or a response rather than a question
 	}
 
-	at = put16(out, size, at, DNS_TYPE_A);
-	at = put16(out, size, at, DNS_CLASS_IN | DNS_CACHE_FLUSH);
-	at = put32(out, size, at, MDNS_TTL);
-	at = put16(out, size, at, 4);
-	if (at < 0 || at + 4 > size) {
-		return -1;
+	int questions = get16(in, 4);
+	int at = 12;
+	bool any = false;
+	bool all_unicast = true;
+
+	for (int q = 0; q < questions; q++) {
+		char asked[256];
+		at = read_name(in, len, at, asked, sizeof(asked));
+		if (at < 0 || at + 4 > len) {
+			break;
+		}
+		uint16_t qtype = get16(in, at);
+		uint16_t qclass = get16(in, at + 2);
+		at += 4;
+
+		if ((qclass & 0x7FFF) != DNS_CLASS_IN) {
+			continue;
+		}
+		bool matched = false;
+
+		if (qtype == DNS_TYPE_A || qtype == DNS_TYPE_ANY) {
+			int h = host_index(t, asked);
+			if (h >= 0) {
+				sel->hosts |= 1u << h;
+				matched = true;
+			}
+		}
+		// A service is answered whole whatever record of it is asked for: the
+		// type (PTR), the instance (SRV, TXT), or the list of all types.
+		for (int i = 0; i < MAX_SERVICES; i++) {
+			const service_t *s = &t->services[i];
+			if (!s->type[0]) {
+				continue;
+			}
+			if (strcasecmp(asked, s->type) == 0 || strcasecmp(asked, s->instance) == 0) {
+				sel->services |= 1u << i;
+				matched = true;
+			} else if (strcasecmp(asked, SERVICES_LIST) == 0) {
+				sel->services |= 1u << i;
+				sel->services_list = true;
+				matched = true;
+			}
+		}
+
+		if (matched) {
+			any = true;
+			all_unicast = all_unicast && (qclass & DNS_UNICAST_RESPONSE);
+		}
 	}
 
-	memcpy(out + at, &address, 4); // already network order, straight from the ioctl
-	return at + 4;
+	*unicast = any && all_unicast;
+	return any;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,53 +483,47 @@ static void send_to_group(int fd, const uint8_t *packet, int length) {
 	sendto(fd, packet, (size_t)length, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
+static void announce(int fd, const table_t *t, uint32_t address) {
+	selection_t sel = select_all(t);
+	uint8_t packet[MDNS_BUF];
+	int length = build_packet(t, &sel, address, 0, packet, sizeof(packet));
+	if (length > 0) {
+		send_to_group(fd, packet, length);
+	}
+}
+
 // ---------------------------------------------------------------------------
-// answering
+// the thread
 // ---------------------------------------------------------------------------
 
-// Everything this responder knows how to say. Returns the reply length, or 0
-// when the query was not about this host.
-static int handle_query(const uint8_t *in, int len, uint32_t address, const char *name, uint8_t *out, int out_size,
-						bool *unicast) {
-	if (len < 12) {
-		return 0;
+static bool table_empty(const table_t *t) {
+	for (int i = 0; i < MAX_HOSTS; i++) {
+		if (t->hosts[i].name[0]) {
+			return false;
+		}
 	}
-
-	uint16_t flags = get16(in, 2);
-	if (flags & 0x8000) {
-		return 0; // a response, not a question
+	for (int i = 0; i < MAX_SERVICES; i++) {
+		if (t->services[i].type[0]) {
+			return false;
+		}
 	}
+	return true;
+}
 
-	uint16_t id = get16(in, 0);
-	int questions = get16(in, 4);
-	int at = 12;
-
-	for (int i = 0; i < questions; i++) {
-		char asked[256];
-		at = read_name(in, len, at, asked, sizeof(asked));
-		if (at < 0 || at + 4 > len) {
-			return 0;
+static void log_table(const table_t *t, uint32_t address) {
+	char shown[INET_ADDRSTRLEN] = "?";
+	inet_ntop(AF_INET, &address, shown, sizeof(shown));
+	for (int i = 0; i < MAX_HOSTS; i++) {
+		if (t->hosts[i].name[0]) {
+			printf("mdns: answering for %s at %s\n", t->hosts[i].name, shown);
 		}
-
-		uint16_t qtype = get16(in, at);
-		uint16_t qclass = get16(in, at + 2);
-		at += 4;
-
-		if ((qclass & 0x7FFF) != DNS_CLASS_IN) {
-			continue;
-		}
-		if (qtype != DNS_TYPE_A && qtype != DNS_TYPE_ANY) {
-			continue;
-		}
-		if (strcasecmp(asked, name) != 0) {
-			continue;
-		}
-
-		*unicast = (qclass & DNS_UNICAST_RESPONSE) != 0;
-		return build_answer(out, out_size, id, name, address);
 	}
-
-	return 0;
+	for (int i = 0; i < MAX_SERVICES; i++) {
+		if (t->services[i].type[0]) {
+			printf("mdns: publishing \"%s\" on %s:%u\n", t->services[i].instance, t->services[i].host,
+				   (unsigned)t->services[i].port);
+		}
+	}
 }
 
 static void *mdns_thread(void *unused) {
@@ -331,13 +531,30 @@ static void *mdns_thread(void *unused) {
 
 	int fd = -1;
 	uint32_t bound_address = 0;
+	unsigned seen_generation = 0;
+	uint32_t last_announce = 0;
+	table_t t;
 
-	while (!stop_requested) {
+	for (;;) {
+		// A copy of the table for this pass: the lock is never held across a
+		// socket call. Nothing left in it: the thread ends, under the lock, so
+		// a publish racing with this either lands before (and the thread goes
+		// on) or sees `running` false and starts a new one.
+		pthread_mutex_lock(&lock);
+		if (table_empty(&table)) {
+			running = false;
+			pthread_mutex_unlock(&lock);
+			break;
+		}
+		t = table;
+		unsigned current_generation = generation;
+		pthread_mutex_unlock(&lock);
+
 		uint32_t address = local_address();
 
-		// No address yet, or it moved: start again on the new one. An mDNS
-		// responder answering with an address it no longer has is worse than
-		// one that says nothing.
+		// No address yet, or it moved: start again on the new one. A responder
+		// answering with an address it no longer has is worse than one that
+		// says nothing.
 		if (address == 0) {
 			if (fd >= 0) {
 				close(fd);
@@ -358,34 +575,28 @@ static void *mdns_thread(void *unused) {
 				continue;
 			}
 			bound_address = address;
+			seen_generation = current_generation - 1; // announce below, twice
+		}
 
-			char shown[INET_ADDRSTRLEN] = "?";
-			inet_ntop(AF_INET, &address, shown, sizeof(shown));
-
-			pthread_mutex_lock(&lock);
-			char name[sizeof(host_full)];
-			snprintf(name, sizeof(name), "%s", host_full);
-			uint16_t port = host_port;
-			pthread_mutex_unlock(&lock);
-
-			printf("mdns: answering for %s at %s (port %u)\n", name, shown, (unsigned)port);
-
-			// Say it before being asked, twice: a browser that already had the
-			// page open when the address changed picks the new one up without
-			// having to time out first.
-			uint8_t packet[MDNS_BUF];
-			int length = build_answer(packet, sizeof(packet), 0, name, address);
-			if (length > 0) {
-				send_to_group(fd, packet, length);
-				usleep(150 * 1000);
-				send_to_group(fd, packet, length);
-			}
+		// Said before being asked, on joining and on every change: a browser
+		// that already had the page open when the address changed, or a phone
+		// already looking, picks it up without waiting for a timeout. Twice the
+		// first time, as RFC 6762 asks, in case one is lost.
+		if (current_generation != seen_generation) {
+			log_table(&t, address);
+			announce(fd, &t, address);
+			usleep(150 * 1000);
+			announce(fd, &t, address);
+			seen_generation = current_generation;
+			last_announce = now_ms();
+		} else if ((uint32_t)(now_ms() - last_announce) >= MDNS_ANNOUNCE_MS) {
+			announce(fd, &t, address);
+			last_announce = now_ms();
 		}
 
 		struct pollfd waiting = {.fd = fd, .events = POLLIN, .revents = 0};
-		int ready = poll(&waiting, 1, 1000);
-		if (ready <= 0) {
-			continue; // timeout, or a signal: go round and re-check the address
+		if (poll(&waiting, 1, 1000) <= 0) {
+			continue; // timeout, or a signal: go round and re-check
 		}
 
 		uint8_t in[MDNS_BUF];
@@ -396,22 +607,22 @@ static void *mdns_thread(void *unused) {
 			continue;
 		}
 
-		pthread_mutex_lock(&lock);
-		char name[sizeof(host_full)];
-		snprintf(name, sizeof(name), "%s", host_full);
-		pthread_mutex_unlock(&lock);
-
-		if (!name[0]) {
+		selection_t sel;
+		bool unicast = false;
+		if (!select_for_query(&t, in, (int)got, &sel, &unicast)) {
 			continue;
 		}
-
+		// A query from any port but 5353 is a one-shot lookup (RFC 6762 6.7,
+		// "legacy unicast"): the asker is not in the group and only hears a
+		// reply sent back to it.
+		if (ntohs(from.sin_port) != MDNS_PORT) {
+			unicast = true;
+		}
 		uint8_t out[MDNS_BUF];
-		bool unicast = false;
-		int length = handle_query(in, (int)got, address, name, out, sizeof(out), &unicast);
+		int length = build_packet(&t, &sel, address, unicast ? get16(in, 0) : 0, out, sizeof(out));
 		if (length <= 0) {
 			continue;
 		}
-
 		if (unicast) {
 			sendto(fd, out, (size_t)length, 0, (struct sockaddr *)&from, from_len);
 		} else {
@@ -422,69 +633,138 @@ static void *mdns_thread(void *unused) {
 	if (fd >= 0) {
 		close(fd);
 	}
-
-	running = false;
+	printf("mdns: nothing left to publish, stopped\n");
 	return NULL;
+}
+
+// Called with `lock` held, after a change: counts it, and starts the thread if
+// it is not up.
+static bool changed_locked(void) {
+	generation++;
+	if (running || table_empty(&table)) {
+		return true;
+	}
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, mdns_thread, NULL) != 0) {
+		perror("mdns: pthread_create");
+		return false;
+	}
+	pthread_detach(thread);
+	running = true;
+	return true;
 }
 
 // ---------------------------------------------------------------------------
 // public
 // ---------------------------------------------------------------------------
 
-bool mdns_start(const char *name, uint16_t port) {
-	if (!name || !name[0]) {
+bool mdns_publish_host(const char *label) {
+	if (!label || !label[0] || strchr(label, '.') || strlen(label) > 63) {
 		return false;
 	}
+	char name[sizeof(table.hosts[0].name)];
+	snprintf(name, sizeof(name), "%s.local", label);
 
 	pthread_mutex_lock(&lock);
-	snprintf(host_label, sizeof(host_label), "%s", name);
-	snprintf(host_full, sizeof(host_full), "%s.local", name);
-	host_port = port;
+	bool ok = true;
+	if (host_index(&table, name) < 0) {
+		ok = false;
+		for (int i = 0; i < MAX_HOSTS; i++) {
+			if (!table.hosts[i].name[0]) {
+				snprintf(table.hosts[i].name, sizeof(table.hosts[i].name), "%s", name);
+				ok = changed_locked();
+				break;
+			}
+		}
+	}
 	pthread_mutex_unlock(&lock);
-
-	if (running) {
-		return true; // already up; it just answers for the new name now
-	}
-
-	stop_requested = false;
-	running = true;
-
-	if (pthread_create(&thread, NULL, mdns_thread, NULL) != 0) {
-		perror("mdns: pthread_create");
-		running = false;
-		return false;
-	}
-	pthread_detach(thread);
-
-	return true;
+	return ok;
 }
 
-void mdns_stop(void) {
-	if (!running) {
+void mdns_unpublish_host(const char *label) {
+	if (!label) {
 		return;
 	}
-
-	stop_requested = true;
-
-	// The thread wakes at least once a second, so this is a short wait. Bounded
-	// anyway: nothing here is worth hanging the caller over.
-	for (int i = 0; i < 30 && running; i++) {
-		usleep(100 * 1000);
-	}
+	char name[sizeof(table.hosts[0].name)];
+	snprintf(name, sizeof(name), "%s.local", label);
 
 	pthread_mutex_lock(&lock);
-	host_full[0] = '\0';
-	host_label[0] = '\0';
+	int i = host_index(&table, name);
+	if (i >= 0) {
+		table.hosts[i].name[0] = '\0';
+		changed_locked();
+	}
 	pthread_mutex_unlock(&lock);
 }
 
-bool mdns_running(void) { return running; }
+bool mdns_host_published(const char *label) {
+	if (!label) {
+		return false;
+	}
+	char name[sizeof(table.hosts[0].name)];
+	snprintf(name, sizeof(name), "%s.local", label);
 
-void mdns_hostname(char *out, int size) {
-	if (!out || size <= 0) {
+	pthread_mutex_lock(&lock);
+	bool published = running && host_index(&table, name) >= 0;
+	pthread_mutex_unlock(&lock);
+	return published;
+}
+
+static int service_index(const char *type_full) {
+	for (int i = 0; i < MAX_SERVICES; i++) {
+		if (table.services[i].type[0] && strcasecmp(table.services[i].type, type_full) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+bool mdns_publish_service(const char *type, const char *instance, const char *host_label, uint16_t port,
+						  const char *txt) {
+	if (!type || !type[0] || !instance || !instance[0] || strchr(instance, '.') || strlen(instance) > 63 ||
+		!host_label || !host_label[0]) {
+		return false;
+	}
+	service_t s;
+	memset(&s, 0, sizeof(s));
+	snprintf(s.type, sizeof(s.type), "%s.local", type);
+	snprintf(s.instance, sizeof(s.instance), "%s.%s", instance, s.type);
+	snprintf(s.host, sizeof(s.host), "%s.local", host_label);
+	snprintf(s.txt, sizeof(s.txt), "%s", txt ? txt : "");
+	s.port = port;
+
+	pthread_mutex_lock(&lock);
+	int i = service_index(s.type);
+	for (int j = 0; j < MAX_SERVICES && i < 0; j++) {
+		if (!table.services[j].type[0]) {
+			i = j;
+		}
+	}
+	bool ok = false;
+	if (i >= 0) {
+		if (memcmp(&table.services[i], &s, sizeof(s)) == 0) {
+			ok = true; // the same again: nothing to announce
+		} else {
+			table.services[i] = s;
+			ok = changed_locked();
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	return ok;
+}
+
+void mdns_unpublish_service(const char *type) {
+	if (!type) {
 		return;
 	}
+	char type_full[sizeof(table.services[0].type)];
+	snprintf(type_full, sizeof(type_full), "%s.local", type);
+
 	pthread_mutex_lock(&lock);
-	snprintf(out, (size_t)size, "%s", host_full);
+	int i = service_index(type_full);
+	if (i >= 0) {
+		memset(&table.services[i], 0, sizeof(table.services[i]));
+		changed_locked();
+	}
 	pthread_mutex_unlock(&lock);
 }
