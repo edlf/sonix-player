@@ -17,6 +17,7 @@
 #include "src/system/core/config.h"
 #include "src/system/device/factoryreset.h"
 #include "src/system/audio/headset.h"
+#include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
@@ -198,8 +199,26 @@ static lv_obj_t *info_row(lv_obj_t *parent, const char *name, lv_obj_t **value_o
 	return row;
 }
 
+// The Wi-Fi and Bluetooth addresses: the live one while the radio is on, else
+// the one it will be given. An em dash when neither is known (the AIC8800's
+// Bluetooth while off, or no chip ID).
+static lv_obj_t *wifi_mac_value;
+static lv_obj_t *bt_mac_value;
+
+static void mac_refresh(void) {
+	char mac[24];
+	if (wifi_mac_value) {
+		lv_label_set_text(wifi_mac_value, sysinfo_wifi_mac(mac, sizeof(mac)) ? mac : "\xE2\x80\x94");
+	}
+	if (bt_mac_value) {
+		lv_label_set_text(bt_mac_value, bluetooth_local_address(mac, sizeof(mac)) ? mac : "\xE2\x80\x94");
+	}
+}
+
 static void sysinfo_loaded_cb(lv_event_t *e) {
 	(void)e;
+	// A radio switched on or off since the last opening changes its row.
+	mac_refresh();
 	// Card usage changes while the player runs, so it is re-read on every
 	// opening, and the tap counters start over.
 	sd_refresh();
@@ -234,6 +253,12 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	info_row(container, "system_serial_number", &serial_value);
 	const char *sn = sysinfo_serial_number();
 	lv_label_set_text(serial_value, sn[0] ? sn : "\xE2\x80\x94");
+
+	// The two radios' addresses. Filled in on every opening (mac_refresh):
+	// while a radio is on, the address it is running with is the one shown.
+	info_row(container, "system_wifi_mac_address", &wifi_mac_value);
+	info_row(container, "system_bluetooth_mac_address", &bt_mac_value);
+	mac_refresh();
 
 	// --- microSD card: value on the right, bar underneath ---
 	lv_obj_t *sd_card = lv_obj_create(container);

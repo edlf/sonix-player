@@ -93,6 +93,18 @@ const sysinfo_model_t *sysinfo_model_by_panel(int width, int height);
 // model is unknown. Read once and kept: efuses do not change.
 const char *sysinfo_serial_number(void);
 
+// The radios' addresses as wifi_mac.sh and the Bluetooth bring-up give them,
+// worked out from the same chip id, upper case: Wi-Fi D0:31:10 and the chip
+// id's first three bytes (HiBy's own formula), Bluetooth the same with the
+// locally-administered bit set (D2) and the last byte plus one. False when the
+// chip id cannot be read.
+bool sysinfo_wifi_mac_derived(char *out, size_t size);
+bool sysinfo_bt_mac_derived(char *out, size_t size);
+
+// The Wi-Fi address in use: wlan0's own while the interface is there, else the
+// one it will be given. Upper case. False when neither is known.
+bool sysinfo_wifi_mac(char *out, size_t size);
+
 // ---------------------------------------------------------------------------
 // microSD card
 // ---------------------------------------------------------------------------
