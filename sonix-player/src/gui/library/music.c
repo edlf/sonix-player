@@ -449,6 +449,10 @@ void music_init(gui_config_t *cfg) {
 	// the list because that is where a row's press stops bubbling.
 	coverflow_attach_edge(tile_list, cfg);
 
+	// And the pull down from the top that looks for new music on the card.
+	gridpage_attach_pull(tile_list, cfg, "music_pull_to_check", "music_release_to_check", libraryscan_check_now);
+	gridpage_pull_set_enabled(music_pull_to_check());
+
 	// The settings button in the corner, so the heading has to be told to
 	// clear it. Search is the bar over the rows.
 	settingsrow_title_corner_slots(settingsrow_page_title(music_screen), cfg, 1);
@@ -472,4 +476,12 @@ void music_init(gui_config_t *cfg) {
 	lv_obj_set_floating(more_hint, true);
 	lv_obj_set_hidden(more_hint, true);
 	lv_obj_add_event_cb(music_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+}
+
+bool music_pull_to_check(void) { return config_get_bool("music", "pull_to_check", true); }
+
+void music_set_pull_to_check(bool on) {
+	config_set_bool("music", "pull_to_check", on);
+	config_save();
+	gridpage_pull_set_enabled(on);
 }
