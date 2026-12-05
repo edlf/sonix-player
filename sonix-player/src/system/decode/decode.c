@@ -598,7 +598,7 @@ static decode_format_t alac_container_of(const char *filepath) {
 	fclose(f);
 
 	if (got == sizeof(head) && memcmp(head, "caff", 4) == 0) {
-		return sndfile_available() ? DECODE_FORMAT_SNDFILE : DECODE_FORMAT_UNKNOWN;
+		return DECODE_FORMAT_SNDFILE;
 	}
 	return DECODE_FORMAT_AAC_MP4;
 }
@@ -701,9 +701,8 @@ static decode_format_t format_by_name(const char *filepath) {
 		return DECODE_FORMAT_APE;
 	if (has_extension(filepath, ".aac"))
 		return DECODE_FORMAT_AAC_ADTS;
-	// Last, and only if the library is really there: an unplayable extension
-	// should stay unknown rather than become a file that fails to open.
-	if (sndfile_handles(filepath) && sndfile_available())
+	// Last: the extensions libsndfile reads.
+	if (sndfile_handles(filepath))
 		return DECODE_FORMAT_SNDFILE;
 	return DECODE_FORMAT_UNKNOWN;
 }
@@ -729,7 +728,7 @@ decode_format_t decode_detect_format(const char *filepath) {
 		// whole, which is the opposite of what a sheet asks for, so the track
 		// goes to libsndfile instead -- it reads WAV, and it is a decoder, so
 		// the window below applies to it like any other.
-		if (inner == DECODE_FORMAT_UNKNOWN && sndfile_available()) {
+		if (inner == DECODE_FORMAT_UNKNOWN) {
 			inner = DECODE_FORMAT_SNDFILE;
 		}
 		return inner;

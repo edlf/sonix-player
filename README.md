@@ -87,13 +87,17 @@ sudo dnf install gcc gcc-c++ make git pkgconf-pkg-config \
 ```bash
 sudo apt install build-essential git pkg-config \
                  libsdl2-dev libfreetype-dev libopusfile-dev \
-                 libwavpack-dev libasound2-dev
+                 libwavpack-dev libasound2-dev libssl-dev \
+                 libfdk-aac-dev libsndfile1-dev zlib1g-dev
 ```
+
+`libfdk-aac-dev` is in Debian's `non-free` component (Ubuntu: `multiverse`).
 
 **Arch**
 
 ```bash
-sudo pacman -S base-devel git sdl2 freetype2 opusfile wavpack alsa-lib
+sudo pacman -S base-devel git sdl2 freetype2 opusfile wavpack alsa-lib openssl \
+                libfdk-aac libsndfile zlib
 ```
 
 `opusfile` pulls in `opus` and `libogg` by itself.

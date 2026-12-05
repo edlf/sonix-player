@@ -3,23 +3,13 @@
 
 #include <stdbool.h>
 
-// AAC decoding, through the device's own libfdk-aac.
-//
-// The library is not linked in: the firmware already carries
-// /usr/lib/libfdk-aac.so.2 (bluealsa uses it for the Bluetooth AAC codec), so
-// it is opened at run time with dlopen() -- the same arrangement as OpenSSL in
-// tls.c.
-//
-// Everything here is a no-op when the library is missing, so a build without
-// it still runs; only .m4b files stop opening.
+// AAC decoding, through libfdk-aac (Buildroot's fdk-aac, linked in; bluealsa
+// uses the same library for the Bluetooth AAC codec).
 
 typedef struct aacdec aacdec_t;
 
-// Whether the library could be loaded at all. Cheap after the first call.
-bool aacdec_available(void);
-
 // Opens a decoder configured from an AudioSpecificConfig (the `esds` payload
-// out of the MP4). NULL when the library is missing or the config is rejected.
+// out of the MP4). NULL when the decoder rejects the config.
 aacdec_t *aacdec_open(const unsigned char *asc, int asc_len);
 
 // Opens a decoder for raw ADTS AAC -- the continuous stream with a sync header

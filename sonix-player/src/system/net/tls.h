@@ -4,14 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// TLS for http.c, on top of the OpenSSL the device already ships.
-//
-// The rootfs carries /usr/lib/libssl.so.3 and libcrypto.so.3 (Buildroot's
-// OpenSSL). They are opened at run time with dlopen() and the two dozen
-// functions needed are looked up by name, so the player does not depend on
-// them at link time: a rootfs that lacks them still runs the player, it just
-// cannot open an https:// station and says so. The 1.1 names are tried first,
-// for an image that still carries that OpenSSL.
+// TLS for http.c, on OpenSSL (Buildroot's libssl and libcrypto, linked in).
 //
 // Verification is not optional: the certificate chain is checked against a CA
 // bundle and the hostname against the certificate. A TLS connection that
@@ -32,11 +25,11 @@
 // publishes it, extracted from Firefox's own store, at
 // https://curl.se/ca/cacert.pem.
 
-// True when libssl and libcrypto were found and every symbol resolved. Cheap
-// to call repeatedly; the loading happens once.
+// True when the shared TLS context could be set up, a CA bundle included.
+// Cheap to call repeatedly; the setting up happens once.
 bool tls_available(void);
 
-// What OpenSSL says it is, for the log. Empty when unavailable.
+// What OpenSSL says it is, for the log.
 const char *tls_version(void);
 
 // Where the CA bundle was actually loaded from, or NULL when none was found.

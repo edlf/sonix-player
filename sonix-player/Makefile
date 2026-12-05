@@ -75,12 +75,15 @@ endif
 #                               or offset wider than 32 bits, which an exFAT
 #                               card produces routinely.
 CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
-# On the host the audio libraries are the system ones (libopusfile-dev,
-# libwavpack-dev); on the target, the root fs's (Buildroot's).
+# The libraries the player links, found through pkg-config: on the host the
+# system's (libfreetype-dev, libopusfile-dev, libwavpack-dev, libssl-dev,
+# libfdk-aac-dev, libsndfile1-dev, zlib1g-dev), on the target the root fs's
+# (Buildroot's).
+PLAYER_PKGS = freetype2 opusfile wavpack openssl fdk-aac sndfile zlib
+
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
 # has to be among the -I in both cases.
-HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg-config --cflags freetype2) \
-			  $(shell pkg-config --cflags opusfile wavpack)
+HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg-config --cflags $(PLAYER_PKGS))
 # -march=mips32r2: the X1600's core runs MIPS32r2, which gives mul, madd,
 # conditional moves and no load delay slots. Buildroot's compiler defaults to
 # it already; it is spelled out so the flags say what the code is tuned for.
@@ -107,8 +110,8 @@ HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg
 # of SQLite it never asks for. The player locks its code into RAM at startup
 # (lock_code_pages in main.c), so code that is never run is memory that is
 # never given back. What stays is compiled exactly as before.
-TARGET_LIB_CFLAGS = $(shell $(PKG_CONFIG_TARGET) --cflags freetype2 opusfile wavpack)
-TARGET_LIB_LIBS = $(shell $(PKG_CONFIG_TARGET) --libs freetype2 opusfile wavpack)
+TARGET_LIB_CFLAGS = $(shell $(PKG_CONFIG_TARGET) --cflags $(PLAYER_PKGS))
+TARGET_LIB_LIBS = $(shell $(PKG_CONFIG_TARGET) --libs $(PLAYER_PKGS))
 NOPIE_CFLAGS = -fno-pie
 NOPIE_LDFLAGS = -no-pie
 TARGET_CFLAGS = $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -fdata-sections \
@@ -164,8 +167,7 @@ TARGET_CXXFLAGS = $(TARGET_CFLAGS) $(GB_CFLAGS)
 # Target only. On the host they ask for a static libstdc++ that most
 # distributions do not ship, and the link fails with "cannot find -lstdc++".
 GB_LDFLAGS = -static-libstdc++ -static-libgcc
-HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs freetype2) \
-			   $(shell pkg-config --libs opusfile wavpack)
+HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs $(PLAYER_PKGS))
 #
 # --gc-sections: the other half of -ffunction-sections (see TARGET_CFLAGS).
 TARGET_LDFLAGS = $(TARGET_LIB_LIBS) -lpthread -lm -ldl -lasound \
