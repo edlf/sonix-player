@@ -66,7 +66,6 @@ bool chargescreen_mark(int mark) {
 #define POLL_MS 500
 #define CABLE_GONE_MS 6000	 // the cable not seen for this long: off
 #define CABLE_GRACE_MS 20000 // since the boot: the supplies are not trusted sooner
-#define SETTLE_US 60000		 // an unblank re-initialises the panel; power.c waits the same
 
 // The level written when the settings name none, and the dimmest taken from
 // them: the same floor as power.c's.
@@ -530,8 +529,8 @@ static void paint(int percent) {
 
 // The panel back from a blank, dark until backlight_on().
 static void unblank(void) {
+	// Returns once the kernel has the panel up: nothing to wait for.
 	write_str(BLANK_NODE, "0");
-	usleep(SETTLE_US);
 	// The unblank can reset the mode: put it back, as the player's wake does.
 	if (fb_mem) {
 		fb_var.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
@@ -583,7 +582,10 @@ static void show_boot_logo(int percent) {
 }
 
 static void dark(void) {
-	write_str(BACKLIGHT_NODE, "1");
+	// Out before the blank stops the controller, and still out when the
+	// unblank brings the backlight back: the panel only lights at
+	// backlight_on(), over a picture already there.
+	write_str(BACKLIGHT_NODE, "0");
 	write_str(BLANK_NODE, "4"); // FB_BLANK_POWERDOWN
 	screen_on = false;
 }

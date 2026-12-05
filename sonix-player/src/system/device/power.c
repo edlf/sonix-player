@@ -95,12 +95,6 @@ static uint32_t since(uint32_t mark, uint32_t now) {
 // come back essentially black (backlight technically on, but too dim to see).
 #define BRIGHTNESS_ON_FLOOR 20
 
-// After unblanking, wait this long before pushing a new brightness at the panel.
-// The fb blank notifier re-inits the panel + re-powers the backlight on unblank;
-// a brightness write that lands mid-reinit can be swallowed, leaving the screen
-// dark. A short settle makes the wake reliable.
-#define SCREEN_ON_SETTLE_US 60000 // 60ms
-
 // Bluetooth. A firmware whose /etc/init.d/S80_bt_init has not been replaced
 // still powers the chip up at every boot -- rfkill on, patchram, bluetoothd,
 // bluealsa -- whether anything uses it or not. Putting it back down is
@@ -190,6 +184,19 @@ static void backlight_write(long value) {
 	}
 }
 
+// The backlight out, below the slider's floor: only around a blank. Put out
+// before the blank, the controller stops scanning out behind a dark panel
+// rather than a lit one (a glitch at screen-off), and the unblank -- which
+// restores the last level written -- brings the panel back dark, so it stays
+// dark through the settle and the wake repaint and the fade up starts from
+// nothing instead of pausing at the dimmest level.
+static void backlight_off(void) {
+	g_hw_brightness = 0;
+	if (g_cfg.brightness_path) {
+		write_long_to_file(g_cfg.brightness_path, 0);
+	}
+}
+
 // Smoothly ramp the backlight from its current level to target, mirroring the
 // stock/Rockbox dim-to-off feel. Blocking, but only for ~200ms during a screen
 // transition (the UI isn't visible mid-transition anyway).
@@ -241,6 +248,13 @@ static void screen_power(bool on) {
 		return;
 	}
 	write_long_to_file(g_cfg.blank_path, on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN);
+}
+
+// The unblank of a wake, off the interface thread: see power_screen_on().
+static void *screen_power_on_thread(void *unused) {
+	(void)unused;
+	screen_power(true);
+	return NULL;
 }
 
 // Enable/disable every LVGL input device (i.e. the touchscreen). Physical
@@ -1500,6 +1514,7 @@ void power_screen_off(void) {
 
 	set_indevs_enabled(false); // no touch events into LVGL while the panel is down
 	fade_to(BRIGHTNESS_MIN);   // smooth dim down
+	backlight_off();		   // and out, before the controller stops
 	screen_power(false);
 
 	// With the panel dark, draw what the next wake should open on straight
@@ -1620,16 +1635,33 @@ void power_screen_on(void) {
 		(void)g_wake_hook();
 	}
 
-	// Nothing is drawn while the panel is dark (refr_request_cb), and the
-	// unblank below presents whatever the framebuffer holds: the page as it was
-	// at the blank, with the last track's title and time on it, until the
-	// repaint further down. What changed in the meantime is drawn now, while the
-	// panel is still off -- only the areas that changed, as the dark used to
-	// draw them as they came.
-	lv_refr_now(g_disp);
+	// The video mode first, while the panel is still blanked: the
+	// framebuffer takes it (and a pan, which it only notes) without the
+	// controller running. Done later it would wait behind the unblank,
+	// which holds the console lock that every framebuffer ioctl takes.
+	//
+	// The sysfs blank/unblank cycle tears down the panel's scan-out, and on
+	// this hardware the controller does not re-present the framebuffer just
+	// because fresh pixels were copied into it -- it must be kicked
+	// explicitly. How depends on which display path is active, so display.c
+	// owns the kick: it restores the video mode (some drivers reset the
+	// page-flipping display's double-height virtual resolution on blank) and
+	// re-arms scan-out around this one wake repaint.
+	display_wake_begin(g_disp);
 
-	screen_power(true);			 // panel, backlight and touch controller back up
-	usleep(SCREEN_ON_SETTLE_US); // let the panel + backlight finish re-initializing
+	// Panel, backlight and touch controller back up, on a thread of its own:
+	// the write returns only once the kernel has powered the panel up and
+	// run its set-up, some 300 ms spent asleep in msleep(). The whole wake
+	// frame is drawn meanwhile, and its flush -- a pan, behind the same
+	// console lock -- goes out the moment the panel is up. Nothing shows
+	// early: the backlight was put out before the blank and stays at 0
+	// until the fade below.
+	pthread_t unblank;
+	bool unblank_threaded = pthread_create(&unblank, NULL, screen_power_on_thread, NULL) == 0;
+	if (!unblank_threaded) {
+		screen_power(true);
+	}
+
 	set_indevs_enabled(true);
 	indev_timers_set_paused(false);
 
@@ -1654,15 +1686,6 @@ void power_screen_on(void) {
 	// ... and force an immediate, full repaint of the framebuffer. The blank
 	// cleared the panel to black, so the whole UI must be redrawn; this is not
 	// gated on g_refr_timer, and lv_refr_now() draws even if the timer is paused.
-	//
-	// The sysfs blank/unblank cycle tears down the panel's scan-out, and on this
-	// hardware the controller does not re-present the framebuffer just because
-	// fresh pixels were copied into it -- it must be kicked explicitly. How
-	// depends on which display path is active, so display.c owns the kick: it
-	// restores the video mode (some drivers reset the page-flipping display's
-	// double-height virtual resolution on blank) and re-arms scan-out around
-	// this one wake repaint.
-	display_wake_begin(g_disp);
 	lv_obj_t *scr = lv_screen_active();
 	if (scr) {
 		lv_obj_invalidate(scr);
@@ -1671,11 +1694,16 @@ void power_screen_on(void) {
 	lv_refr_now(g_disp);
 	display_wake_end(g_disp);
 
-	// The panel came back at its pre-blank (dim) level, and the backlight driver
-	// may not have restored the configured brightness on unblank. Forcing the
-	// tracked value to MIN and fading up guarantees every ramp step is written
-	// to sysfs after the unblank and settle, so the backlight reliably returns.
-	g_hw_brightness = BRIGHTNESS_MIN;
+	// The panel is up once the write has returned (the frame's pan above
+	// usually waited for it already).
+	if (unblank_threaded) {
+		pthread_join(unblank, NULL);
+	}
+
+	// The panel came back dark (backlight_off() before the blank), the picture
+	// is drawn: fade up from nothing. Every ramp step is written to sysfs
+	// after the unblank, so the backlight reliably returns.
+	g_hw_brightness = 0;
 	fade_up_quickly(g_cfg.brightness);
 	lv_display_trigger_activity(g_disp);
 
