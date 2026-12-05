@@ -550,35 +550,16 @@ build_one() {
 	# 5c. sonix_launch
 	# ==========================================================================
 	#
-	# The launcher execs sonix_launch just before the line that starts the
-	# player, so the shell is replaced by a process of a few kB that does what
-	# the rest of the script does: runs the player, then `sleep 1; reboot`. The
-	# original lines stay under it and still run on a rootfs without the binary.
+	# The launcher (assets) execs it to run the player: the shell is replaced
+	# by a process of a few kB that runs the player, then `sleep 1; reboot`.
+	# Without it the launcher runs the player itself and does the same.
 	if [ -f "$LAUNCH_BIN" ]; then
-		step "[$MODEL_NAME] starting the player through sonix_launch"
-
+		step "[$MODEL_NAME] installing sonix_launch"
 		cp -f "$LAUNCH_BIN" "$SQUASH_DIR/usr/bin/sonix_launch"
 		chmod 755 "$SQUASH_DIR/usr/bin/sonix_launch"
 		say "    usr/bin/sonix_launch installed (755)"
-
-		LAUNCHER_FILE="$SQUASH_DIR/$NEW_LAUNCHER"
-		if grep -q "sonix_launch" "$LAUNCHER_FILE"; then
-			say "    $NEW_LAUNCHER already calls it"
-		else
-			PLAYER_LINES="$(grep -c '^/usr/bin/sonix_player$' "$LAUNCHER_FILE" || true)"
-			if [ "$PLAYER_LINES" = "1" ]; then
-				awk '$0 == "/usr/bin/sonix_player" { print "[ -x /usr/bin/sonix_launch ] && exec /usr/bin/sonix_launch /usr/bin/sonix_player" } { print }' \
-					"$LAUNCHER_FILE" > "$LAUNCHER_FILE.new"
-				mv -f "$LAUNCHER_FILE.new" "$LAUNCHER_FILE"
-				chmod 755 "$LAUNCHER_FILE"
-				grep -q "exec /usr/bin/sonix_launch" "$LAUNCHER_FILE" || die "$NEW_LAUNCHER was not rewritten."
-				say "    $NEW_LAUNCHER execs sonix_launch"
-			else
-				rm -f "$SQUASH_DIR/usr/bin/sonix_launch"
-				warn "$NEW_LAUNCHER has $PLAYER_LINES lines that are exactly /usr/bin/sonix_player, not one:
-	  left as it is, and sonix_launch not installed."
-			fi
-		fi
+		grep -q "/usr/bin/sonix_launch" "$SQUASH_DIR/$NEW_LAUNCHER" ||
+			warn "$NEW_LAUNCHER does not run /usr/bin/sonix_launch: the shell stays for the whole session."
 		say ""
 	fi
 
