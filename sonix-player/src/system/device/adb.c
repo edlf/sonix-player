@@ -3,15 +3,18 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "src/system/core/config.h"
 #include "src/system/core/logging.h"
+#include "src/system/device/gadget.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
 
@@ -59,18 +62,19 @@ static bool process_is_zombie(const char *pid) {
 	return zombie;
 }
 
-// True if any process is running under this name. Reads /proc rather than
-// shelling out to pidof, which would mean another fork.
-static bool process_running(const char *name) {
+// The live processes running under this name (zombies left out), each sent
+// `sig` when it is not 0 -- pidof and killall, from /proc rather than from
+// another fork.
+static int scan_processes(const char *name, int sig) {
 	DIR *proc = opendir("/proc");
 	if (!proc) {
-		return false;
+		return 0;
 	}
 
-	bool found = false;
+	int count = 0;
 	struct dirent *de;
 
-	while (!found && (de = readdir(proc)) != NULL) {
+	while ((de = readdir(proc)) != NULL) {
 		if (de->d_name[0] < '0' || de->d_name[0] > '9') {
 			continue; // not a pid
 		}
@@ -84,21 +88,28 @@ static bool process_running(const char *name) {
 		}
 
 		char comm[64] = "";
+		bool match = false;
 		if (fgets(comm, sizeof(comm), f)) {
 			comm[strcspn(comm, "\r\n")] = '\0';
-			found = (strcmp(comm, name) == 0);
+			match = (strcmp(comm, name) == 0);
 		}
 		fclose(f);
 
 		// The second read costs one open, and only for the entry that matched.
-		if (found && process_is_zombie(de->d_name)) {
-			found = false;
+		if (!match || process_is_zombie(de->d_name)) {
+			continue;
+		}
+		count++;
+		if (sig) {
+			kill((pid_t)atoi(de->d_name), sig);
 		}
 	}
 
 	closedir(proc);
-	return found;
+	return count;
 }
+
+static bool process_running(const char *name) { return scan_processes(name, 0) > 0; }
 
 bool adb_is_running(void) { return process_running("adbd"); }
 
@@ -163,36 +174,45 @@ static bool run_script(const char *script, const char *action) {
 // reader's gadget exists, and is exactly when the firmware's script gives up.
 static bool configfs_is_ours(void) { return access("/sys/kernel/config/usb_gadget", F_OK) == 0; }
 
+// True while the functionfs is mounted on ADB_FFS_DIR.
+static bool ffs_mounted(void) {
+	FILE *f = fopen("/proc/mounts", "r");
+	if (!f) {
+		return false;
+	}
+	char point[256];
+	bool found = false;
+	while (fscanf(f, "%*s %255s %*[^\n]", point) == 1) {
+		if (strcmp(point, ADB_FFS_DIR) == 0) {
+			found = true;
+			break;
+		}
+	}
+	fclose(f);
+	return found;
+}
+
 static bool adb_gadget_start(void) {
-	char cmd[2048];
+	const char *g = ADB_GADGET;
 
-	// The same descriptors the firmware's own script writes.
-	snprintf(cmd, sizeof(cmd),
-			 "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
-			 "if [ ! -d %s ]; then "
-			 "mkdir %s && cd %s && "
-			 "echo 0x18d1 > idVendor; "
-			 "echo 0xd002 > idProduct; "
-			 "echo 0x200 > bcdUSB; "
-			 "echo 0x100 > bcdDevice; "
-			 "mkdir strings/0x409; "
-			 "echo ingenic > strings/0x409/manufacturer; "
-			 "echo composite-adb > strings/0x409/product; "
-			 "echo dev > strings/0x409/serialnumber; "
-			 "mkdir configs/c.1; "
-			 "echo 120 > configs/c.1/MaxPower; "
-			 "mkdir configs/c.1/strings/0x409; "
-			 "echo adb > configs/c.1/strings/0x409/configuration; "
-			 "fi; "
-			 "cd %s && "
-			 "[ -d functions/ffs.adb ] || mkdir functions/ffs.adb; "
-			 "[ -e configs/c.1/ffs.adb ] || ln -s functions/ffs.adb configs/c.1; "
-			 "mkdir -p %s; "
-			 "grep -q ' %s ' /proc/mounts || mount -t functionfs adb %s",
-			 ADB_GADGET, ADB_GADGET, ADB_GADGET, ADB_GADGET, ADB_FFS_DIR, ADB_FFS_DIR, ADB_FFS_DIR);
-
-	int rc = system(cmd);
-	printf("adb: gadget setup -> %d\n", rc);
+	// The same descriptors the firmware's own script writes, when it creates
+	// the gadget.
+	bool ok = gadget_configfs_mount();
+	if (ok && access(ADB_GADGET, F_OK) != 0) {
+		ok = gadget_mkdirs(g, "strings/0x409") && gadget_mkdirs(g, "configs/c.1/strings/0x409");
+		gadget_attr(g, "idVendor", "0x18d1");
+		gadget_attr(g, "idProduct", "0xd002");
+		gadget_attr(g, "bcdUSB", "0x200");
+		gadget_attr(g, "bcdDevice", "0x100");
+		gadget_attr(g, "strings/0x409/manufacturer", "ingenic");
+		gadget_attr(g, "strings/0x409/product", "composite-adb");
+		gadget_attr(g, "strings/0x409/serialnumber", "dev");
+		gadget_attr(g, "configs/c.1/MaxPower", "120");
+		gadget_attr(g, "configs/c.1/strings/0x409/configuration", "adb");
+	}
+	ok = ok && gadget_mkdirs(g, "functions/ffs.adb") && gadget_link(g, "ffs.adb", "c.1") &&
+		 gadget_mkdirs(ADB_FFS_DIR, NULL) && (ffs_mounted() || mount("adb", ADB_FFS_DIR, "functionfs", 0, NULL) == 0);
+	printf("adb: gadget setup -> %s\n", ok ? "ok" : "FAILED");
 
 	// adbd writes the functionfs descriptors, and the gadget can only be bound to
 	// the controller once they exist: start adbd, wait for it, then bind. The
@@ -229,9 +249,8 @@ static bool adb_gadget_start(void) {
 		usleep(100 * 1000);
 	}
 
-	rc = system("grep -q '[a-zA-Z0-9]' " ADB_GADGET "/UDC 2>/dev/null || "
-				"echo $(ls /sys/class/udc/ | head -n1) > " ADB_GADGET "/UDC");
-	printf("adb: gadget bound -> %d, adbd %s\n", rc, adb_is_running() ? "running" : "not running");
+	bool bound = gadget_bind(g);
+	printf("adb: gadget bound -> %s, adbd %s\n", bound ? "yes" : "no", adb_is_running() ? "running" : "not running");
 
 	return adb_is_running();
 }
@@ -262,27 +281,29 @@ static bool wait_until_adbd_gone(int ms) {
 // gone take the descriptors apart.
 static void adb_gadget_stop(void) {
 	// 1. Off the controller. Nothing is being carried over USB after this.
-	int rc = system("[ -d " ADB_GADGET " ] && echo '' > " ADB_GADGET "/UDC 2>/dev/null");
-	(void)rc;
+	bool gadget = access(ADB_GADGET, F_OK) == 0;
+	if (gadget) {
+		gadget_unbind(ADB_GADGET);
+	}
 
 	// 2. Ask, then insist.
-	rc = system("killall adbserver.sh 2>/dev/null; killall adbd 2>/dev/null");
-	(void)rc;
+	scan_processes("adbserver.sh", SIGTERM);
+	scan_processes("adbd", SIGTERM);
 	if (!wait_until_adbd_gone(2000)) {
 		fprintf(stderr, "adb: adbd did not exit on its own, killing it\n");
-		rc = system("killall -9 adbd 2>/dev/null");
-		(void)rc;
+		scan_processes("adbd", SIGKILL);
 		wait_until_adbd_gone(2000);
 	}
 
 	// 3. Now nobody holds the descriptors. The lazy unmount is the fallback
 	// for a kernel thread that has not finished letting go: without it a
 	// stuck mount point would keep the next start from ever working.
-	rc = system("umount " ADB_FFS_DIR " 2>/dev/null || umount -l " ADB_FFS_DIR " 2>/dev/null; "
-				"if [ -d " ADB_GADGET " ]; then "
-				"rm -f " ADB_GADGET "/configs/c.1/ffs.adb; "
-				"rmdir " ADB_GADGET "/functions/ffs.adb 2>/dev/null; fi");
-	(void)rc;
+	if (umount(ADB_FFS_DIR) != 0) {
+		umount2(ADB_FFS_DIR, MNT_DETACH);
+	}
+	if (gadget) {
+		gadget_remove_function(ADB_GADGET, "ffs.adb", "c.1");
+	}
 
 	printf("adb: off, adbd %s\n", adb_is_running() ? "STILL ALIVE" : "gone");
 

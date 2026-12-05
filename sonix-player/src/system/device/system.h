@@ -68,6 +68,11 @@ const char *storage_sd_root(void);
 // this rather than discovering it as a silent failure.
 bool storage_sd_writable(void);
 
+// Mounts a card's block device: mount(2) with the kernel's filesystems in
+// order of likelihood, ntfs-3g for NTFS. 0 on success. Used at startup and by
+// usb.c to take the card back from a PC.
+int storage_mount_device(const char *device, const char *mount_point);
+
 // Called with true just before a card left dirty (see check_dirty_card() in
 // system.c) is checked and repaired, and with false once that is over. The
 // check can take minutes, and at boot it runs before the interface exists, so
