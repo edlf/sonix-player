@@ -2672,7 +2672,7 @@ static void play_wav_file(const char *filepath) {
 	int parsed = parse_wav(filepath, &info, &f);
 	// ADPCM, a-law and the rest: libsndfile reads them, and the decoded path
 	// plays what it hands over.
-	if (parsed == WAV_UNSUPPORTED && sndfile_available()) {
+	if (parsed == WAV_UNSUPPORTED) {
 		play_decoded_file(filepath, DECODE_FORMAT_SNDFILE);
 		return;
 	}

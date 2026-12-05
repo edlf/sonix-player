@@ -431,7 +431,7 @@ static wave_build_t build(const char *path, uint8_t *bars) {
 	// the file and decode_detect_format() says UNKNOWN for it. Reading it here
 	// still needs a decoder, and libsndfile is one -- the same substitution the
 	// cue path makes, for the same reason.
-	if (format == DECODE_FORMAT_UNKNOWN && sndfile_available()) {
+	if (format == DECODE_FORMAT_UNKNOWN) {
 		format = DECODE_FORMAT_SNDFILE;
 	}
 	if (format == DECODE_FORMAT_UNKNOWN) {
