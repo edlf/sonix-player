@@ -266,9 +266,10 @@ sonix-packer/
 
 The image's root fs is Buildroot's (`--base-rootfs`). The stock firmware is
 only read: the files of it that are HiBy's and have no source are copied onto
-that root fs - the radios' firmware and nvram files, the Wi-Fi transfer page
-(`STOCK_FILES` in the script) and the R3 Pro II's HBC3000 configuration - and
-nothing else of it goes into the image. The start scripts and the shell
+that root fs - the radios' firmware and nvram files (`STOCK_FILES` in the
+script) and the R3 Pro II's HBC3000 configuration - and nothing else of it
+goes into the image. The Wi-Fi transfer page is the player's own
+(`web/build/index.html`), installed with it by Buildroot. The start scripts and the shell
 scripts the player runs are the root fs's own (sonix-tree's
 `buildroot/board/hiby/rootfs-overlay`) and the assets'. It builds one image
 for each stock firmware it finds.
@@ -387,8 +388,7 @@ It runs through without asking anything, once for each model:
    `etc/init.d/S92_03_start_music_player` starts `usr/bin/sonix_player.sh`
    (which the assets bring)
 4. copies `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch`
-   and has the launcher script exec it, and links the transfer page's CGI
-   names to the player
+   and checks that the launcher script execs it
 5. checks the `device-name` in `system-info.json` and writes the build stamp
    into it
 6. repacks the squashfs, splits it and the kernel into 512 KB chunks and
@@ -428,7 +428,7 @@ build needs no Python at all. Re-run the script only when its input changes.
 | generated | from | script |
 |---|---|---|
 | `src/gui/shell/icons.c`, `icons.h` | `assets/icons/*.svg`, `*.png` | `tools/svg_to_lvgl.py` |
-| `src/system/net/webpage.h` | `web/index.html`, `web/icons`, `web/img` | `tools/web_to_c.py` |
+| `web/build/index.html` (installed as `/usr/share/web/index.html`), `src/system/net/webstrings.h` | `web/index.html`, `web/icons`, `web/img` | `tools/build_webpage.py` |
 | `src/system/device/tzrules.c` | the system's tzdata (`/usr/share/zoneinfo`) | `tools/tz_rules.py` |
 | `ZAP_POINTS` in `src/system/device/chargescreen.c` | `assets/icons/zap-device-off.svg` | `tools/charge_zap.py` prints the table, to paste in |
 | `src/system/input/jpdict_data.c`, `jpdict_data.h` | the default dictionary of `lv_ime_jp_lite.c` | `tools/gen_jpdict.py` |
@@ -437,7 +437,7 @@ build needs no Python at all. Re-run the script only when its input changes.
 pip install cairosvg pillow
 python3 tools/svg_to_lvgl.py
 
-python3 tools/web_to_c.py
+python3 tools/build_webpage.py
 
 python3 tools/tz_rules.py > src/system/device/tzrules.c
 
@@ -531,7 +531,7 @@ sonix-player/
 │   │                                to the programs Buildroot builds for the player (dmrd, shairport,
 │   │                                bt_uart_setup)
 │   │
-│   ├── web/                         Wi-Fi transfer page, source of src/system/net/webpage.h
+│   ├── web/                         Wi-Fi transfer page: web/build/index.html, the page the image serves
 │   │   ├── icons/                   26 Lucide glyphs, inlined as <symbol>
 │   │   ├── img/                     favicon-web.png, logo-web.png
 │   │   └── index.html               the template

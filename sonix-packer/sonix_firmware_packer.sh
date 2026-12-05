@@ -119,15 +119,11 @@ NEW_LAUNCHER="usr/bin/sonix_player.sh"
 INIT_SCRIPT="etc/init.d/S92_03_start_music_player"
 SYSTEM_INFO="usr/resource/sonix/components/system-info.json"
 
-# The names thttpd runs the player under, for the transfer page. Kept in step
-# with webcgi_names[] in src/system/net/webcgi.c.
-WEB_CGI_NAMES=(list sonix-list upload download create move delete)
-
 # All the stock firmware brings to the image: the files that are HiBy's and
 # have no source. Paths in the stock root fs, copied to the same path in the
-# new one; shell patterns are allowed, a folder is copied whole, and a pattern
-# that matches nothing is skipped (the R3 Pro II has no AIC8800, and its
-# bt_bcm/ has two more patch files than the R1's).
+# new one; shell patterns are allowed, and a pattern that matches nothing is
+# skipped (the R3 Pro II has no AIC8800, and its bt_bcm/ has two more patch
+# files than the R1's).
 #
 #   aic8800d40_sdio_fw/          the R1's AIC8800 Wi-Fi and Bluetooth firmware
 #                                and its configuration (not lbh_server, AIC's
@@ -137,10 +133,6 @@ WEB_CGI_NAMES=(list sonix-list upload download create move delete)
 #                                linux-firmware's (lib/firmware/cypress, in
 #                                the base), which does WPA3 where HiBy's two
 #                                blobs in wifi_bcm/ do not
-#   usr/share/web/...            the Wi-Fi transfer page; not its six closed
-#                                CGI programs (cgi-bin/): Sonix Player answers
-#                                those URLs itself (src/system/net/webcgi.h)
-#                                and step 6 links their names to it
 #
 # The stock module_driver/ is not copied: the kernel's modules and scripts
 # come with the assets. Only the R3 Pro II's sa_sound_hbc3000.ko is read, for
@@ -150,8 +142,6 @@ STOCK_FILES=(
 	'lib/firmware/aic8800d40_sdio_fw/*.txt'
 	'lib/firmware/bt_bcm/*.hcd'
 	'lib/firmware/wifi_bcm/nvram_*.txt'
-	usr/share/web/index.html usr/share/web/favicon.ico usr/share/web/hostname
-	usr/share/web/css usr/share/web/fonts usr/share/web/js usr/share/web/pages
 )
 STOCK_HBC="module_driver/sa_sound_hbc3000.ko"
 
@@ -392,7 +382,7 @@ build_one() {
 			copied=$((copied + 1))
 		done
 	done
-	say "    $copied files and folders copied from the stock firmware"
+	say "    $copied files copied from the stock firmware"
 
 	# ==========================================================================
 	# 1c. The HBC3000's configuration
@@ -558,22 +548,6 @@ build_one() {
 	cp -f "$LOGO_BIN" "$SQUASH_DIR/usr/bin/sonix_logo"
 	chmod 755 "$SQUASH_DIR/usr/bin/sonix_logo"
 	say "    usr/bin/sonix_logo installed (755)"
-	say ""
-
-	# ==========================================================================
-	# 6. The transfer page's programs
-	# ==========================================================================
-	# In place of the stock CGI programs, which are not copied: the player,
-	# under each of their names. The player makes these links again in the
-	# copy thttpd actually serves (/usr/data/share/web); these are for the
-	# shipped tree, which it serves when that copy cannot be made, and which
-	# is what the copy is taken from.
-	step "[$MODEL_NAME] linking the transfer page's programs to the player"
-	local cgi_name
-	for cgi_name in "${WEB_CGI_NAMES[@]}"; do
-		ln -sfn /usr/bin/sonix_player "$SQUASH_DIR/usr/share/web/$cgi_name"
-	done
-	say "    usr/share/web/{$(IFS=,; echo "${WEB_CGI_NAMES[*]}")} -> /usr/bin/sonix_player"
 	say ""
 
 	# ==========================================================================

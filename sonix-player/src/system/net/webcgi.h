@@ -13,9 +13,8 @@
 // could do nothing about.
 //
 // So the player answers all six itself, busybox-style: it is linked into
-// thttpd's document root under each name (the packer puts the links in
-// /usr/share/web, wifitransfer.c re-makes them in the copy thttpd serves),
-// and main() checks whether it was run as one of them before it does anything
+// thttpd's document root under each name (Buildroot's sonix-player package
+// puts the links in /usr/share/web), and main() checks whether it was run as one of them before it does anything
 // else. If it was, it answers the one request and exits without ever opening
 // a display.
 //
