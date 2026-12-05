@@ -305,6 +305,17 @@ assets/R3PII/                           (and assets/R1/, the same shape)
                                      the donation QR codes) - the rest are inside the binary.
 ```
 
+The player uses some translated strings as printf formats, so a translation
+whose `%` placeholders differ from the English one reads the wrong arguments.
+After changing a language file:
+
+```bash
+python3 sonix-player/tools/check_lang_formats.py
+```
+
+It compares every key of every language file, in both players' folders, with
+`English.ini`, and exits 1 on a mismatch.
+
 No programs or libraries: Buildroot builds them all, as packages in
 sonix-tree's `buildroot/`. Some carry our changes, which live here in
 `sonix-player/tools/system-programs/`:
@@ -530,7 +541,7 @@ sonix-player/
 │   │   │
 │   │   └── main.c                   entry point: the startup order and the main loop
 │   │
-│   ├── tools/                       generators, seal_streamkeys.py, and system-programs/, our changes
+│   ├── tools/                       generators, seal_streamkeys.py, check_lang_formats.py, and system-programs/, our changes
 │   │                                to the programs Buildroot builds for the player (dmrd, shairport,
 │   │                                bt_uart_setup)
 │   │
