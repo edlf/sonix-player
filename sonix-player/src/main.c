@@ -375,7 +375,7 @@ static void limit_realtime_share(void) {
 }
 #endif
 
-int main(int argc, char **argv) {
+int main(void) {
 	// On this device dying means rebooting (see above).
 	install_signal_guards();
 

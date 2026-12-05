@@ -224,14 +224,14 @@ static bool read_first_line(const char *path, char *out, size_t out_size) {
 // The last six digits of the chip id, the way the stock script does it, so two
 // players on one desk are told apart by the host.
 static const char *chip_serial(void) {
-	static char serial[32];
+	static char chip_id[32];
 	char line[128];
 	if (read_first_line("/proc/jz/efuse/efuse_chip_id", line, sizeof(line))) {
 		char *second = strchr(line, ' ');
 		if (second) {
-			snprintf(serial, sizeof(serial), "%.6s", second + 1);
-			if (serial[0]) {
-				return serial;
+			snprintf(chip_id, sizeof(chip_id), "%.6s", second + 1);
+			if (chip_id[0]) {
+				return chip_id;
 			}
 		}
 	}

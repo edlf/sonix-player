@@ -1714,7 +1714,7 @@ static void filters_rebuild(int rate) {
 	// MSEB's gains stay out of max_boost: its level is settled by its own
 	// pre-gain, further down, on the algorithm the stock module uses.
 	for (int i = 0; i < MSEB_FILTERS; i++) {
-		double gain = mseb_enabled ? (double)mseb_value[MSEB_DEFS[i].slider] * MSEB_DEFS[i].db_per_step : 0.0;
+		double gain = mseb_enabled ? (double)mseb_value[MSEB_DEFS[i].slider] * (double)MSEB_DEFS[i].db_per_step : 0.0;
 		slot_update(i, MSEB_DEFS[i].type, MSEB_DEFS[i].freq, gain, MSEB_DEFS[i].q, rate, rate_changed);
 		if (chain_active[i]) {
 			active++;

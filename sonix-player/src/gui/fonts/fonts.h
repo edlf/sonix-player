@@ -36,8 +36,10 @@
 //
 // These are real objects, not pointers, so `&font_ui_24` is a valid
 // lv_font_t * at every call site.
+//
+// font_ui_14, LVGL's default font, is declared by lv_conf.h
+// (LV_FONT_CUSTOM_DECLARE), which lvgl.h above brings in.
 
-extern lv_font_t font_ui_14;
 extern lv_font_t font_ui_16;
 extern lv_font_t font_ui_18;
 extern lv_font_t font_ui_20;

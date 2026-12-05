@@ -996,7 +996,6 @@ bool musicsettings_endless_shuffle(void) { return config_get_bool("player", "end
 
 // The setters below are also called by the control centre, which can sit open
 // on top of this page, so the chevrons have to be repainted from here.
-static void refresh_active_chevrons(void);
 
 void musicsettings_set_fade_enabled(bool enabled) {
 	config_set_bool("audio", "fade", enabled);

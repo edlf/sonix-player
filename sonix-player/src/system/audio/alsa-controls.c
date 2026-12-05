@@ -912,7 +912,6 @@ int volume_limit(volume_output_t out) {
 	return limit_level[out];
 }
 
-static void apply_volume_hw(int percent);
 
 // Brings the remembered level of `out` under its ceiling, and the hardware with
 // it when that is the output playing. Line out holds its own level and keeps

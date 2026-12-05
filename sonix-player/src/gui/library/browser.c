@@ -1095,7 +1095,6 @@ static bool reader_started;
 static uint32_t request_seq;
 static uint32_t ready_seq;
 
-static bool is_playable_file(const char *name);
 
 // Where each track of the listing sits on its record, for entry_cmp. The same
 // answer playlist_load_folder() gets for the queue, so the queue a tap starts

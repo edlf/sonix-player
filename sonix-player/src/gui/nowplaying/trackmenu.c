@@ -1444,9 +1444,9 @@ static const char *details_card_path(const char *file) {
 static void details_add_gain(const char *name, float gain_db, float peak) {
 	char buffer[64];
 	if (peak > 0) {
-		snprintf(buffer, sizeof(buffer), tr("trackmenu_rg_gain_peak"), gain_db, peak);
+		snprintf(buffer, sizeof(buffer), tr("trackmenu_rg_gain_peak"), (double)gain_db, (double)peak);
 	} else {
-		snprintf(buffer, sizeof(buffer), "%+.2f dB", gain_db);
+		snprintf(buffer, sizeof(buffer), "%+.2f dB", (double)gain_db);
 	}
 	details_add_row(name, buffer);
 }

@@ -31,7 +31,6 @@ const char *qobuzcache_last_error(void) { return last_error; }
 
 static void set_error(const char *what) { snprintf(last_error, sizeof(last_error), "%s", what ? what : ""); }
 
-void qobuzcache_abandon_all(void);
 
 // Registers with the shared turn once, at the first opportunity: from then on
 // a track requested from Tidal knows how to make a Qobuz download let go, and

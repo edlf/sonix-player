@@ -1284,7 +1284,6 @@ static void list_nav_commit(void) {
 
 static void run(const job_t *job);
 static void start_worker(void);
-static void busy_show(void);
 
 // The back step is prepared by hand rather than through run(), so that
 // inflight_is_back stays raised until list_nav_commit() reads it. run() only

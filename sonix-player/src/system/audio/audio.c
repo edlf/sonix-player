@@ -4012,6 +4012,7 @@ static void play_file(const char *filepath) {
 }
 
 static void *playback_thread_func(void *arg) {
+	(void)arg;
 	// The name, and only the name -- not thread_be_background(), which also puts
 	// the caller on SCHED_IDLE, and this is the one thread that must never wait
 	// behind anything. /proc/self/task/*/comm is what the watchdog's dump

@@ -23,7 +23,7 @@ typedef enum {
 	AUDIO_STATUS_PAUSED,
 } audio_status_t;
 
-int audio_init();
+int audio_init(void);
 
 // Closes any currently playing file first.
 int audio_play(const char *filepath);
@@ -36,7 +36,7 @@ int audio_play_paused(const char *filepath, double start_secs);
 // resumed where it was left.
 int audio_play_at(const char *filepath, double start_secs);
 
-void audio_pause();
+void audio_pause(void);
 
 // Call when the system has just resumed from suspend: an open stream is left
 // SND_PCM_STATE_SUSPENDED behind a paused track, and the playback thread has
@@ -128,9 +128,9 @@ bool audio_get_bit_perfect(void);
 // 1..12.
 void audio_set_fade(bool enabled, int seconds);
 
-void audio_resume();
+void audio_resume(void);
 
-void audio_stop();
+void audio_stop(void);
 
 audio_status_t audio_get_status(void);
 

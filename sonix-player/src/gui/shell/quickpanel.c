@@ -450,8 +450,6 @@ static void poll_cb(lv_timer_t *timer) {
 
 static void anim_y_cb(void *obj, int32_t v);
 
-// Defined further down with the circle buttons; panel_prepare() needs it here.
-static void refresh_audio_buttons(void);
 
 // The full-screen object behind the sheet has no background: it exists only to
 // collect the tap that closes the sheet, and LVGL does not draw a background it

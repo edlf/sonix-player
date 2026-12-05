@@ -274,13 +274,9 @@ static void popup_veil_cb(lv_event_t *e) {
 	popup_dismiss();
 }
 
-static void popup_show_icon(const char *text, const lv_image_dsc_t *icon, lv_color_t color);
-
-void popup_show(const char *text) { popup_show_icon(text, NULL, lv_color_black()); }
-
 static void popup_show_icon(const char *text, const lv_image_dsc_t *icon, lv_color_t color) {
 	if (!popup) {
-		fprintf(stderr, "popup_show() was called, but popup is not initialized. this is unexpected...");
+		fprintf(stderr, "popup_show_icon() was called, but popup is not initialized. this is unexpected...");
 		return;
 	}
 

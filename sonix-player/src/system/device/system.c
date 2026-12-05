@@ -290,7 +290,7 @@ void sync_battery_from_sysfs(void) {
 	}
 }
 
-char *read_battery_percent() { return battery_cache; }
+char *read_battery_percent(void) { return battery_cache; }
 
 int read_battery_millivolts(void) {
 	if (g_battery_cfg && g_battery_cfg->battery_capacity_file) {
@@ -1214,7 +1214,7 @@ static void *card_supervisor_thread(void *arg) {
 	return NULL;
 }
 
-void *sd_hotplug_thread(void *arg) {
+static void *sd_hotplug_thread(void *arg) {
 	system_runtime_t *runtime = arg;
 	storage_config_t *storage_cfg = runtime->storage_cfg;
 
