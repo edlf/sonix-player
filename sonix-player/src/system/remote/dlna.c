@@ -25,13 +25,15 @@
 #include "src/system/core/lang.h"
 
 // The two sockets, and which side listens on each. See dlna.h.
-#define STREAMER_SOCKET "/data/dmr_streamer"
-#define CONTROL_SOCKET "/data/dmr_control"
+#define STREAMER_SOCKET "/tmp/dmr_streamer"
+#define CONTROL_SOCKET "/tmp/dmr_control"
 
 #define DMRD_BIN "/usr/bin/dmrd"
 
 // Where dmrd says whether it came up: "dlna_success_init" or "dlna_fail_init".
-#define DMRD_RESULT_FILE "/data/dlna_result.txt"
+// On tmpfs, unlike HiBy's /data: it is rewritten at every start, and only
+// matters while dmrd runs.
+#define DMRD_RESULT_FILE "/tmp/dlna_result.txt"
 
 // How long dmrd is given to say so, and to end once asked to.
 #define DMRD_START_TIMEOUT_MS 15000
@@ -261,7 +263,7 @@ bool dlna_take_command(dlna_command_t *out) {
 }
 
 // ---------------------------------------------------------------------------
-// towards dmrd: /data/dmr_control
+// towards dmrd: /tmp/dmr_control
 // ---------------------------------------------------------------------------
 
 // Longest wait for dmrd to accept the connection.
@@ -755,7 +757,7 @@ done_label:
 }
 
 // ---------------------------------------------------------------------------
-// from dmrd: /data/dmr_streamer
+// from dmrd: /tmp/dmr_streamer
 // ---------------------------------------------------------------------------
 
 static int listen_fd = -1;
@@ -1125,7 +1127,7 @@ static void stop_dmrd(void) {
 
 // Starts dmrd under the device's name and waits until it says it is up on
 // the network, as HiBy's sys_server did: loopback up first (dmrd's UPnP stack
-// binds to it), then `dmrd -f <name>`, then /data/dlna_result.txt.
+// binds to it), then `dmrd -f <name>`, then /tmp/dlna_result.txt.
 static bool start_dmrd(void) {
 	stop_dmrd();
 	// One left by another program (the stock firmware's daemon, or a player

@@ -20,11 +20,11 @@
 //         "set_meta:title:<...>", "get_position_info", "set_volume@<n>"
 //                        |
 //                        v
-//                /data/dmr_streamer   <-- this process is the server
+//                /tmp/dmr_streamer    <-- this process is the server
 //                        |
 //                   the player downloads the url and plays it
 //                        |
-//                /data/dmr_control    <-- dmrd is the server
+//                /tmp/dmr_control     <-- dmrd is the server
 //                        ^
 //         "play", "pause", "stop", "next", "previous",
 //         "set_position@<pos>@<dur>", "set_duration@<dur>", "play_finish",
@@ -37,13 +37,13 @@
 // the progress bar, the equalizer and seeking all work unchanged.
 //
 // dmrd is started here, the way HiBy's sys_server did it: `ifconfig lo up`,
-// `dmrd -f <name>`, then /data/dlna_result.txt is watched until dmrd writes
+// `dmrd -f <name>`, then /tmp/dlna_result.txt is watched until dmrd writes
 // "dlna_success_init" there. Switching off sends it "exit", then SIGTERM if it
 // does not go. The name is the one
 // the device gives for itself, from /usr/resource/bt_name -- the same one
 // Bluetooth and AirPlay use.
 //
-// Two consequences worth stating. The /data/dmr_streamer socket must already be
+// Two consequences worth stating. The /tmp/dmr_streamer socket must already be
 // listening when dmrd starts, because dmrd is the one connecting. And the
 // player owns the output the whole time: what arrives over DLNA is a track like
 // any other, so local playback stops -- not from a device conflict, but because
