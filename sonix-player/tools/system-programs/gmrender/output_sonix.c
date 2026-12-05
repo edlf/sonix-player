@@ -6,7 +6,7 @@
  * protocol of HiBy's /usr/bin/dmrd, which this program replaces (see
  * src/system/remote/dlna.h in Sonix Player):
  *
- *   /data/dmr_streamer   the player listens; this side connects, sends one
+ *   /tmp/dmr_streamer    the player listens; this side connects, sends one
  *                        NUL-terminated command and, for get_*, reads one
  *                        NUL-terminated answer, then closes:
  *                          set_uri:<url>      set_meta:<key>:<value>
@@ -16,7 +16,7 @@
  *                          get_position_info -> "<pos>@<dur>"  (seconds;
  *                            not needed: set_position below says it)
  *
- *   /data/dmr_control    this side listens; the player connects, sends one
+ *   /tmp/dmr_control     this side listens; the player connects, sends one
  *                        NUL-terminated message, and closes:
  *                          play               it has started playing
  *                          stop               something else took the output
@@ -60,10 +60,10 @@
 
 // Where the player has them. Overridable for testing off the device.
 #ifndef STREAMER_SOCKET
-#define STREAMER_SOCKET "/data/dmr_streamer"
+#define STREAMER_SOCKET "/tmp/dmr_streamer"
 #endif
 #ifndef CONTROL_SOCKET
-#define CONTROL_SOCKET "/data/dmr_control"
+#define CONTROL_SOCKET "/tmp/dmr_control"
 #endif
 
 // The player answers at once or is not there: it is on the same device.
@@ -550,7 +550,7 @@ static int output_sonix_set_mute(int value) {
 
 struct output_module sonix_output = {
 	.shortname = "sonix",
-	.description = "Sonix Player, over /data/dmr_streamer and /data/dmr_control",
+	.description = "Sonix Player, over /tmp/dmr_streamer and /tmp/dmr_control",
 	.init = output_sonix_init,
 	.set_uri = output_sonix_set_uri,
 	.set_next_uri = output_sonix_set_next_uri,
