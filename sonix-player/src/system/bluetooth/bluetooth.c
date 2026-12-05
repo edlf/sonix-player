@@ -31,6 +31,7 @@
 #include "src/system/core/config.h"
 #include "src/system/core/logging.h"
 #include "src/system/device/power.h"
+#include "src/system/device/sysinfo.h"
 #include "src/system/remote/sonixlink_bt.h"
 #include "src/system/core/utils.h"
 
@@ -64,15 +65,11 @@
 #define DBUS_UUIDGEN_BIN "/usr/bin/dbus-uuidgen"
 #define DBUS_MACHINE_ID "/var/lib/dbus/machine-id"
 
-// The address the firmware generated once and wrote down. It is the device's
-// Bluetooth identity: change it and every pair of headphones on the shelf sees
-// a device it has never met, and the link keys they hold stop matching.
-#define BT_MAC_FILE "/usr/data/bt_macaddr.txt"
-
-// What the address is derived from when that file is not there. The Wi-Fi
-// radio has one of its own, given to this unit at the factory, and it is the
-// only thing on the board that is already unique to it.
-#define BT_WIFI_MAC_FILE "/sys/class/net/wlan0/address"
+// The device's Bluetooth address is worked out from the SoC's eFuse CHIP_ID,
+// burned at the factory and unique to the unit (sysinfo_bt_mac_derived());
+// wifi_mac.sh takes the Wi-Fi address from the same place. The stock
+// firmware's /usr/data/bt_macaddr.txt (4C:BC:98:B0 and a random tail, in a
+// block assigned to another company) is neither read nor written.
 
 // Where the two daemons keep their state, and why nothing here has to create
 // it. /var is part of the read-only squashfs on this firmware -- no remount in
@@ -542,6 +539,37 @@ static int hci_ioctl(unsigned long request) {
 	return rc;
 }
 
+// The controller's address as the kernel has it, while hci0 is registered.
+// HCIGETDEVINFO fills a struct hci_dev_info: dev_id (u16), name[8], then the
+// address, least significant byte first. The buffer is larger than the struct
+// so its exact size, which has grown over the years, does not matter.
+#define BT_HCIGETDEVINFO _IOR('H', 211, int)
+
+static bool hci_address(char *out, size_t size) {
+	int fd = socket(BT_AF_BLUETOOTH, SOCK_RAW, BT_PROTO_HCI);
+	if (fd < 0) {
+		return false;
+	}
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	union {
+		unsigned char bytes[256];
+		uint32_t align;
+	} info;
+	memset(&info, 0, sizeof(info));
+	info.bytes[0] = BT_HCI_DEVICE; // dev_id, little endian
+	int rc = ioctl(fd, BT_HCIGETDEVINFO, &info);
+	close(fd);
+	if (rc != 0) {
+		return false;
+	}
+	const unsigned char *a = info.bytes + 10;
+	if (!(a[0] | a[1] | a[2] | a[3] | a[4] | a[5])) {
+		return false; // registered, but the firmware has not said yet
+	}
+	snprintf(out, size, "%02X:%02X:%02X:%02X:%02X:%02X", a[5], a[4], a[3], a[2], a[1], a[0]);
+	return true;
+}
+
 // True when hci0 is up, or was already. EALREADY is the answer on a controller
 // that is running, and it is not an error.
 static bool hci_up(void) {
@@ -703,69 +731,8 @@ static void firmware_name(char *out, size_t size) {
 	}
 }
 
-// AA:BB:CC:DD:EE:FF and nothing else. A file of the right length holding
-// something else is no more usable than an empty one.
-static bool address_is_shaped(const char *text) {
-	if (strlen(text) != 17) {
-		return false;
-	}
-	for (int i = 0; i < 17; i++) {
-		if (i % 3 == 2) {
-			if (text[i] != ':') {
-				return false;
-			}
-		} else if (!isxdigit((unsigned char)text[i])) {
-			return false;
-		}
-	}
-	return true;
-}
-
 static void format_address(const unsigned char *bytes, char *out, size_t size) {
 	snprintf(out, size, "%02X:%02X:%02X:%02X:%02X:%02X", bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
-}
-
-// How long the Wi-Fi interface is given to appear before the address is made
-// out of nothing instead. It is the difference between an address this device
-// will arrive at again after the next factory reset and one it will not, and it
-// is paid once in the life of the device.
-#define WAIT_WIFI_MAC_MS 3000
-
-// Six bytes taken from the Wi-Fi radio's address, with the last one moved on so
-// the two radios of this device are not the same station, and with the
-// locally-administered bit set -- which is what says the address was not bought
-// from the IEEE and keeps it clear of any real vendor's range.
-//
-// The Wi-Fi address and not a random one because it is the only number on this
-// board that is already unique to this unit and outlives everything: it is not
-// in /usr/data, so a factory reset cannot take it. Derived from it, the
-// Bluetooth address comes out the same after every reset, and headphones paired
-// before one still recognise the player after it.
-static bool address_from_wifi(char *out, size_t size) {
-	char raw[64];
-	// The radios come up on their own threads and this one can win. Worth
-	// waiting for: the alternative is not a later Wi-Fi address, it is a
-	// permanent random one written down in its place.
-	for (int waited = 0; !slurp(BT_WIFI_MAC_FILE, raw, sizeof(raw)); waited += 200) {
-		if (waited >= WAIT_WIFI_MAC_MS) {
-			fprintf(stderr, "bluetooth: no %s after %d ms\n", BT_WIFI_MAC_FILE, WAIT_WIFI_MAC_MS);
-			return false;
-		}
-		sleep_ms(200);
-	}
-	raw[strcspn(raw, "\r\n")] = '\0';
-	unsigned parts[6];
-	if (sscanf(raw, "%2x:%2x:%2x:%2x:%2x:%2x", &parts[0], &parts[1], &parts[2], &parts[3], &parts[4], &parts[5]) != 6) {
-		return false;
-	}
-	unsigned char bytes[6];
-	for (int i = 0; i < 6; i++) {
-		bytes[i] = (unsigned char)parts[i];
-	}
-	bytes[0] = (unsigned char)((bytes[0] | 0x02) & 0xFE);
-	bytes[5] = (unsigned char)(bytes[5] + 1);
-	format_address(bytes, out, size);
-	return true;
 }
 
 static bool address_from_random(char *out, size_t size) {
@@ -784,50 +751,21 @@ static bool address_from_random(char *out, size_t size) {
 	return true;
 }
 
-// The address to hand brcm_patchram_plus, made and written down when the device
-// has none.
+// The address to hand brcm_patchram_plus, worked out from the chip ID.
+// Nothing is written: it comes out the same at every boot.
 //
-// /usr/data/bt_macaddr.txt is written once, at the factory or by the stock
-// bring-up. This player loads the chip's firmware itself and never goes through
-// that bring-up, so on a unit where the file was never written there is no
-// address at all and the radio does not come up -- which everything downstream
-// reports as a missing bluetoothd.
-//
-// Written down rather than made afresh at every boot, because an address that
-// changes is worse than one that was invented: every pair of headphones the
-// user has paired holds a link key against the previous one, and none of them
-// would match again.
+// Only if the chip ID cannot be read is a random one used, and then it lasts
+// until the next boot, with a line in the log saying so.
 static bool device_address(char *out, size_t size) {
-	char stored[64];
-	if (slurp(BT_MAC_FILE, stored, sizeof(stored))) {
-		stored[strcspn(stored, "\r\n")] = '\0';
-		if (address_is_shaped(stored)) {
-			snprintf(out, size, "%s", stored);
-			return true;
-		}
-		fprintf(stderr, "bluetooth: the address in %s is not an address; making one\n", BT_MAC_FILE);
-	} else {
-		fprintf(stderr, "bluetooth: %s is not there; making an address for this device\n", BT_MAC_FILE);
-	}
-
-	if (!address_from_wifi(out, size) && !address_from_random(out, size)) {
-		return false;
-	}
-
-	int fd = open(BT_MAC_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (fd < 0) {
-		// The radio still comes up; it is the next boot that will have to make
-		// the address again, and the headphones paired in between will not know
-		// this device when it does.
-		fprintf(stderr, "bluetooth: %s could not be written; %s will not survive a reboot\n", BT_MAC_FILE, out);
+	if (sysinfo_bt_mac_derived(out, size)) {
+		fprintf(stderr, "bluetooth: this device is %s (from the chip ID)\n", out);
 		return true;
 	}
-	char line[32];
-	int len = snprintf(line, sizeof(line), "%s\n", out);
-	bool written = write(fd, line, (size_t)len) == len;
-	close(fd);
-	fprintf(stderr, "bluetooth: this device is %s%s\n", out, written ? ", written down" : " but it was not written down");
-	return true;
+	if (address_from_random(out, size)) {
+		fprintf(stderr, "bluetooth: cannot read the chip ID; using %s until the next boot\n", out);
+		return true;
+	}
+	return false;
 }
 
 static bool wait_for_controller(void) {
@@ -3352,6 +3290,16 @@ bt_state_t bluetooth_get_state(void) {
 }
 
 const char *bluetooth_local_name(void) { return g_local_name; }
+
+bool bluetooth_local_address(char *out, size_t size) {
+	if (hci_address(out, size)) {
+		return true;
+	}
+	// Off: the address the next bring-up will give the BCM radio. The AIC8800
+	// is never given one -- its own firmware picks it -- so there is nothing to
+	// say about it until it is on.
+	return !aic_chip() && sysinfo_bt_mac_derived(out, size);
+}
 
 bool bluetooth_set_local_name(const char *name) {
 	if (!name) {

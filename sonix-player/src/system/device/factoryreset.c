@@ -225,15 +225,12 @@ static const char *const USER_DATA[] = {"/usr/data", "/data"};
 
 // Left in place:
 //   mnt                          the card's mount point
-//   macaddr.txt, bt_macaddr.txt  the Wi-Fi and Bluetooth addresses the radios
-//                                are already running with; the Bluetooth one
-//                                also names the folder bluetoothd keeps
-//                                pairings in
+//   macaddr.txt                  the Wi-Fi address, used only when the chip
+//                                ID cannot be read (see wifi_mac.sh)
 //   the rest                     this player's own files
 static const char *const KEEP[] = {
 	"mnt",
 	"macaddr.txt",
-	"bt_macaddr.txt",
 	"device_config.ini",
 	"device_config.ini.tmp",
 	"ebook_config.ini",

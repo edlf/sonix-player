@@ -2,6 +2,7 @@
 #define BLUETOOTH_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // The Bluetooth radio, driven by the player itself.
@@ -83,6 +84,11 @@ bt_state_t bluetooth_get_state(void);
 
 // The name of the device as other phones see it.
 const char *bluetooth_local_name(void);
+
+// The radio's own address, upper case: the controller's while it is on, else
+// the one it will be given (sysinfo_bt_mac_derived()). False when it is off on
+// an AIC8800, whose firmware picks its own address, or when it is not known.
+bool bluetooth_local_address(char *out, size_t size);
 
 // Renames the player. Kept in the config, so it survives a reboot and outlives
 // the firmware's own name file, which is on a read-only filesystem. False for a

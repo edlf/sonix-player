@@ -256,6 +256,44 @@ void sysinfo_format_size(uint64_t bytes, char *out, size_t out_size) {
 // serial number
 // ---------------------------------------------------------------------------
 
+// The CHIP_ID's hex digits, lower case, from /proc/jz/efuse/efuse_chip_id
+// ("CHIP_ID: 90a70a428496c4012f146c0404000001"). Read once and kept: efuses do
+// not change. "" when the node is absent (the host build, or a firmware
+// without the efuse module).
+static const char *chip_id_hex(void) {
+	static char hex[40];
+	static bool tried;
+	if (tried) {
+		return hex;
+	}
+	tried = true;
+	hex[0] = '\0';
+
+	FILE *f = fopen("/proc/jz/efuse/efuse_chip_id", "r");
+	if (!f) {
+		return hex;
+	}
+	char line[96] = "";
+	bool got = fgets(line, sizeof(line), f) != NULL;
+	fclose(f);
+	if (!got) {
+		return hex;
+	}
+
+	const char *p = strchr(line, ':');
+	p = p ? p + 1 : line;
+	while (*p == ' ' || *p == '\t') {
+		p++;
+	}
+	size_t n = 0;
+	while (n < sizeof(hex) - 1 && isxdigit((unsigned char)p[n])) {
+		hex[n] = (char)tolower((unsigned char)p[n]);
+		n++;
+	}
+	hex[n] = '\0';
+	return hex;
+}
+
 const char *sysinfo_serial_number(void) {
 	// Read once and kept: the efuses are burned at the factory.
 	static char serial[24];
@@ -271,35 +309,71 @@ const char *sysinfo_serial_number(void) {
 		return serial; // no prefix to build it from
 	}
 
-	FILE *f = fopen("/proc/jz/efuse/efuse_chip_id", "r");
-	if (!f) {
-		return serial; // build host, or firmware without the efuse module
-	}
-	char line[96] = "";
-	if (!fgets(line, sizeof(line), f)) {
-		fclose(f);
+	// The serial printed on the box is the model's prefix plus the first eight
+	// hex digits, uppercased (verified on a real R3 Pro II).
+	const char *hex = chip_id_hex();
+	if (strlen(hex) < 8) {
 		return serial;
 	}
-	fclose(f);
-
-	// "CHIP_ID: 90a70a428496c4012f146c0404000001" -- the serial printed on the
-	// box is the model's prefix plus the first eight hex digits, uppercased
-	// (verified on a real R3 Pro II).
-	const char *hex = strchr(line, ':');
-	hex = hex ? hex + 1 : line;
-	while (*hex == ' ' || *hex == '\t') {
-		hex++;
-	}
-
 	char id[9];
-	int n = 0;
-	while (n < 8 && isxdigit((unsigned char)hex[n])) {
-		id[n] = (char)toupper((unsigned char)hex[n]);
-		n++;
+	for (int i = 0; i < 8; i++) {
+		id[i] = (char)toupper((unsigned char)hex[i]);
 	}
-	id[n] = '\0';
-	if (n == 8) {
-		snprintf(serial, sizeof(serial), "%s%s", model->serial_prefix, id);
-	}
+	id[8] = '\0';
+	snprintf(serial, sizeof(serial), "%s%s", model->serial_prefix, id);
 	return serial;
+}
+
+// ---------------------------------------------------------------------------
+// radio addresses
+// ---------------------------------------------------------------------------
+
+// The chip ID's first three bytes, which both addresses end in.
+static bool chip_id_bytes(unsigned char out[3]) {
+	const char *hex = chip_id_hex();
+	unsigned parts[3];
+	if (strlen(hex) < 6 || sscanf(hex, "%2x%2x%2x", &parts[0], &parts[1], &parts[2]) != 3) {
+		return false;
+	}
+	for (int i = 0; i < 3; i++) {
+		out[i] = (unsigned char)parts[i];
+	}
+	return true;
+}
+
+bool sysinfo_wifi_mac_derived(char *out, size_t size) {
+	unsigned char id[3];
+	if (!chip_id_bytes(id)) {
+		return false;
+	}
+	snprintf(out, size, "D0:31:10:%02X:%02X:%02X", id[0], id[1], id[2]);
+	return true;
+}
+
+bool sysinfo_bt_mac_derived(char *out, size_t size) {
+	unsigned char id[3];
+	if (!chip_id_bytes(id)) {
+		return false;
+	}
+	// D0 with the locally-administered bit set, and the last byte moved on.
+	snprintf(out, size, "D2:31:10:%02X:%02X:%02X", id[0], id[1], (unsigned char)(id[2] + 1));
+	return true;
+}
+
+bool sysinfo_wifi_mac(char *out, size_t size) {
+	FILE *f = fopen("/sys/class/net/wlan0/address", "r");
+	if (f) {
+		char line[32] = "";
+		bool got = fgets(line, sizeof(line), f) != NULL;
+		fclose(f);
+		line[strcspn(line, "\r\n")] = '\0';
+		if (got && strlen(line) == 17) {
+			for (char *c = line; *c; c++) {
+				*c = (char)toupper((unsigned char)*c);
+			}
+			snprintf(out, size, "%s", line);
+			return true;
+		}
+	}
+	return sysinfo_wifi_mac_derived(out, size);
 }
