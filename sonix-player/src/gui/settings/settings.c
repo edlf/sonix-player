@@ -58,6 +58,11 @@ static lv_obj_t *othersettings_screen;
 static lv_obj_t *keyboard_screen;
 static lv_obj_t *brightness_slider;
 static lv_obj_t *brightness_value;
+
+// The panel's size, for the screensaver note: the largest picture the folder
+// may hold is the screen, which is 480x800 on one model and 480x720 on the
+// other, so the language files carry %dx%d and the number comes from here.
+static int panel_w, panel_h;
 static lv_obj_t *screen_off_value;
 static lv_obj_t *screen_off_slider;
 static lv_obj_t *doubletap_switch;
@@ -113,7 +118,9 @@ static void screensaver_source_cb(lv_event_t *e) {
 	// now, while the user is looking at the answer, instead of at a wake hours
 	// later with nothing to show and no way to tell why.
 	if (chosen == SCREENSAVER_SOURCE_IMAGES && !screensaver_has_images()) {
-		confirm_notice("settings_no_pictures_to_show", "screensaver_empty_note");
+		char note[400];
+		snprintf(note, sizeof(note), tr("screensaver_empty_note"), panel_w, panel_h);
+		confirm_notice("settings_no_pictures_to_show", note);
 		screensaver_set_source(SCREENSAVER_SOURCE_ALBUM);
 		screensaver_refresh();
 		return;
@@ -537,6 +544,8 @@ static void build_screenshot_card(lv_obj_t *container) {
 }
 
 void settings_init(gui_config_t *cfg) {
+	panel_w = (int)cfg->screen_width;
+	panel_h = (int)cfg->screen_height;
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "settings");
 
 	build_screen_page(cfg);

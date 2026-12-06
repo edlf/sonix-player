@@ -69,6 +69,11 @@ void powermenu_show(void) {
 	if (!panel) {
 		return;
 	}
+	// No way to power off or restart while the card is being repaired.
+	if (storage_repair_running()) {
+		gui_notify_popup(tr("sd_card_repair_busy"));
+		return;
+	}
 
 	slide_reset(&slide_off);
 	slide_reset(&slide_reboot);
@@ -102,6 +107,7 @@ static void do_power_off(void) {
 }
 
 static void do_reboot(void) {
+	storage_wait_for_repair(); // as power_shutdown() does
 	printf("power: rebooting\n");
 	device_state_remember_flush();
 	clock_shutdown();

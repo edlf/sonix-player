@@ -35,8 +35,8 @@
 # common/ goes on first and the model's tree on top of it, so a model that
 # needs its own copy of a shared file puts it in its own tree and that copy
 # wins. Everything that belongs to the machine stays in the model's tree: the
-# kernel modules, the boot logos drawn for that panel, the language files and
-# the system-info.json that names the model.
+# kernel modules, the boot logos drawn for that panel and the system-info.json
+# that names the model. The language files are shared and live in common/.
 #
 # The model trees can still drift apart, so before each image this script
 # lists the files the OTHER model has and this one does not. Usually that is

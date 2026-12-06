@@ -81,6 +81,33 @@ int storage_mount_device(const char *device, const char *mount_point);
 typedef void (*storage_check_cb_t)(bool checking);
 void storage_set_check_callback(storage_check_cb_t cb);
 
+// Asked before a card left dirty is repaired, on the same thread as the
+// check callback. STORAGE_REPAIR_ASK: true to repair it. STORAGE_REPAIR_LOW_
+// BATTERY: the battery is under 20 % with no cable, so it will not be; the
+// answer is ignored. A card that is not repaired is mounted read-only, with
+// its library and audiobook databases closed (storage_card_databases_enabled()),
+// until it is mounted again. Without a callback the card is repaired unasked.
+// `cancel` answers a question still open as a refusal: a shutdown calls it
+// before it takes the card, which the asking thread holds meanwhile.
+typedef enum {
+	STORAGE_REPAIR_ASK,
+	STORAGE_REPAIR_LOW_BATTERY,
+} storage_repair_question_t;
+typedef bool (*storage_repair_prompt_cb_t)(storage_repair_question_t question);
+void storage_set_repair_prompt(storage_repair_prompt_cb_t ask, void (*cancel)(void));
+
+// False while the card in the slot is one whose repair was refused or not
+// allowed: its library and audiobook databases are not opened.
+bool storage_card_databases_enabled(void);
+
+// True while fsck is repairing the card. Nothing may power the player off
+// meanwhile: the power menu refuses to open, and an automatic shutdown waits
+// in storage_wait_for_repair().
+bool storage_repair_running(void);
+
+// Returns once no repair is running; at once when none is.
+void storage_wait_for_repair(void);
+
 // The SD block device the storage layer settled on (e.g. /dev/mmcblk0p1),
 // or NULL when no card was found. Used by the USB mass-storage export.
 const char *storage_sd_device(void);

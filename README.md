@@ -118,7 +118,7 @@ sonix_player_host
 usr/
 └── resource/
     └── sonix/
-        ├── language/                    the 12 .ini files
+        ├── language/                    the .ini files, one per language (from assets/common/)
         ├── components/
         │   ├── streaming-keys.bin       Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
         │   └── system-info.json         its device-name picks the player the simulator plays
@@ -128,8 +128,10 @@ usr/
 
 The easiest way to get one is to copy `usr/resource/` out of
 `sonix-packer/assets/R3PII/` or `sonix-packer/assets/R1/` into `usr/resource/`
-next to `sonix_player_host`: the language files, the fonts, the images and the
-`system-info.json` of that player come with it.
+next to `sonix_player_host`, then `usr/resource/` out of `sonix-packer/assets/common/`
+on top of it: the fonts, the images and the `system-info.json` of that player
+come from the first, the language files, which both players share, from the
+second.
 
 Without the language files the interface draws raw tags instead of words, and says so on the first line of the log. Without `streaming-keys.bin` everything works except Tidal, Qobuz, Podcast Index, and Last.fm. The simulator also reads a plain `streaming-keys.ini` in the same folder.
 
@@ -297,13 +299,15 @@ An overlay mirrors the rootfs from its root, so a file goes to the path it has
 inside the folder. That is how the resource tree gets installed:
 
 ```
+assets/common/usr/resource/sonix/
+└── language/                        the .ini files, one per language, shared by both players
+
 assets/R3PII/                           (and assets/R1/, the same shape)
 ├── etc/
 │   └── boot-logo/                   the default boot logo at the panel's size, one per theme and accent colour
 └── usr/
     └── resource/
         └── sonix/
-            ├── language/            the 12 .ini files
             ├── components/
             │   ├── streaming-keys.bin   Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
             │   ├── system-info.json     required: names the player, and the packer writes to it
@@ -322,8 +326,12 @@ After changing a language file:
 python3 sonix-player/tools/check_lang_formats.py
 ```
 
-It compares every key of every language file, in both players' folders, with
-`English.ini`, and exits 1 on a mismatch.
+It compares every key of every language file with `English.ini`, and exits 1
+on a mismatch.
+
+The language files are shared, so a string must not name something that differs
+between the players. The screen size, for one, is a `%d` the player fills in
+(`screensaver_empty_note`).
 
 No programs or libraries: Buildroot builds them all, as packages in
 sonix-tree's `buildroot/`. Some carry our changes, which live here in
