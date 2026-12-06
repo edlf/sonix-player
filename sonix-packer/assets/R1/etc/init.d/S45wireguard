@@ -1,0 +1,62 @@
+#!/bin/sh
+
+CONF=/usr/data/wireguard/wg0.conf
+ALT1=/mnt/sd_0/wireguard/wg0.conf
+ALT2=/mnt/sd_0/wg0.conf
+ALT3=/usr/data/wg0.conf
+WG_UP=/usr/bin/wg-up
+WG_DOWN=/usr/bin/wg-down
+
+# allow script override from SD/data for no-reflash updates
+if [ -x /mnt/sd_0/wg-up ]; then WG_UP=/mnt/sd_0/wg-up; elif [ -x /usr/data/wireguard/wg-up ]; then WG_UP=/usr/data/wireguard/wg-up; fi
+if [ -x /mnt/sd_0/wg-down ]; then WG_DOWN=/mnt/sd_0/wg-down; elif [ -x /usr/data/wireguard/wg-down ]; then WG_DOWN=/usr/data/wireguard/wg-down; fi
+
+copy_if_changed() {
+	src="$1"
+	dst="$2"
+	[ -f "$src" ] || return 1
+	mkdir -p "$(dirname "$dst")"
+	tmp=/tmp/wg-copy.$$.conf
+	tr -d '\r' < "$src" > "$tmp" 2>/dev/null || cp "$src" "$tmp"
+	if [ ! -f "$dst" ] || ! cmp -s "$tmp" "$dst"; then
+		cp "$tmp" "$dst"
+		chmod 600 "$dst" 2>/dev/null || true
+		echo "S45wireguard: updated $dst from $src"
+	else
+		echo "S45wireguard: SD config unchanged"
+	fi
+	rm -f "$tmp"
+	return 0
+}
+
+case "$1" in
+  start)
+    mkdir -p /usr/data/wireguard
+    # SD config is preferred when present; copy only if different
+    if [ -f "$ALT1" ]; then
+      copy_if_changed "$ALT1" "$CONF" || true
+    elif [ -f "$ALT2" ]; then
+      copy_if_changed "$ALT2" "$CONF" || true
+    elif [ ! -f "$CONF" ] && [ -f "$ALT3" ]; then
+      copy_if_changed "$ALT3" "$CONF" || true
+    fi
+    if [ -f "$CONF" ]; then
+      "$WG_UP" "$CONF" || true
+    else
+      echo "S45wireguard: no $CONF, skipping (no autostart)"
+    fi
+    ;;
+  stop)
+    "$WG_DOWN" || true
+    ;;
+  restart|reload)
+    $0 stop
+    $0 start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+
+exit 0

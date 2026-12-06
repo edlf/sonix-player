@@ -1,0 +1,16 @@
+# Copy to /usr/data/wireguard/wg0.conf and edit.
+# Simple format: KEY=VALUE lines, blank line, then wg setconf section.
+# R1/R3 is a WireGuard peer; the hub is your always-on WireGuard server.
+ADDRESS=10.7.0.2/24
+
+[Interface]
+PrivateKey = REPLACE_WITH_DEVICE_PRIVATE_KEY
+# Optional: ListenPort = 51820
+
+[Peer]
+PublicKey = REPLACE_WITH_HUB_PUBLIC_KEY
+# Hub public endpoint (VPS/home DDNS):
+Endpoint = hub.example.com:51820
+# Route only WG subnet by default; add LAN/Navidrome subnet as needed.
+AllowedIPs = 10.7.0.0/24
+PersistentKeepalive = 25

@@ -11,6 +11,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/wireless/wifitransfer.h"
+#include "src/gui/wireless/wgsettings.h"
 
 lv_obj_t *wireless_screen;
 
@@ -22,12 +23,13 @@ void wireless_init(gui_config_t *cfg) {
 		{"transfer", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
 		{"sonixlink", &icon_menu_sonixlink, &sonixlink_screen, NULL},
 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
+		{"WireGuard", &icon_menu_wireguard, &wgsettings_screen, NULL},
 	};
 
 	// Two columns and three rows' worth of tile, like the Music section, so a
-	// tile here is exactly the size of a tile there. Six entries fill the grid
-	// exactly.
-	gridpage_build(wireless_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
+	// tile here is exactly the size of a tile there. The extra row is scrollable.
+	lv_obj_t *grid = gridpage_build(wireless_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
+	gridpage_set_scrolling(grid);
 
 	settingsrow_title(wireless_screen, cfg, "wireless");
 }

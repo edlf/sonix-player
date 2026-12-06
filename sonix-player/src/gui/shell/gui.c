@@ -84,6 +84,7 @@
 #include "src/gui/shell/volume_overlay.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/wireless/wifitransfer.h"
+#include "src/gui/wireless/wgsettings.h"
 #include "src/gui/wireless/wireless.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/device/system.h"
@@ -624,6 +625,7 @@ void gui_init(gui_config_t *cfg) {
 	airplay_screen = lv_obj_create(NULL);
 	dlna_screen = lv_obj_create(NULL);
 	sonixlink_screen = lv_obj_create(NULL);
+	wgsettings_screen = lv_obj_create(NULL);
 	morepage_screen = lv_obj_create(NULL);
 	filespage_screen = lv_obj_create(NULL);
 	textview_screen = lv_obj_create(NULL);
@@ -667,6 +669,7 @@ void gui_init(gui_config_t *cfg) {
 	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
 	btsettings_init(cfg);
 	wireless_init(cfg);
+	wgsettings_init(cfg);
 
 	// streaming section: three services that are not implemented yet, so the
 	// page exists and is walkable but its tiles say so when tapped.
