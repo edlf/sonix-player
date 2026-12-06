@@ -663,9 +663,9 @@ static bool fat_volume_dirty(const unsigned char *boot) {
 	return (boot[state] & 0x01) != 0;
 }
 
-// What repairs a card left dirty. `opt` answers every question, since nobody
-// is there to, and the alternative is a card the player cannot keep its
-// databases on.
+// What repairs a card left dirty, once the user has agreed to it (see
+// storage_set_repair_prompt()). `opt` answers every question fsck would ask,
+// since the user has already answered the one that matters.
 typedef struct {
 	const char *name;          // for the log
 	const char *helpers[2];    // where the fsck may be
@@ -699,22 +699,103 @@ static const card_fsck_t *card_dirty(const char *device) {
 }
 
 static storage_check_cb_t check_cb;
+static storage_repair_prompt_cb_t repair_prompt;
+static void (*repair_cancel)(void);
 
 void storage_set_check_callback(storage_check_cb_t cb) { check_cb = cb; }
+void storage_set_repair_prompt(storage_repair_prompt_cb_t ask, void (*cancel)(void)) {
+	repair_prompt = ask;
+	repair_cancel = cancel;
+}
 
-static void check_dirty_card(const char *device) {
+// False while the card in the slot was left dirty and the repair was refused
+// (or not allowed): it is mounted read-only and its library and audiobook
+// databases stay closed. Set by every mount_sd().
+static bool card_databases_enabled = true;
+
+bool storage_card_databases_enabled(void) { return card_databases_enabled; }
+
+// fsck at work, and the end of it for whoever waits: see storage_wait_for_repair().
+static pthread_mutex_t repair_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t repair_done = PTHREAD_COND_INITIALIZER;
+static bool repair_running;
+
+static void set_repair_running(bool running) {
+	pthread_mutex_lock(&repair_lock);
+	repair_running = running;
+	if (!running) {
+		pthread_cond_broadcast(&repair_done);
+	}
+	pthread_mutex_unlock(&repair_lock);
+}
+
+bool storage_repair_running(void) {
+	pthread_mutex_lock(&repair_lock);
+	bool running = repair_running;
+	pthread_mutex_unlock(&repair_lock);
+	return running;
+}
+
+void storage_wait_for_repair(void) {
+	pthread_mutex_lock(&repair_lock);
+	if (repair_running) {
+		printf("storage: waiting for the card repair to finish\n");
+		fflush(stdout);
+	}
+	while (repair_running) {
+		pthread_cond_wait(&repair_done, &repair_lock);
+	}
+	pthread_mutex_unlock(&repair_lock);
+}
+
+// Below this, on the battery alone, a repair is not started: fsck can take
+// minutes, and the player dying halfway through one leaves the card worse
+// than it found it.
+#define REPAIR_MIN_BATTERY_PERCENT 20
+
+// True when the battery is known to be under REPAIR_MIN_BATTERY_PERCENT and
+// no cable is in. A level that cannot be read does not stop a repair.
+static bool repair_battery_too_low(void) {
+	if (usb_vbus_present()) {
+		return false;
+	}
+	sync_battery_from_sysfs();
+	const char *level = read_battery_percent();
+	if (!level || level[0] < '0' || level[0] > '9') {
+		return false;
+	}
+	int percent = atoi(level);
+	printf("storage: battery at %d%%, no cable\n", percent);
+	return percent < REPAIR_MIN_BATTERY_PERCENT;
+}
+
+// A card left dirty, repaired if the user agrees and the battery allows.
+// False when it was not repaired: the caller mounts it read-only then.
+static bool check_dirty_card(const char *device) {
 	const card_fsck_t *fsck = card_dirty(device);
 	if (!fsck) {
-		return;
+		return true;
 	}
 	for (size_t i = 0; i < sizeof(fsck->helpers) / sizeof(fsck->helpers[0]); i++) {
 		const char *helper = fsck->helpers[i];
 		if (access(helper, X_OK) != 0) {
 			continue;
 		}
+		if (repair_battery_too_low()) {
+			fprintf(stderr, "storage: %s was not unmounted cleanly; the battery is too low to repair it\n", device);
+			if (repair_prompt) {
+				repair_prompt(STORAGE_REPAIR_LOW_BATTERY);
+			}
+			return false;
+		}
+		if (repair_prompt && !repair_prompt(STORAGE_REPAIR_ASK)) {
+			fprintf(stderr, "storage: %s was not unmounted cleanly; the repair was declined\n", device);
+			return false;
+		}
 		printf("storage: %s was not unmounted cleanly; checking it with %s\n", device, helper);
 		fflush(stdout);
 		const char *const argv[] = {helper, fsck->opt, device, NULL};
+		set_repair_running(true);
 		if (check_cb) {
 			check_cb(true);
 		}
@@ -722,6 +803,7 @@ static void check_dirty_card(const char *device) {
 		if (check_cb) {
 			check_cb(false);
 		}
+		set_repair_running(false);
 		if (fsck->fat) {
 			// fsck.fat: 0 nothing changed, 1 repaired -- clearing the dirty
 			// bit is a change, so a dirty card nearly always gets 1 -- or
@@ -741,10 +823,15 @@ static void check_dirty_card(const char *device) {
 				fprintf(stderr, "storage: checking %s ended with status %d; mounting it as it is\n", device, status);
 			}
 		}
-		return;
+		return true;
 	}
 	fprintf(stderr, "storage: %s was not unmounted cleanly and there is no %s to check it\n", device, fsck->name);
+	return true;
 }
+
+// Read-only for a card whose repair was refused, until the next mount_sd():
+// usb.c's remount after a computer had the card keeps it so.
+static bool mount_read_only;
 
 // Mounts the card with the mount(2) syscall, and ntfs-3g for NTFS. The
 // syscall reaches only filesystems built into the kernel, which on these
@@ -762,14 +849,16 @@ int storage_mount_device(const char *device, const char *mount_point) {
 	// outlives the kernel it was written for.
 	static const char *const fs_types[] = {"exfat", "vfat", "ext4", "ext3", "ext2", "ntfs3", "ntfs"};
 	const size_t kernel_ntfs = sizeof(fs_types) / sizeof(fs_types[0]) - 1;
+	unsigned long flags = MS_NOATIME | (mount_read_only ? MS_RDONLY : 0);
 
 	for (size_t i = 0; i < sizeof(fs_types) / sizeof(fs_types[0]); i++) {
-		if (i == kernel_ntfs && mount_ntfs_rw(device, mount_point) == 0) {
+		if (i == kernel_ntfs && !mount_read_only && mount_ntfs_rw(device, mount_point) == 0) {
 			return 0;
 		}
 
-		if (mount(device, mount_point, fs_types[i], MS_NOATIME, NULL) == 0) {
-			printf("storage: mounted %s on %s as %s\n", device, mount_point, fs_types[i]);
+		if (mount(device, mount_point, fs_types[i], flags, NULL) == 0) {
+			printf("storage: mounted %s on %s as %s%s\n", device, mount_point, fs_types[i],
+				   mount_read_only ? ", read-only" : "");
 			return 0;
 		}
 
@@ -855,7 +944,9 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 
 	mkdir(mount_point, 0755); // in case the mount point doesn't exist
 
-	check_dirty_card(device);
+	bool repaired = check_dirty_card(device);
+	mount_read_only = !repaired;
+	card_databases_enabled = repaired;
 
 	printf("storage: mounting %s on %s\n", device, mount_point);
 
@@ -963,21 +1054,26 @@ static void card_databases_attach(const char *root) {
 	}
 	card_attached = true;
 
-	// PATH_MAX, because the card root comes from a mount point and a mount point
-	// can be as long as any path.
-	char path[PATH_MAX];
-	// The root is bounded by what fits alongside the file name, so a root too
-	// long to hold both is rejected rather than silently cut in half and opened
-	// somewhere else.
-	const int room = (int)sizeof(path) - 32;
-	snprintf(path, sizeof(path), "%.*s/.local/library.db", room, root);
-	library_open(path);
-	snprintf(path, sizeof(path), "%.*s/.local/audiobooks.db", room, root);
-	audiobookdb_open(path);
+	// Not on a card whose repair was refused: see storage_card_databases_enabled().
+	if (card_databases_enabled) {
+		// PATH_MAX, because the card root comes from a mount point and a mount
+		// point can be as long as any path.
+		char path[PATH_MAX];
+		// The root is bounded by what fits alongside the file name, so a root
+		// too long to hold both is rejected rather than silently cut in half
+		// and opened somewhere else.
+		const int room = (int)sizeof(path) - 32;
+		snprintf(path, sizeof(path), "%.*s/.local/library.db", room, root);
+		library_open(path);
+		snprintf(path, sizeof(path), "%.*s/.local/audiobooks.db", room, root);
+		audiobookdb_open(path);
 
-	// The card may have been written somewhere else while it was out: looked
-	// over in the background, as soon as the index is open.
-	library_card_returned(root);
+		// The card may have been written somewhere else while it was out:
+		// looked over in the background, as soon as the index is open.
+		library_card_returned(root);
+	} else {
+		printf("storage: the card was not repaired; its databases stay closed\n");
+	}
 
 	// Everything else that keeps a path on the card. These only cache a
 	// directory and open files on demand, but the directory is derived once, so
@@ -1173,6 +1269,10 @@ void storage_release_for_shutdown(void) {
 		return;
 	}
 
+	// A card thread asking about a repair holds the lock until it is answered.
+	if (repair_cancel) {
+		repair_cancel();
+	}
 	pthread_mutex_lock(&card_lock);
 	bool already = card_released;
 	card_released = true;

@@ -1029,6 +1029,11 @@ static void rtc_alarm_arm(void) {
 }
 
 void power_shutdown(void) {
+	// Never in the middle of a card repair: fsck stopped halfway leaves the
+	// card worse than it found it. The power menu does not open meanwhile, so
+	// this is for the automatic shutdowns (idle, empty battery).
+	storage_wait_for_repair();
+
 	// Where the music had got to, before anything else stops. The player's own
 	// poll writes this only every ten seconds while playing and on a change of
 	// state, so without this flush a power-off loses up to ten seconds -- and a

@@ -20,6 +20,7 @@
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/cardrepair.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/settings.h"
@@ -264,6 +265,16 @@ static void card_check_notify(bool checking) {
 	lv_label_set_text(note, tr("sd_card_repairing_note"));
 
 	lv_refr_now(NULL);
+}
+
+// Whether to repair a card left dirty: see storage_set_repair_prompt(). Asked
+// the way the check is shown: drawn and answered here at boot, through the
+// interface from a card thread.
+static bool card_repair_prompt(storage_repair_question_t question) {
+	if (pthread_equal(pthread_self(), main_thread)) {
+		return cardrepair_ask_here(question);
+	}
+	return cardrepair_ask_posted(question);
 }
 
 static void post_gui_popup(const char *message, void *user_data) {
@@ -589,6 +600,7 @@ int main(void) {
 
 	main_thread = pthread_self();
 	storage_set_check_callback(card_check_notify);
+	storage_set_repair_prompt(card_repair_prompt, cardrepair_cancel);
 	system_start_services(&system_cfg, post_gui_popup, NULL);
 
 #ifndef HOST_BUILD
@@ -682,7 +694,14 @@ int main(void) {
 
 		char db_path[600];
 		snprintf(db_path, sizeof(db_path), "%s/.local/library.db", db_root);
-		library_open(db_path);
+		// Not for a card whose repair was refused: its file system may be
+		// damaged, so the index is left closed until it is repaired.
+		bool databases = storage_card_databases_enabled();
+		if (databases) {
+			library_open(db_path);
+		} else {
+			fprintf(stderr, "main: the card was not repaired, so the library and audiobook databases stay closed\n");
+		}
 		// The same file the app downloads: one index, served as it is.
 		sonixlink_set_db_path(db_path);
 
@@ -694,7 +713,9 @@ int main(void) {
 
 		// The audiobook index lives beside it, in its own file.
 		snprintf(db_path, sizeof(db_path), "%s/.local/audiobooks.db", db_root);
-		audiobookdb_open(db_path);
+		if (databases) {
+			audiobookdb_open(db_path);
+		}
 
 		// And the radio's own: the starred stations and the last few played.
 		radio_store_open(db_root);
