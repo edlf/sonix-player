@@ -19,6 +19,12 @@ void chargecap_set(bool cap);
 // True while the R1's charger is held off at the target.
 bool chargecap_held(void);
 
+// True while the charger reports the charge done or held at its target: the
+// R1's AXP2101 (axp_battery: charge_held, or the status "Full"), the R3 Pro
+// II's MP2731 (mp2731-charger's status "Full"). With the cap on, that is where
+// a capped charge ends (chargescale.h).
+bool chargecap_reached(void);
+
 // Charging on a player whose AXP2101 PMIC is also its charger: the R1, which
 // has no MP2731. The percentage limit in power.c needs the MP2731's node, so on
 // this player the current limit is a switch instead: the slow charging flag in
