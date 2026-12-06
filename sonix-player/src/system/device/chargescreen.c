@@ -689,6 +689,7 @@ bool chargescreen_mark(int mark) { return axpcharge_reg_write(AXP_REG_MARK, (uin
 // The charge limit the settings ask for, as powersettings_apply() sets it once
 // the interface is up: the drivers start every boot without it.
 static void apply_charge_limit(void) {
+	chargecap_set(config_get_bool("power", "charge_limit_80", false));
 	if (axpcharge_applies()) {
 		axpcharge_set(config_get_bool("power", "charge_limit_80", false), config_get_bool("power", "charge_500ma", false));
 	} else {

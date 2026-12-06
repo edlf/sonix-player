@@ -3,9 +3,11 @@
 # The boot logo.
 #
 # Which picture to show is read from raw NAND, 13 bytes at 0x20000 of
-# /dev/mtd5, written by the player (src/system/device/bootlogo.c):
+# /dev/mtd5, written by the player (src/system/device/otamarker.c):
 #
 #     theme:T,aA,cC
+#
+# (followed by ",lL,sS", the charging flags charger_setup.sh reads)
 #
 # T is 1 for the light theme and 2 for the dark one, A the accent colour (0-5,
 # in the order of ACCENT_COLORS in theme.c) and C is 1 when the user has chosen

@@ -100,9 +100,11 @@ void powersettings_apply(void) {
 			config_save();
 		}
 		power_set_charge_limit(100);
+		chargecap_set(config_get_bool("power", "charge_limit_80", false));
 		axpcharge_set(config_get_bool("power", "charge_limit_80", false),
 					  config_get_bool("power", "charge_500ma", false));
 	} else {
+		chargecap_set(config_get_bool("power", "charge_limit_80", false));
 		power_set_charge_limit(CHARGE_LIMIT_MIN + (charge_index() * CHARGE_LIMIT_STEP));
 	}
 
@@ -128,6 +130,8 @@ static void refresh_labels(void) {
 	}
 	if (axp_limit_switch) {
 		set_checked(axp_limit_switch, config_get_bool("power", "charge_limit_80", false));
+	}
+	if (axp_current_switch) {
 		set_checked(axp_current_switch, config_get_bool("power", "charge_500ma", false));
 	}
 	lv_label_set_text(auto_off_value, tr(AUTO_OFF[auto_off_index()].label));
@@ -274,18 +278,19 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(standby_note, &font_ui_22, 0);
 	lv_label_set_text(standby_note, tr("power_standby_mem_note"));
 
-	// The R1 charges through its PMIC, which takes a lower target voltage and a
-	// lower current rather than a percentage: two switches there, the slider
-	// everywhere else.
+	// The 4.20 V cap.
+	settingsrow_toggle(container, "power_charge_limit_80", &axp_limit_switch, axp_limit_toggled_cb);
+	lv_obj_t *limit_note = lv_label_create(container);
+	lv_label_set_long_mode(limit_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(limit_note, lv_pct(100));
+	lv_obj_add_style(limit_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(limit_note, &font_ui_22, 0);
+	lv_label_set_text(limit_note, tr("power_charge_limit_80_note"));
+
+	// The R1 charges through its PMIC, which takes a lower current rather than
+	// a percentage: a switch there, the slider everywhere else.
 	bool pmic = axpcharge_applies();
 	if (pmic) {
-		settingsrow_toggle(container, "power_charge_limit_80", &axp_limit_switch, axp_limit_toggled_cb);
-		lv_obj_t *limit_note = lv_label_create(container);
-		lv_label_set_long_mode(limit_note, LV_LABEL_LONG_WRAP);
-		lv_obj_set_width(limit_note, lv_pct(100));
-		lv_obj_add_style(limit_note, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(limit_note, &font_ui_22, 0);
-		lv_label_set_text(limit_note, tr("power_charge_limit_80_note"));
 		settingsrow_toggle(container, "power_charge_500ma", &axp_current_switch, axp_current_toggled_cb);
 	} else {
 		settingsrow_slider(container, "power_charge_limit", CHARGE_LIMIT_COUNT, &charge_value, &charge_slider,
