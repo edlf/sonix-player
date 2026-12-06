@@ -8,6 +8,7 @@
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/axpcharge.h"
+#include "src/system/device/chargescale.h"
 #include "src/system/device/led.h"
 #include "src/system/device/power.h"
 #include "src/system/device/system.h"
@@ -52,6 +53,7 @@ static lv_obj_t *key_lock_switch;
 static lv_obj_t *standby_switch, *standby_value, *standby_slider, *standby_card;
 static lv_obj_t *charge_note;
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
+static lv_obj_t *limit_scale_switch, *limit_scale_card;  // the capped level shown as 100 %
 
 // --- reading the saved values ---
 
@@ -100,6 +102,8 @@ static void set_checked(lv_obj_t *sw, bool on) {
 }
 
 void powersettings_apply(void) {
+	chargescale_set(config_get_bool("power", "charge_limit_80", false),
+					config_get_bool("power", "charge_limit_80_scale", false));
 	if (axpcharge_applies()) {
 		// The R1 has no percentage slider: a percentage limit saved on it
 		// becomes the 80 % switch.
@@ -142,6 +146,17 @@ static void refresh_labels(void) {
 	}
 	if (axp_current_switch) {
 		set_checked(axp_current_switch, config_get_bool("power", "charge_500ma", false));
+	}
+	// Scaling to 100 % means something only with the cap on: greyed out without.
+	if (limit_scale_switch) {
+		set_checked(limit_scale_switch, config_get_bool("power", "charge_limit_80_scale", false));
+		if (config_get_bool("power", "charge_limit_80", false)) {
+			lv_obj_remove_state(limit_scale_switch, LV_STATE_DISABLED);
+			lv_obj_set_style_opa(limit_scale_card, LV_OPA_COVER, 0);
+		} else {
+			lv_obj_add_state(limit_scale_switch, LV_STATE_DISABLED);
+			lv_obj_set_style_opa(limit_scale_card, LV_OPA_40, 0);
+		}
 	}
 	lv_label_set_text(auto_off_value, tr(AUTO_OFF[auto_off_index()].label));
 
@@ -206,6 +221,14 @@ static void charge_changed_cb(lv_event_t *e) {
 static void axp_limit_toggled_cb(lv_event_t *e) {
 	(void)e;
 	config_set_bool("power", "charge_limit_80", lv_obj_has_state(axp_limit_switch, LV_STATE_CHECKED));
+	config_save();
+	powersettings_apply();
+	refresh_labels();
+}
+
+static void limit_scale_toggled_cb(lv_event_t *e) {
+	(void)e;
+	config_set_bool("power", "charge_limit_80_scale", lv_obj_has_state(limit_scale_switch, LV_STATE_CHECKED));
 	config_save();
 	powersettings_apply();
 	refresh_labels();
@@ -307,6 +330,8 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_add_style(limit_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(limit_note, &font_ui_22, 0);
 	lv_label_set_text(limit_note, tr("power_charge_limit_80_note"));
+	limit_scale_card =
+		settingsrow_toggle(container, "power_charge_limit_80_scale", &limit_scale_switch, limit_scale_toggled_cb);
 
 	// The R1 charges through its PMIC, which takes a lower current rather than
 	// a percentage: a switch there, the slider everywhere else.

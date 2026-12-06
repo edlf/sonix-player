@@ -34,6 +34,7 @@ bool chargescreen_mark(int mark) {
 #include "src/system/core/config.h"
 #include "src/system/core/respath.h"
 #include "src/system/device/axpcharge.h"
+#include "src/system/device/chargescale.h"
 #include "src/system/device/bootlogo.h"
 #include "src/system/device/power.h"
 
@@ -157,7 +158,8 @@ static int battery_percent(int fallback) {
 	if (percent < 0) {
 		return fallback;
 	}
-	return percent > 100 ? 100 : percent;
+	// As shown everywhere else: scaled under the cap when asked to be.
+	return chargescale_display(percent > 100 ? 100 : percent);
 }
 
 static bool vbus_good(bool *known) {
@@ -690,6 +692,8 @@ bool chargescreen_mark(int mark) { return axpcharge_reg_write(AXP_REG_MARK, (uin
 // the interface is up: the drivers start every boot without it.
 static void apply_charge_limit(void) {
 	chargecap_set(config_get_bool("power", "charge_limit_80", false));
+	chargescale_set(config_get_bool("power", "charge_limit_80", false),
+					config_get_bool("power", "charge_limit_80_scale", false));
 	if (axpcharge_applies()) {
 		axpcharge_set(config_get_bool("power", "charge_limit_80", false), config_get_bool("power", "charge_500ma", false));
 	} else {

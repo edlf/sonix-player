@@ -8,6 +8,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/decode/growfile.h"
 #include "src/system/device/system.h"
+#include "src/system/device/chargescale.h"
 #include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
 #include "src/system/playback/audiobook.h"
@@ -284,6 +285,9 @@ void device_state_get(device_state_t *out) {
 	char *battery = read_battery_percent();
 	strncpy(out->battery_percent, battery ? battery : "!!", sizeof(out->battery_percent) - 1);
 	out->battery_percent[sizeof(out->battery_percent) - 1] = '\0';
+	// The level as shown (the status bar, the app): scaled under the cap when
+	// asked to be.
+	chargescale_display_text(out->battery_percent, sizeof(out->battery_percent));
 	out->battery_charging = read_battery_charging();
 
 	out->volume = get_volume_percent();

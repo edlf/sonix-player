@@ -11,6 +11,7 @@
 #include "src/system/audio/waveform.h"
 #include "src/system/device/ota.h"
 #include "src/system/device/system.h"
+#include "src/system/device/chargescale.h"
 
 #include <dirent.h>
 #include <sys/reboot.h>
@@ -1842,6 +1843,7 @@ static void power_timer_cb(lv_timer_t *timer) {
 	//     percentage, or the PMIC by its own two switches on the R1
 	apply_charge_limit();
 	axpcharge_tick();
+	chargescale_tick(); // where a capped charge ends, for the level shown
 
 }
 

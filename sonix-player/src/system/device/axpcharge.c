@@ -26,6 +26,7 @@ bool axpcharge_applies(void) {
 // The simulator has no PMIC: the switches are shown and saved, nothing more.
 void chargecap_set(bool cap) { (void)cap; }
 bool chargecap_held(void) { return false; }
+bool chargecap_reached(void) { return false; }
 void axpcharge_set(bool limit_voltage, bool limit_current) {
 	(void)limit_voltage;
 	(void)limit_current;
@@ -66,6 +67,27 @@ static long read_long(const char *supply, const char *file) {
 void chargecap_set(bool cap) { otamarker_set_charge_cap(cap); }
 
 bool chargecap_held(void) { return read_long("axp_battery", "charge_held") == 1; }
+
+// A power supply's status reads "Full".
+static bool supply_full(const char *supply) {
+	char path[128], s[16] = "";
+	snprintf(path, sizeof(path), PSY_DIR "%s/status", supply);
+	FILE *f = fopen(path, "r");
+	if (f) {
+		if (!fgets(s, sizeof(s), f)) {
+			s[0] = '\0';
+		}
+		fclose(f);
+	}
+	return strncmp(s, "Full", 4) == 0;
+}
+
+bool chargecap_reached(void) {
+	if (axpcharge_applies()) {
+		return chargecap_held() || supply_full("axp_battery");
+	}
+	return supply_full("mp2731-charger");
+}
 
 #include <fcntl.h>
 #include <linux/i2c-dev.h>
@@ -120,20 +142,7 @@ static bool xfer(uint8_t reg, uint8_t *value, bool write) {
 static bool axp_read(uint8_t reg, uint8_t *value) { return xfer(reg, value, false); }
 static bool axp_write(uint8_t reg, uint8_t value) { return xfer(reg, &value, true); }
 
-// The battery's status reads "Full".
-static bool battery_full(void) {
-	char s[16] = "";
-	FILE *f = fopen(PSY_DIR "axp_battery/status", "r");
-	if (f) {
-		if (!fgets(s, sizeof(s), f)) {
-			s[0] = '\0';
-		}
-		fclose(f);
-	}
-	return strncmp(s, "Full", 4) == 0;
-}
-
-static void update_holding(void) { holding = chargecap_held() || (want_voltage && battery_full()); }
+static void update_holding(void) { holding = chargecap_held() || (want_voltage && supply_full("axp_battery")); }
 
 // Only the flag, as for the cap: charger_setup.sh sets the charge current
 // (usb/constant_charge_current_max) from it.
