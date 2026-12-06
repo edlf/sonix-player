@@ -93,13 +93,27 @@ static bool url_parse(const char *url, url_t *out) {
 		p = at + 1;
 	}
 
-	const char *colon = memchr(p, ':', (size_t)(hostend - p));
-	size_t host_len = (size_t)((colon ? colon : hostend) - p);
-	if (host_len == 0 || host_len >= sizeof(out->host)) {
-		return false;
+	const char *colon = NULL;
+	size_t host_len = 0;
+	if (p < hostend && *p == '[') {
+		const char *rb = memchr(p, ']', (size_t)(hostend - p));
+		if (!rb) return false;
+		host_len = (size_t)(rb - (p + 1));
+		if (host_len == 0 || host_len >= sizeof(out->host)) return false;
+		memcpy(out->host, p + 1, host_len);
+		out->host[host_len] = '\0';
+		if (rb + 1 < hostend && rb[1] == ':') {
+			colon = rb + 1;
+		}
+	} else {
+		colon = memchr(p, ':', (size_t)(hostend - p));
+		host_len = (size_t)((colon ? colon : hostend) - p);
+		if (host_len == 0 || host_len >= sizeof(out->host)) {
+			return false;
+		}
+		memcpy(out->host, p, host_len);
+		out->host[host_len] = '\0';
 	}
-	memcpy(out->host, p, host_len);
-	out->host[host_len] = '\0';
 
 	if (colon) {
 		out->port = atoi(colon + 1);
@@ -608,10 +622,13 @@ static void read_chunked(source_t *src, body_t *b) {
 // it is not listening.
 static void host_header_value(const url_t *u, char *out, size_t size) {
 	bool standard = (u->secure && u->port == 443) || (!u->secure && u->port == 80);
+	bool ipv6 = strchr(u->host, ':') != NULL;
 	if (standard) {
-		snprintf(out, size, "%s", u->host);
+		if (ipv6) snprintf(out, size, "[%s]", u->host);
+		else snprintf(out, size, "%s", u->host);
 	} else {
-		snprintf(out, size, "%s:%d", u->host, u->port);
+		if (ipv6) snprintf(out, size, "[%s]:%d", u->host, u->port);
+		else snprintf(out, size, "%s:%d", u->host, u->port);
 	}
 }
 
@@ -847,7 +864,10 @@ bool http_request(const char *url, const http_req_t *req, char **out, size_t *ou
 		// answer port 80 with nothing but a redirect to their https self.
 		if (location[0] == '/') {
 			char base[512];
-			snprintf(base, sizeof(base), "%s://%s:%d", u.secure ? "https" : "http", u.host, u.port);
+			if (strchr(u.host, ':'))
+				snprintf(base, sizeof(base), "%s://[%s]:%d", u.secure ? "https" : "http", u.host, u.port);
+			else
+				snprintf(base, sizeof(base), "%s://%s:%d", u.secure ? "https" : "http", u.host, u.port);
 			snprintf(current, sizeof(current), "%s%s", base, location);
 		} else {
 			snprintf(current, sizeof(current), "%s", location);
@@ -976,7 +996,10 @@ bool http_stream_open(http_stream_t *st, const char *url, int timeout_secs) {
 				return false;
 			}
 			char base[512];
-			snprintf(base, sizeof(base), "%s://%s:%d", u.secure ? "https" : "http", u.host, u.port);
+			if (strchr(u.host, ':'))
+				snprintf(base, sizeof(base), "%s://[%s]:%d", u.secure ? "https" : "http", u.host, u.port);
+			else
+				snprintf(base, sizeof(base), "%s://%s:%d", u.secure ? "https" : "http", u.host, u.port);
 			snprintf(current, sizeof(current), "%s%s", base, location);
 		} else {
 			snprintf(current, sizeof(current), "%s", location);
