@@ -1,5 +1,0 @@
-#!/bin/sh
-IFACE="${WG_IFACE:-wg0}"
-ip link set down dev "$IFACE" 2>/dev/null || true
-ip link del dev "$IFACE" 2>/dev/null || true
-echo "wg-down: $IFACE down"

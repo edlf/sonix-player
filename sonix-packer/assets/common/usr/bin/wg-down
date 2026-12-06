@@ -1,0 +1,14 @@
+#!/bin/sh
+IFACE="${WG_IFACE:-wg0}"
+EP_ROUTES=/tmp/wg-endpoint-routes.$IFACE
+ip link set down dev "$IFACE" 2>/dev/null || true
+ip link del dev "$IFACE" 2>/dev/null || true
+# endpoint host routes added by wg-up live on the underlay, not on $IFACE
+if [ -f "$EP_ROUTES" ]; then
+	while read -r fam host; do
+		[ "$fam" = "-6" ] || { host="$fam"; fam=""; }
+		ip $fam route del "$host" 2>/dev/null || true
+	done < "$EP_ROUTES"
+	rm -f "$EP_ROUTES"
+fi
+echo "wg-down: $IFACE down"

@@ -264,6 +264,7 @@ sonix-packer/
 ├── sonix_logo               the same
 ├── kernel/                  xImage-<model>: the 6.6 kernel
 └── assets/
+    ├── common/              the overlay both models get: the scripts and their configuration
     ├── R3PII/               the overlay for the R3 Pro II
     └── R1/                  the overlay for the R1
 ```
@@ -278,7 +279,20 @@ scripts the player runs are the root fs's own (sonix-tree's
 `buildroot/board/hiby/rootfs-overlay`) and the assets'. It builds one image
 for each stock firmware it finds.
 
-Each model has a complete overlay of its own and nothing is shared.
+`assets/common/` is copied in first and the model's own folder on top of it,
+so a file a model needs to differ goes in that model's folder and wins over
+the common one. The scripts and their configuration are shared:
+
+```
+assets/common/
+├── etc/
+│   ├── init.d/                      the changed start scripts: boot logo, zram, the user data partition, WireGuard
+│   ├── dbus-1/                      sonix-player.conf, the D-Bus policy that lets the player talk to the Bluetooth stack
+│   ├── ssl/                         cert.pem, the certificate list for HTTPS
+│   └── wireguard/                   wg0.conf.example
+└── usr/
+    └── bin/                         wlbt-wifi, the launcher script, the Wi-Fi, AirPlay and WireGuard (wg-up, wg-down) scripts
+```
 
 An overlay mirrors the rootfs from its root, so a file goes to the path it has
 inside the folder. That is how the resource tree gets installed:
@@ -286,12 +300,8 @@ inside the folder. That is how the resource tree gets installed:
 ```
 assets/R3PII/                           (and assets/R1/, the same shape)
 ├── etc/
-│   ├── boot-logo/                   the default boot logo at the panel's size, one per theme and accent colour
-│   ├── init.d/                      the changed start scripts: boot logo, zram, the user data partition, Wi-Fi, Bluetooth
-│   ├── dbus-1/                      sonix-player.conf, the D-Bus policy that lets the player talk to the Bluetooth stack
-│   └── ssl/                         cert.pem, the certificate list for HTTPS
+│   └── boot-logo/                   the default boot logo at the panel's size, one per theme and accent colour
 └── usr/
-    ├── bin/                         wlbt-wifi, the launcher script and the Wi-Fi and AirPlay scripts
     └── resource/
         └── sonix/
             ├── language/            the 12 .ini files
@@ -402,7 +412,7 @@ It runs through without asking anything, once for each model:
 3. installs `usr/bin/sonix_player` and checks that the root fs's
    `etc/init.d/S92_03_start_music_player` starts `usr/bin/sonix_player.sh`
    (which the assets bring)
-4. copies `assets/<model>/` over the rootfs, installs `usr/bin/sonix_launch`
+4. copies `assets/common/`, then `assets/<model>/`, over the rootfs, installs `usr/bin/sonix_launch`
    and checks that the launcher script execs it
 5. checks the `device-name` in `system-info.json` and writes the build stamp
    into it

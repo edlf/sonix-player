@@ -71,11 +71,12 @@ awk 'BEGIN{IGNORECASE=1}
   { print }
 ' "$CONF" > "$TMP"
 
-ip link show "$IFACE" >/dev/null 2>&1 || ip link add dev "$IFACE" type wireguard >> "$LOG" 2>&1 || {
+# recreate interface for clean routes/state
+ip link del dev "$IFACE" >/dev/null 2>&1 || true
+ip link add dev "$IFACE" type wireguard >> "$LOG" 2>&1 || {
 	echo "ip link add failed (no wireguard support?)" >> "$LOG"
 	rm -f "$TMP"; exit 1
 }
-ip address flush dev "$IFACE" >> "$LOG" 2>&1 || true
 ip address add "$ADDR" dev "$IFACE" >> "$LOG" 2>&1 || {
 	echo "ip addr add failed ($ADDR)" >> "$LOG"
 	rm -f "$TMP"; exit 1
@@ -89,6 +90,63 @@ ip link set up dev "$IFACE" >> "$LOG" 2>&1 || {
 	echo "ip link up failed" >> "$LOG"
 	exit 1
 }
+
+# Add routes for AllowedIPs (wg setconf does not install routes).
+# Use wg show as source of truth for what was actually loaded.
+# The kernel has no policy routing (ip rule is unsupported), so a default
+# AllowedIPs is installed as two /1 halves (more specific than the real
+# default route), with a host route keeping each endpoint on its current path.
+EP_ROUTES=/tmp/wg-endpoint-routes.$IFACE
+rm -f "$EP_ROUTES"
+
+add_route() {
+	fam="$1"; dst="$2"
+	ip $fam route replace "$dst" dev "$IFACE" >> "$LOG" 2>&1 ||
+		ip $fam route add "$dst" dev "$IFACE" >> "$LOG" 2>&1 ||
+		echo "route $dst failed" >> "$LOG"
+}
+
+# Pin peer endpoints to the route they use now, before the /1 routes take over.
+pin_endpoints() {
+	wg show "$IFACE" endpoints 2>>"$LOG" | while read -r _peer ep; do
+		case "$ep" in
+			""|"(none)") continue ;;
+			\[*) host="${ep#\[}"; host="${host%%\]*}"; fam="-6" ;;
+			*) host="${ep%:*}"; fam="" ;;
+		esac
+		[ -n "$fam" ] && [ "$1" != "-6" ] && continue
+		[ -z "$fam" ] && [ "$1" = "-6" ] && continue
+		cur=$(ip $fam route get "$host" 2>/dev/null | head -n1)
+		via=$(echo "$cur" | sed -n 's/.* via \([^ ]*\).*/\1/p')
+		dev=$(echo "$cur" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+		if [ -z "$dev" ] || [ "$dev" = "$IFACE" ]; then
+			echo "no underlay route for endpoint $host" >> "$LOG"
+			continue
+		fi
+		if [ -n "$via" ]; then
+			ip $fam route replace "$host" via "$via" dev "$dev" >> "$LOG" 2>&1
+		else
+			ip $fam route replace "$host" dev "$dev" >> "$LOG" 2>&1
+		fi && echo "$fam $host" >> "$EP_ROUTES"
+	done
+}
+
+ROUTES=$(wg show "$IFACE" allowed-ips 2>>"$LOG" | while read -r _peer ips; do
+	printf '%s\n' $ips | tr -d ','
+done)
+case " $(echo $ROUTES) " in *" 0.0.0.0/0 "*) pin_endpoints ;; esac
+case " $(echo $ROUTES) " in *" ::/0 "*) pin_endpoints -6 ;; esac
+
+for route in $ROUTES; do
+	case "$route" in
+		""|"(none)") ;;
+		0.0.0.0/0) add_route "" 0.0.0.0/1; add_route "" 128.0.0.0/1 ;;
+		::/0) add_route -6 ::/1; add_route -6 8000::/1 ;;
+		*:*) add_route -6 "$route" ;;
+		*) add_route "" "$route" ;;
+	esac
+done
+
 echo "ok $ADDR" >> "$LOG"
 echo "wg-up: $IFACE up ($ADDR)"
 exit 0
