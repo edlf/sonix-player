@@ -1,4 +1,5 @@
 #include "bootlogo.h"
+#include "otamarker.h"
 
 #include "src/system/core/utils.h"
 #include "src/system/image/art_shrink.h"
@@ -6,7 +7,6 @@
 #include "src/system/image/jpeg_scaled.h"
 #include "src/system/image/png_scaled.h"
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,14 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// See bootlogo.h for the marker and where it is read.
-#define MTD_DEVICE "/dev/mtd5"
-#define MARKER_OFFSET "0x20000"
-#define MARKER_LENGTH 13 // "theme:T,aA,cC"
 #define ACCENT_COUNT 6
 
-#define MARKER_READ_FILE "/tmp/.bootlogo_marker"
-#define MARKER_WRITE_FILE "/tmp/.bootlogo_marker_new"
 #define CUSTOM_TMP_FILE BOOTLOGO_CUSTOM_FILE ".tmp"
 
 // What S11jpeg_display_shell shows, and with what.
@@ -39,139 +33,13 @@
 // sharp coloured edges.
 #define CUSTOM_JPEG_QUALITY 92
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static bool worker_running;
-static bool have_state; // false until the theme has said what it is
-static bool want_dark;
-static int want_accent;
-static unsigned generation; // bumped by every request, so the worker sees a new one
-
 bool bootlogo_has_custom(void) { return access(BOOTLOGO_CUSTOM_FILE, R_OK) == 0; }
-
-// The marker on the flash now, NUL-terminated in `out` (MARKER_LENGTH + 1
-// bytes). An erased page reads back as 0xFF bytes, which never match a marker.
-static bool read_marker(char *out) {
-	memset(out, 0, MARKER_LENGTH + 1);
-
-	// nanddump wants somewhere to put its bytes and will not simply hand them
-	// back.
-	char cmd[256];
-	snprintf(cmd, sizeof(cmd), "nanddump -q -s %s -l %d %s -a > %s 2>/dev/null", MARKER_OFFSET, MARKER_LENGTH,
-			 MTD_DEVICE, MARKER_READ_FILE);
-	if (system(cmd) != 0) {
-		return false;
-	}
-
-	FILE *f = fopen(MARKER_READ_FILE, "rb");
-	if (!f) {
-		return false;
-	}
-	size_t got = fread(out, 1, MARKER_LENGTH, f);
-	fclose(f);
-	remove(MARKER_READ_FILE);
-	out[got] = '\0';
-	return true;
-}
-
-// Erases the block and writes `marker` into its first page; nandwrite -p pads
-// the page with 0xFF.
-static bool write_marker(const char *marker) {
-	FILE *f = fopen(MARKER_WRITE_FILE, "wb");
-	if (!f) {
-		return false;
-	}
-	bool written = fwrite(marker, 1, strlen(marker), f) == strlen(marker);
-	if (fclose(f) != 0 || !written) {
-		remove(MARKER_WRITE_FILE);
-		return false;
-	}
-
-	char cmd[256];
-	snprintf(cmd, sizeof(cmd), "flash_erase -q %s %s 1", MTD_DEVICE, MARKER_OFFSET);
-	if (system(cmd) != 0) {
-		fprintf(stderr, "bootlogo: flash_erase failed\n");
-		remove(MARKER_WRITE_FILE);
-		return false;
-	}
-	snprintf(cmd, sizeof(cmd), "nandwrite -q -s %s -p %s %s", MARKER_OFFSET, MTD_DEVICE, MARKER_WRITE_FILE);
-	bool ok = system(cmd) == 0;
-	remove(MARKER_WRITE_FILE);
-	if (!ok) {
-		fprintf(stderr, "bootlogo: nandwrite failed\n");
-	}
-	return ok;
-}
-
-static void *worker_main(void *arg) {
-	(void)arg;
-	thread_be_background("boot logo");
-
-	for (;;) {
-		pthread_mutex_lock(&lock);
-		unsigned seen = generation;
-		bool dark = want_dark;
-		int accent = want_accent;
-		pthread_mutex_unlock(&lock);
-
-		char wanted[MARKER_LENGTH + 1];
-		snprintf(wanted, sizeof(wanted), "theme:%d,a%d,c%d", dark ? 2 : 1, accent, bootlogo_has_custom() ? 1 : 0);
-
-		char current[MARKER_LENGTH + 1];
-		if (!read_marker(current) || strcmp(current, wanted) != 0) {
-			if (write_marker(wanted)) {
-				printf("bootlogo: %s written to %s\n", wanted, MTD_DEVICE);
-			}
-		}
-
-		pthread_mutex_lock(&lock);
-		if (generation == seen) {
-			worker_running = false;
-			pthread_mutex_unlock(&lock);
-			return NULL;
-		}
-		pthread_mutex_unlock(&lock);
-	}
-}
-
-// Starts the worker, or leaves the running one to pick the request up.
-static void kick(void) {
-	if (access(MTD_DEVICE, W_OK) != 0) {
-		return;
-	}
-
-	pthread_mutex_lock(&lock);
-	if (!have_state) {
-		pthread_mutex_unlock(&lock);
-		return;
-	}
-	generation++;
-	if (worker_running) {
-		pthread_mutex_unlock(&lock);
-		return;
-	}
-	worker_running = true;
-	pthread_mutex_unlock(&lock);
-
-	pthread_t thread;
-	if (pthread_create(&thread, NULL, worker_main, NULL) != 0) {
-		pthread_mutex_lock(&lock);
-		worker_running = false;
-		pthread_mutex_unlock(&lock);
-		return;
-	}
-	pthread_detach(thread);
-}
 
 void bootlogo_follow(bool dark, int accent) {
 	if (accent < 0 || accent >= ACCENT_COUNT) {
 		accent = 0;
 	}
-	pthread_mutex_lock(&lock);
-	have_state = true;
-	want_dark = dark;
-	want_accent = accent;
-	pthread_mutex_unlock(&lock);
-	kick();
+	otamarker_set_theme(dark, accent, bootlogo_has_custom());
 }
 
 // The colour names in the theme logos' file names, in ACCENT_COLORS' order.
@@ -200,7 +68,7 @@ bool bootlogo_show_now(bool dark, int accent) {
 
 void bootlogo_clear_custom(void) {
 	if (remove(BOOTLOGO_CUSTOM_FILE) == 0) {
-		kick();
+		otamarker_set_custom_logo(false);
 	}
 }
 
@@ -370,6 +238,6 @@ bool bootlogo_make_custom(const char *image_path, int width, int height) {
 	}
 
 	printf("bootlogo: %s (%dx%d) saved as the boot logo, %zu bytes\n", image_path, sw, sh, len);
-	kick();
+	otamarker_set_custom_logo(true);
 	return true;
 }

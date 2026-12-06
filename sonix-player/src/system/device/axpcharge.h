@@ -4,37 +4,44 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// The 4.20 V charge cap, on either player. The player only keeps the flag in
+// the ota marker (otamarker.h); /module_driver/charger_setup.sh sets the
+// chargers from it, at boot and again whenever the player changes it. The
+// charge ends at the lower ceiling, around 80 %.
+// The R1's AXP2101 driver also keeps its charger off while the battery is at
+// or above the target, and says so in axp_battery/charge_held.
+
+// Sets the cap flag in the ota marker (otamarker.h); charger_setup.sh then
+// sets every charger's target: 4.20 V with `cap`, the battery's maximum
+// without.
+void chargecap_set(bool cap);
+
+// True while the R1's charger is held off at the target.
+bool chargecap_held(void);
+
 // Charging on a player whose AXP2101 PMIC is also its charger: the R1, which
 // has no MP2731. The percentage limit in power.c needs the MP2731's node, so on
-// this player there are two switches instead, both written to the PMIC over
-// I2C (bus 0, address 0x34):
-//
-//   * the charge limit: target voltage 4.20 V instead of the stock 4.40 V
-//     (REG64h). The charge tapers off and ends on its own at the lower
-//     ceiling, around 80%. A battery at or above the ceiling (4.20 V) has
-//     the charger switched off (REG18h) until it falls below 4.10 V: a
-//     target below the battery with the charger on makes the PMIC cut the
-//     power when the cable is plugged in.
-//   * the current limit: charge current at most 500 mA (REG62h). Never raises
-//     a current that is already lower.
-//
-// Switching either off writes back what was there before. Both are asserted
-// again every few seconds from the power tick.
+// this player the current limit is a switch instead: the slow charging flag in
+// the ota partition, which charger_setup.sh applies through the AXP2101 driver
+// (usb/constant_charge_current_max), 500 mA on and 700 mA off. Nothing here
+// writes the PMIC's charging registers directly.
 
 // True on a player charged by the PMIC alone: by the model table when
 // system-info.json names one, otherwise by the MP2731's node being absent.
 // Decides which controls the Power page shows.
 bool axpcharge_applies(void);
 
-// Applies both switches at once. Does nothing where axpcharge_applies() is
-// false.
+// Sets the slow charging flag from `limit_current`; `limit_voltage` (the cap,
+// which chargecap_set() sets) only says what axpcharge_holding() reports. Does nothing where
+// axpcharge_applies() is false.
 void axpcharge_set(bool limit_voltage, bool limit_current);
 
-// Re-asserts the switches, at most every few seconds. Called from the power
-// tick.
+// Looks again at whether the charge is held, at most every few seconds.
+// Called from the power tick.
 void axpcharge_tick(void);
 
-// True while the voltage cap is on and the PMIC reports the charge as done:
+// True while the cap is on and the PMIC reports the charge as done, or the
+// kernel holds the charger off at its target:
 // the cable is in and nothing more goes into the battery. As of the last tick.
 bool axpcharge_holding(void);
 
