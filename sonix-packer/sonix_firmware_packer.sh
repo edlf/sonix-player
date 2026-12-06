@@ -20,8 +20,10 @@
 #   kernel/xImage-R3PII        the kernel, one per model
 #   kernel/xImage-R1
 #   assets/
-#       R3PII/                 the overlay, module_driver/ (the kernel's
-#       R1/                    modules and their scripts) among it
+#       common/                the overlay both models get: the scripts and
+#       |                      their configuration
+#       R3PII/                 the overlay of one model, module_driver/ (the
+#       R1/                    kernel's modules and their scripts) among it
 #       |
 #       v
 #   r3proii.upt                one result per stock firmware present
@@ -30,16 +32,15 @@
 # A model whose stock firmware is not here is skipped with a warning, so
 # somebody who owns one of the two players can still run this and get theirs.
 #
-# One complete tree per model, and no shared layer: too much of what goes into
-# an image belongs to the machine it is going into -- the touch driver is built
-# against that kernel, the boot logos are drawn for that panel, and the audio
-# pieces answer to that hardware. The files that really are the same in both,
-# the language files and some of the images, are cheaper to copy than a rule
-# about which layer wins.
+# common/ goes on first and the model's tree on top of it, so a model that
+# needs its own copy of a shared file puts it in its own tree and that copy
+# wins. Everything that belongs to the machine stays in the model's tree: the
+# kernel modules, the boot logos drawn for that panel, the language files and
+# the system-info.json that names the model.
 #
-# What that costs is the two trees drifting apart, so before each image this
-# script lists the files the OTHER model has and this one does not. Usually
-# that is deliberate; the once it is not, it says so.
+# The model trees can still drift apart, so before each image this script
+# lists the files the OTHER model has and this one does not. Usually that is
+# deliberate; the once it is not, it says so.
 #
 # No questions asked: run it and it does the lot.
 #
@@ -269,6 +270,8 @@ fi
 
 ASSETS_DIR="$SCRIPT_DIR/assets"
 [ -d "$ASSETS_DIR" ] || die "there is no assets folder next to this script."
+COMMON_DIR="$ASSETS_DIR/common"
+[ -d "$COMMON_DIR" ] || die "there is no assets/common: the scripts both models share live there."
 
 # Which models can be built at all. A stock firmware that is not here is not an
 # error -- it is a model this person does not own.
@@ -430,13 +433,24 @@ build_one() {
 	# tar rather than cp: it merges into directories that already exist,
 	# overwrites the files that clash, carries the hidden ones, and behaves the
 	# same way on macOS and on Linux -- none of which is true of `cp -a` on both.
-	( cd "$ASSETS_DIR/$MODEL_DIR" && tar cf - . ) | ( cd "$SQUASH_DIR" && tar xf - )
+	# common/ first, the model's tree second: the model's copy of a file wins.
+	OVERLAYS=("$COMMON_DIR" "$ASSETS_DIR/$MODEL_DIR")
+	for ov in "${OVERLAYS[@]}"; do
+		( cd "$ov" && tar cf - . ) | ( cd "$SQUASH_DIR" && tar xf - )
+	done
 
 	[ -f "$SQUASH_DIR/module_driver/driver_default_init_script.sh" ] ||
 		die "assets/$MODEL_DIR has no module_driver/driver_default_init_script.sh: the kernel's modules come with the assets."
 
+	COMMON_N="$(cd "$COMMON_DIR" && find . -type f | wc -l | tr -d ' ')"
 	MODEL_N="$(cd "$ASSETS_DIR/$MODEL_DIR" && find . -type f | wc -l | tr -d ' ')"
-	say "    $MODEL_DIR/: $MODEL_N files"
+	say "    common/: $COMMON_N files, $MODEL_DIR/: $MODEL_N files"
+	while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		say "    $MODEL_DIR/ overrides common/: ${rel#./}"
+	done < <(comm -12 \
+		<(cd "$COMMON_DIR" && find . -type f | sort) \
+		<(cd "$ASSETS_DIR/$MODEL_DIR" && find . -type f | sort))
 
 	# The streaming keys go in sealed, as streaming-keys.bin. One left in the
 	# clear in the assets is not shipped: an image is unpacked by anyone who
@@ -496,8 +510,10 @@ build_one() {
 	# execute where a directory or the owner already has it, is added; nothing
 	# is taken away. Not through symlinks: chmod follows them, and their
 	# targets are paths on the device, not in the image.
-	( cd "$ASSETS_DIR/$MODEL_DIR" && find . ! -type l -print0 ) |
-		( cd "$SQUASH_DIR" && xargs -0 sh -c 'for f; do [ -e "$f" ] && chmod go+rX "$f"; done; :' _ )
+	for ov in "${OVERLAYS[@]}"; do
+		( cd "$ov" && find . ! -type l -print0 ) |
+			( cd "$SQUASH_DIR" && xargs -0 sh -c 'for f; do [ -e "$f" ] && chmod go+rX "$f"; done; :' _ )
+	done
 	say "    everything the assets added is readable by all"
 
 	for rel in "$NEW_LAUNCHER" "$INIT_SCRIPT" usr/bin/shairport_on.sh; do
@@ -509,7 +525,7 @@ build_one() {
 
 	# Anything else the overlay put in a directory of executables, the
 	# libraries, the kernel-module scripts and the init scripts with it.
-	for rel in $(cd "$ASSETS_DIR/$MODEL_DIR" && find usr/bin usr/lib module_driver etc/init.d -type f 2>/dev/null); do
+	for rel in $(for ov in "${OVERLAYS[@]}"; do (cd "$ov" && find usr/bin usr/lib module_driver etc/init.d -type f 2>/dev/null); done); do
 		[ -f "$SQUASH_DIR/$rel" ] || continue
 		chmod 755 "$SQUASH_DIR/$rel"
 	done
