@@ -8,8 +8,6 @@
 #include <sys/stat.h>
 
 #include "src/gui/library/browser.h"
-#include "src/gui/library/audiobookextras.h"
-#include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/lyricsearch.h"
@@ -28,14 +26,9 @@
 #include "src/gui/shell/topbar.h"
 #include "src/system/device/power.h"
 #include "src/system/playback/sleeptimer.h"
-#include "src/system/gearboy/gearboy.h"
-#include "src/system/streaming/radio.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/readahead.h"
-#include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
-#include "src/system/remote/airplay.h"
-#include "src/system/remote/dlna.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -44,14 +37,6 @@
 #include "src/system/library/lyrics.h"
 #include "src/system/device/led.h"
 #include "src/system/playback/playlist.h"
-#include "src/system/streaming/podcast.h"
-#include "src/system/streaming/podcastcache.h"
-#include "src/system/streaming/podcastsubs.h"
-#include "src/system/streaming/podcaststate.h"
-#include "src/system/streaming/qobuzcache.h"
-#include "src/system/streaming/qobuzsync.h"
-#include "src/system/streaming/tidalcache.h"
-#include "src/system/streaming/tidalsync.h"
 #include "src/system/core/utils.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
@@ -67,12 +52,11 @@ static lv_obj_t *play_btn_icon;
 static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
 static lv_obj_t *format_label; // "16/44.1 FLAC", right of the artist line
-static lv_obj_t *fav_btn_obj;  // the button it sits on, hidden on a book
+static lv_obj_t *fav_btn_obj;  // the button it sits on
 static lv_obj_t *controls_row; // transport row: where the ellipsis lives, and the star in Studio
 static lv_obj_t *fav_btn_icon; // the star above it
 
 static void update_fav_button(void);
-static void update_speed_button(void);
 static void update_format_label(const device_state_t *state);
 static void update_repeat_button(void);
 
@@ -192,52 +176,13 @@ static lv_obj_t *cover_panel;
 static lv_obj_t *cover_img;
 static lv_obj_t *cover_placeholder_icon;
 
-// Live mode (internet radio). A stream is not a track: it cannot be paused,
-// skipped or seeked, and it has no position and no length. Rather than leave
-// controls on screen that would do nothing, the ones that make no sense are
-// hidden and the play button becomes a stop button. These are kept so
-// apply_live_mode() can reach them.
+// The transport and the buttons around it, kept so the layouts can move
+// them.
 static lv_obj_t *prev_btn_obj;
 static lv_obj_t *next_btn_obj;
 static lv_obj_t *more_btn_obj;
-static lv_obj_t *more_btn_icon; // ellipsis on a track, chapters on a book
 static lv_obj_t *repeat_btn_obj;
-static lv_obj_t *speed_btn_obj;	 // stands in the repeat button's place on a book
-static lv_obj_t *speed_btn_icon;
 static lv_obj_t *below_slider_obj; // the two clocks under the bar
-// How far the four source marks keep from the corner of the artwork they
-// share. One number, because they replace each other in that corner and a
-// difference between them would read as the mark jumping.
-#define BADGE_INSET 14
-
-// Where the marks sit over the artwork: in its corner, under the status bar
-// when the bar stays up.
-static int badge_top(void) { return BADGE_INSET + (bar_always ? bar_height : 0); }
-
-static lv_obj_t *live_badge;	   // live indicator, top right over the artwork
-static lv_obj_t *qobuz_badge;	   // the Qobuz mark, in the same corner
-static lv_obj_t *tidal_badge;	   // and the Tidal one, over it: only one ever shows
-static lv_obj_t *podcast_badge;	   // and the podcast one, third in the same place
-static bool live_mode;
-static bool live_transport_hidden; // prev/next taken away on a stream
-static bool live_custom_nav;	   // on a station from a list, where they change station
-
-// Audiobook mode. A book is one long file, not a queue of songs: previous and
-// next have nothing to move to, and what a listener wants from those two
-// buttons is to go back ten seconds because they missed a sentence. So the
-// transport becomes a pair of ten-second jumps, the overflow menu becomes the
-// chapter list, and the star and the repeat mode -- both of which belong to
-// the music library and its queue -- go away rather than sit there doing
-// something invisible to a book.
-static bool audiobook_mode;
-// A podcast is not an audiobook, but the two skip buttons are the same. See
-// apply_audiobook_mode(): the rest of the book dressing -- chapters, speed,
-// book icon -- stays with books only.
-static bool podcast_mode;
-static bool audiobook_has_chapters;		 // whether the loaded book is marked up
-static int audiobook_skip_shown_back;	 // the two jump sizes the buttons are drawn
-static int audiobook_skip_shown_forward; // for, so changing the setting repaints
-static bool audiobook_mode_valid;   // false until the first apply, so it paints once
 
 static cover_image_t current_cover;	   // pixels currently referenced by cover_img
 static cover_image_t current_backdrop; // upside-down blurred copy behind the controls
@@ -312,9 +257,8 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 //
 // They are two different things because the alternative arrangement is built
 // around a file on the card: the shape of the track comes from decoding it, the
-// colour from its sleeve, and the pill in the corner from tags. A radio station
-// has no length to draw, a stream from a phone has no file to read ahead of,
-// and a Qobuz track is a cache entry that will be gone tomorrow. So the setting
+// colour from its sleeve, and the pill in the corner from tags. A stream from a
+// phone has no file to read ahead of. So the setting
 // says what the user wants for their music, and `layout_alt_now` says whether
 // what is playing is music of that kind. Everything that draws asks the second.
 static player_layout_t layout_choice; // the setting, saved in the config
@@ -358,11 +302,8 @@ static bool backdrop_is_studio;
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
 static char progress_label_text[32];
 
-// The stretch of the file the progress bar and its two clocks stand for. The
-// whole file, except on a book with chapters when Audiobooks -> Show duration
-// is set to the chapter: then only the chapter being listened to, so the bar
-// starts empty at every chapter and the right clock is the chapter's length.
-// `view_length` is 0 while the length of the file is not known.
+// The stretch of the file the progress bar and its two clocks stand for: the
+// whole file. `view_length` is 0 while the length of the file is not known.
 static double view_start;
 static double view_length;
 
@@ -371,332 +312,18 @@ static double view_length;
 // on the plain no-cover panel it is flat, like prev and next.
 static bool chrome_over_cover;
 
-// While a station connects, stop, previous and next are greyed out and do
-// nothing: the connection is on its way, and pulling it down or starting the
-// next one in the middle of it is a tap that only makes the wait longer. The
-// side keys and the control centre ask radio_is_connecting() themselves.
-static bool connecting_shown;
-
-static void apply_connecting(void) {
-	bool connecting = radio_is_connecting();
-	if (connecting == connecting_shown) {
-		return;
-	}
-	connecting_shown = connecting;
-	lv_obj_t *const buttons[] = {play_btn, prev_btn_obj, next_btn_obj};
-	for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
-		if (!buttons[i]) {
-			continue;
-		}
-		if (connecting) {
-			lv_obj_add_state(buttons[i], LV_STATE_DISABLED);
-		} else {
-			lv_obj_remove_state(buttons[i], LV_STATE_DISABLED);
-		}
-	}
-}
-
-// Switches the transport between a track and a live stream. Cheap and
-// idempotent: called from every now-playing refresh, and does nothing at all
-// unless the mode actually changed.
-static void apply_live_mode(bool live) {
-	// Previous and next go away on a stream, playing or stopped: they would
-	// start a local track in place of the station. On a station started from a
-	// list -- radio.txt, a country, a search, the starred -- they stay and move
-	// along that list, and the bearing under the bar says where in it the
-	// station is (see update_queue_position()).
-	bool custom_nav = live && radio_can_step();
-	bool transport_hidden = live && !custom_nav;
-
-	if (live == live_mode && transport_hidden == live_transport_hidden && custom_nav == live_custom_nav &&
-		cover_placeholder_icon) {
-		return;
-	}
-	live_mode = live;
-	live_transport_hidden = transport_hidden;
-	live_custom_nav = custom_nav;
-
-	// A stream has no queue to look at, no length to scrub and no repeat mode
-	// that means anything.
-	//
-	// Repeat/shuffle goes for a reason worth stating: it is not merely useless
-	// on a stream, it is misleading. The mode it cycles belongs to the track
-	// queue, so a tap there would silently change what happens to the music
-	// the radio interrupted.
-	lv_obj_t *const hidden_when_live[] = {more_btn_obj, repeat_btn_obj, progress_slider, elapsed_label,
-										  remaining_label};
-	for (size_t i = 0; i < sizeof(hidden_when_live) / sizeof(hidden_when_live[0]); i++) {
-		if (!hidden_when_live[i]) {
-			continue;
-		}
-		if (live) {
-			lv_obj_set_hidden(hidden_when_live[i], true);
-		} else {
-			lv_obj_set_hidden(hidden_when_live[i], false);
-		}
-	}
-	// The row under the bar stays for a station from a list, for its place in
-	// the list and nothing else.
-	if (below_slider_obj) {
-		if (live && !custom_nav) {
-			lv_obj_set_hidden(below_slider_obj, true);
-		} else {
-			lv_obj_set_hidden(below_slider_obj, false);
-		}
-	}
-
-	// The shape of the track goes with the bar, and comes back only if the
-	// alternative layout is the one up -- it is not in the list above because
-	// that list has no idea which arrangement is on screen, and unhiding it in
-	// the standard one would leave an empty strip under the title.
-	if (wave_box) {
-		if (live || !layout_wave_now) {
-			lv_obj_set_hidden(wave_box, true);
-		} else {
-			lv_obj_set_hidden(wave_box, false);
-		}
-	}
-
-	lv_obj_t *const transport[] = {prev_btn_obj, next_btn_obj};
-	for (size_t i = 0; i < sizeof(transport) / sizeof(transport[0]); i++) {
-		if (!transport[i]) {
-			continue;
-		}
-		if (transport_hidden) {
-			lv_obj_set_hidden(transport[i], true);
-		} else {
-			lv_obj_set_hidden(transport[i], false);
-		}
-	}
-
-	if (live_badge) {
-		if (live) {
-			lv_obj_set_hidden(live_badge, false);
-			lv_obj_move_foreground(live_badge);
-		} else {
-			lv_obj_set_hidden(live_badge, true);
-		}
-	}
-	// The marks share one corner and can never go there together: a live
-	// stream does not come from Qobuz.
-	if (tidal_badge && live) {
-		lv_obj_set_hidden(tidal_badge, true);
-	}
-	if (podcast_badge && live) {
-		lv_obj_set_hidden(podcast_badge, true);
-	}
-	if (qobuz_badge && live) {
-		lv_obj_set_hidden(qobuz_badge, true);
-	}
-
-	// A note means "track", a book means a book, and a station with no artwork
-	// gets the radio. Coming back off a stream has to restore whichever of the
-	// first two is right, not assume the note.
-	if (cover_placeholder_icon) {
-		lv_image_set_src(cover_placeholder_icon, live ? &icon_radio_player
-									: (audiobook_mode ? &icon_book_headphones : &icon_music_note));
-	}
-}
-
-// Dresses the player for a book or for a track. Cheap and idempotent, like
-// apply_live_mode(): called from every now-playing refresh and from the poll,
-// and does nothing at all unless the answer changed.
-static void apply_audiobook_mode(bool book, bool podcast) {
-	// Whether this book is marked up decides what the chapter button does, not
-	// whether it is there. A folder book's files are its chapters.
-	bool chapters = book && (audiobook_chapter_count() > 0 || audiobook_part_count() > 1);
-
-	// Books and podcasts both get the second-jump buttons, but not the same
-	// pair of sizes: a book's forward jump steps over a pause, a podcast's
-	// over a half-minute sponsor read. They are two separate settings on two
-	// separate pages (podcast settings, and Audiobooks -> change controls).
-	//
-	// Speed carries over too, as a setting of its own. Nothing else does: a
-	// podcast has no chapters, is not a single file, and sits in a real queue
-	// of episodes. Chapters and the book icon stay with books.
-	bool skips = book || podcast;
-	int back = podcast && !book ? podcast_skip_back() : audiobook_skip_back();
-	int forward = podcast && !book ? podcast_skip_forward() : audiobook_skip_forward();
-
-	if (audiobook_mode_valid && book == audiobook_mode && podcast == podcast_mode &&
-		chapters == audiobook_has_chapters && back == audiobook_skip_shown_back &&
-		forward == audiobook_skip_shown_forward) {
-		return;
-	}
-	audiobook_mode = book;
-	podcast_mode = podcast;
-	audiobook_has_chapters = chapters;
-	audiobook_skip_shown_back = back;
-	audiobook_skip_shown_forward = forward;
-	audiobook_mode_valid = true;
-
-	if (prev_icon) {
-		lv_image_set_src(prev_icon, !skips                            ? &icon_skip_back
-									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
-									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
-																  : &icon_prev_10);
-	}
-	if (next_icon) {
-		lv_image_set_src(next_icon, !skips                               ? &icon_skip_forward
-									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
-									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
-																	 : &icon_next_10);
-	}
-	// A book has a menu of its own behind the usual glyph: chapters,
-	// bookmarks, summary. On a podcast the same button goes straight to the
-	// episodes, the only thing wanted from it, rather than to a menu whose one
-	// useful entry would always be picked.
-	if (more_btn_icon) {
-		lv_image_set_src(more_btn_icon, podcast && !book ? &icon_podcast_episodes : &icon_ellipsis_vertical);
-	}
-
-	// The star and the repeat mode are about the music library and its queue.
-	// On a book they are not merely useless: starring would write a row into
-	// the music favourites for a file the music library does not index, and
-	// the repeat mode would silently change what happens to the queue the book
-	// interrupted.
-	//
-	// On a podcast the star stays but means something else: it follows the
-	// podcast, putting it under the subscribed feeds -- the same promise the
-	// star makes everywhere, "find this again without searching". Repeat still
-	// goes: a queue of episodes is not an album, and looping the last twenty
-	// instalments is nothing anybody asks for.
-	if (fav_btn_obj) {
-		if (book) {
-			lv_obj_set_hidden(fav_btn_obj, true);
-		} else {
-			lv_obj_set_hidden(fav_btn_obj, false);
-		}
-	}
-	if (repeat_btn_obj) {
-		if (book || podcast) {
-			lv_obj_set_hidden(repeat_btn_obj, true);
-		} else {
-			lv_obj_set_hidden(repeat_btn_obj, false);
-		}
-	}
-
-	if (speed_btn_obj) {
-		if (book || podcast) {
-			lv_obj_set_hidden(speed_btn_obj, false);
-			update_speed_button();
-		} else {
-			lv_obj_set_hidden(speed_btn_obj, true);
-		}
-	}
-
-	// A book with no artwork gets the book and an episode the microphone, not
-	// a musical note -- each the glyph its own page uses, drawn at the size
-	// this one is, which is why the podcast row's 40 px copy is not the one
-	// named here. Only touched when a station is not up: live mode owns this
-	// icon while it is on.
-	if (cover_placeholder_icon && !live_mode) {
-		const lv_image_dsc_t *mark = book ? &icon_book_headphones : podcast ? &icon_podcast_cover : &icon_music_note;
-		lv_image_set_src(cover_placeholder_icon, mark);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Stopping on its own: at the end of a chapter, or after a while
-//
-// Both live here, in the poll that already runs twice a second, because both
-// are questions about where playback has got to -- and neither wants a timer
-// of its own that could fire while the book is paused, or after it has been
-// swapped for a song.
-// ---------------------------------------------------------------------------
-
-// Where the chapter being listened to ends, or 0 when the book has no chapters
-// or is on its last one. Worked out per poll rather than remembered, so a jump
-// to another chapter is picked up without anything having to be told.
-static double current_chapter_end(double position) {
-	int index = audiobook_chapter_at(position);
-	if (index < 0) {
-		return 0;
-	}
-	double start = 0;
-	if (!audiobook_chapter(index + 1, NULL, 0, &start)) {
-		return 0; // the last chapter ends where the file does
-	}
-	return start;
-}
-
-static void pause_book_at(double seconds) {
-	device_state_seek(seconds);
-	if (audio_get_status() == AUDIO_STATUS_PLAYING) {
-		audiobook_suppress_rewind_once();
-		device_state_toggle_play_pause();
-	}
-	// Written through: stopping on purpose is exactly the moment somebody puts
-	// the player down.
-	audiobook_note_position(seconds, 0, true);
-}
-
-// Runs on every poll while a book is loaded.
-//
-// Only the chapter boundary: the sleep timers live in sleeptimer.c, where all
-// three behave the same way.
-static bool audiobook_auto_stop(const device_state_t *state) {
-	if (state->status != AUDIO_STATUS_PLAYING || !audiobook_stop_at_chapter_end()) {
-		return false;
-	}
-	double end = current_chapter_end(state->progress_current_secs);
-	if (end > 0 && state->progress_current_secs >= end - 0.5) {
-		pause_book_at(end);
-		return true;
-	}
-	return false;
-}
-
-// The jump both the on-screen buttons and the side keys make. Clamped at both
-// ends: asking for -10 s in the first second means the beginning, and running
-// off the end of the file would stop the book instead of moving in it.
-static void audiobook_seek_by(double delta, const device_state_t *state) {
-	double target = state->progress_current_secs + delta;
-	if (target < 0) {
-		target = 0;
-	}
-	double length = state->progress_total_secs > 0 ? state->progress_total_secs : current_total_length;
-	if (length > 1.0 && target > length - 1.0) {
-		target = length - 1.0;
-	}
-
-	device_state_seek(target);
-	// Written through immediately: a jump is a deliberate move, and the ten
-	// second throttle would lose it if the player were switched off next.
-	audiobook_note_position(target, length, true);
-}
-
 // Applies a playback status to the play/pause button and the progress timer.
 // Called both optimistically (right after a button press, before the audio
 // thread has caught up) and from update_progress() every poll, which is what
 // keeps the UI from going stale if the track stops on its own.
 // Which sleep timer, if any, owns what is playing.
 //
-// Books and podcasts have their own because they are listened to differently: a
-// stretch that is right for falling asleep to music is not the one somebody
-// chose for a chapter, and a podcast timer set at bedtime should not be counting
-// down over an album the next morning. Everything else the transport plays --
-// the card, Tidal, Qobuz -- is one thing and gets one timer.
-//
-// Three sources are none of them, and for the same reason: they do not go
-// through the player's transport at all. The radio, the Game Boy and the
-// Bluetooth receiver push their sound out through the external path, and there
-// is no pause to give them -- stopping a station is a disconnection, stopping
-// the emulator is stopping the game, and stopping the receiver is silence in a
-// room where somebody else's phone is still playing. Only the radio ever
-// reports playing here; the other two are written down so that it stays true if
-// they ever start to.
+// The Bluetooth receiver is neither: it does not go through the player's
+// transport at all, and there is no pause to give it -- stopping the receiver
+// is silence in a room where somebody else's phone is still playing.
 static sleeptimer_kind_t sleeptimer_kind_playing(void) {
-	if (radio_is_active() || gearboy_running() || btreceiver_is_active()) {
+	if (btreceiver_is_active()) {
 		return SLEEPTIMER_COUNT;
-	}
-	if (audiobook_is_playing()) {
-		return SLEEPTIMER_AUDIOBOOK;
-	}
-	char path[512];
-	audio_get_current_file(path, sizeof(path));
-	if (podcastcache_is_episode(path)) {
-		return SLEEPTIMER_PODCAST;
 	}
 	return SLEEPTIMER_MUSIC;
 }
@@ -708,13 +335,7 @@ static void apply_playback_status(audio_status_t status) {
 	// control in two states. Only the disc under it changes (see
 	// set_over_cover): white over artwork and in the dark theme, dark in the
 	// light theme when there is no cover to stand out against.
-	//
-	// On a live stream there is no pause -- stopping and starting again does
-	// not resume, it reconnects -- so the button says stop while it is on.
-	// Stopped, it goes back to play: the station stays loaded, and pressing
-	// it opens a fresh connection to the same one.
-	lv_image_set_src(play_btn_icon,
-					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
+	lv_image_set_src(play_btn_icon, playing ? &icon_pause : &icon_play);
 	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
@@ -758,63 +379,14 @@ static void apply_playback_status(audio_status_t status) {
 	}
 }
 
-// "3/24": which track of the queue is playing.
-//
-// It reads the queue itself, so it says the same thing whatever filled it --
-// tracks off the card, a podcast's episodes, a Tidal or Qobuz album.
-//
-// The number is the track's place in the LIST, not in the dealt order: under
-// shuffle those are two different things, and the list is the one that means
-// something. Counting the deal gives a number that climbs by one at every
-// track, which reads as a position in an album but is not one, since the
-// tracks are picked at random from all over the card. Outside shuffle the two
-// orders are the same array and the reading is identical.
-//
-// Blank rather than "1/1" when there is nothing to be lost in: a single track,
-// a book (one long file), a stream (no queue at all), or playback that belongs
-// to a phone over DLNA.
-bool player_queue_position(int *position, int *count) {
-	*position = 0;
-	*count = 0;
-	if (live_mode) {
-		int index;
-		int total;
-		if (live_custom_nav && radio_list_position(&index, &total)) {
-			*position = index + 1;
-			*count = total;
-			return true;
-		}
-		return false;
-	}
-	int total = playlist_count();
-	int index = playlist_current_index();
-	if (total <= 1 || index < 0 || audiobook_mode || dlna_owns_playback()) {
-		return false;
-	}
-	*position = (int)playlist_current_entry() + 1;
-	*count = total;
-	return true;
-}
-
 static void update_queue_position(void) {
 	if (!queue_position_label) {
 		return;
 	}
 
-	if (live_mode) {
-		int index;
-		int count;
-		if (live_custom_nav && radio_list_position(&index, &count)) {
-			lv_label_set_text_fmt(queue_position_label, "%d/%d", index + 1, count);
-		} else {
-			lv_label_set_text(queue_position_label, "");
-		}
-		return;
-	}
-
 	int count = playlist_count();
 	int index = playlist_current_index();
-	bool worth_saying = count > 1 && index >= 0 && !audiobook_mode && !dlna_owns_playback();
+	bool worth_saying = count > 1 && index >= 0;
 
 	if (!worth_saying) {
 		lv_label_set_text(queue_position_label, "");
@@ -824,29 +396,11 @@ static void update_queue_position(void) {
 }
 
 // Works out view_start and view_length for playback at `position` in a file
-// `total` seconds long. Asked on every poll rather than at a chapter change:
-// a seek, a skip or the book simply playing on moves into another chapter, and
-// nothing has to be told.
+// `total` seconds long. Asked on every poll.
 static void view_update(double position, double total) {
 	view_start = 0;
 	view_length = total > 0 ? total : 0;
-	if (view_length <= 0 || !audiobook_mode || !audiobook_has_chapters || !audiobook_duration_per_chapter()) {
-		return;
-	}
-	int index = audiobook_chapter_at(position);
-	double start = 0;
-	if (index < 0 || !audiobook_chapter(index, NULL, 0, &start)) {
-		return;
-	}
-	double end = total;
-	if (!audiobook_chapter(index + 1, NULL, 0, &end) || end > total) {
-		end = total; // the last chapter ends where the file does
-	}
-	if (start < 0 || end - start < 1.0) {
-		return; // a mark with nothing after it: the whole file is the better answer
-	}
-	view_start = start;
-	view_length = end - start;
+	(void)position;
 }
 
 // Where `position` sits along the bar, 0 to 1000, the slider's range.
@@ -1043,9 +597,8 @@ bool player_cover_copy(int size, cover_image_t *out, uint64_t *id) {
 	return true;
 }
 
-// The path whose artwork is currently up. A live stream refreshes its text
-// several times a minute (every new on-air title), and re-decoding the same
-// station icon each time would be pointless work on the UI thread.
+// The path whose artwork is currently up, so a refresh of the same track's
+// text does not decode the same picture again on the UI thread.
 static char cover_shown_path[512];
 
 static void reload_cover(const char *filepath);
@@ -1128,7 +681,6 @@ static void paint_transport_tint(void) {
 	if (repeat_btn_icon) {
 		update_repeat_button();
 	}
-	update_speed_button();
 	// The progress bar, which Waveform hides under the shape of the track.
 	if (progress_slider) {
 		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
@@ -1200,37 +752,9 @@ static void paint_alt_tint(void) {
 
 // Whether what is playing is an ordinary file on the card.
 //
-// Asked of the state and the caches rather than of a flag raised at the start,
-// for the reason written at apply_audiobook_mode(): a flag has to be cleared on
-// every route by which the track can change, and the first route forgotten
-// leaves the player dressed as the wrong thing.
-//
-// Everything that is not a file on the card is somebody else's audio passing
-// through: the radio has no length, Qobuz, Tidal, a podcast and a phone pushing
-// over DLNA all play out of a cache folder that is emptied behind them, and
-// AirPlay does not go through the decoder at all -- during an AirPlay session
-// `current_file` still names whatever local track was loaded last, so it has to
-// be asked separately rather than inferred from the path.
-//
-// An audiobook is the one exception that IS a file on the card. It is left out
-// anyway: the page is already dressed as a book -- chapters instead of a queue,
-// skips instead of tracks, no star -- and none of what the alternative
-// arrangement adds means anything to one. A shape drawn across nine hours of
-// speech is a flat stripe, and the nine hours would have to be decoded to find
-// that out.
-static bool playing_local_file(const device_state_t *state) {
-	if (state->live || !state->current_file[0] || audiobook_is_playing()) {
-		return false;
-	}
-	airplay_state_t air;
-	airplay_get_state(&air);
-	if (air.playing) {
-		return false;
-	}
-	const char *f = state->current_file;
-	return !qobuzcache_owns(f) && !tidalcache_owns(f) && !podcastcache_is_episode(f) && !dlna_owns_path(f) &&
-		   !dlna_owns_playback();
-}
+// Asked of the state rather than of a flag raised at the start: a flag has to
+// be cleared on every route by which the track can change.
+static bool playing_local_file(const device_state_t *state) { return state->current_file[0] != 0; }
 
 // Puts the progress slider over the waveform, or back where it belongs.
 //
@@ -1295,7 +819,7 @@ static void slider_over_waveform(bool over) {
 #define STUDIO_MARGIN 14	  // what the sleeve keeps to the side edges
 #define STUDIO_HEAD_H 78	  // the title, the artist and the ellipsis
 #define STUDIO_COVER_GAP 24	  // between the head and the top of the sleeve
-#define STUDIO_BADGE_GAP 6	  // between the head and the source mark under the ellipsis
+#define STUDIO_BADGE_GAP 6	  // between the head and what sits under the ellipsis
 #define STUDIO_QUALITY_GAP 10 // between the sleeve and the line under it
 #define STUDIO_QUALITY_H 30
 #define STUDIO_BOTTOM 10 // under that line, before the controls begin
@@ -2541,20 +2065,14 @@ static void lyrics_bg_prepare(void) {
 
 // Which of the four quality marks belongs to what is playing.
 //
-// Asked of the stream and not of the library, so a radio station and a track
-// still downloading are answered as well as a file that has been indexed.
-//
-// A podcast gets none of them. The marks rank an encoding against what music
-// needs, and an episode is speech at whatever bitrate the publisher chose:
-// "lossy" beside it is true and says nothing anyone would act on.
+// Asked of the stream and not of the library, so a track still arriving is
+// answered as well as a file that has been indexed.
 static const lv_image_dsc_t *studio_quality_mark(const device_state_t *state) {
-	if (!state->live && podcastcache_is_episode(state->current_file)) {
-		return NULL;
-	}
+	(void)state;
 	if (audio_get_dsd_multiple() > 0) {
 		return &icon_quality_dsd;
 	}
-	if (state->live || audio_stream_is_lossy()) {
+	if (audio_stream_is_lossy()) {
 		return &icon_quality_lossy;
 	}
 	int rate = 0, channels = 0;
@@ -2604,26 +2122,6 @@ static int studio_cover_geometry(int *top_out) {
 	return size;
 }
 
-// The four marks that say where a track comes from -- Qobuz, Tidal, podcast,
-// and the red one for a live stream -- share the top right corner of the
-// artwork, which in this arrangement is where the ellipsis went. They move
-// down under it and keep its right edge, so the two read as one column.
-//
-// `parent` of NULL leaves them where they are and only re-places them, which
-// is what studio_place() wants on a relayout.
-static void studio_badges_move(lv_obj_t *parent, int y) {
-	lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
-	for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
-		if (!marks[i]) {
-			continue;
-		}
-		if (parent) {
-			lv_obj_set_parent(marks[i], parent);
-		}
-		lv_obj_align(marks[i], LV_ALIGN_TOP_RIGHT, -STUDIO_MARGIN, y);
-	}
-}
-
 // Where everything goes.
 static void studio_place(void) {
 	if (!studio_box) {
@@ -2644,8 +2142,6 @@ static void studio_place(void) {
 
 	lv_obj_set_pos(studio_head, STUDIO_MARGIN, head_top);
 	lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
-
-	studio_badges_move(NULL, head_top + STUDIO_HEAD_H + STUDIO_BADGE_GAP);
 
 	lv_obj_set_size(studio_cover, size, size);
 	lv_obj_set_pos(studio_cover, cover_x, cover_y);
@@ -2685,8 +2181,8 @@ static void studio_refresh_cover(void) {
 		}
 	}
 	if (studio_empty_icon) {
-		// The same mark the full-width cover panel stands in with: the note, the
-		// headphones for a book, the aerial for a station.
+		// The same mark the full-width cover panel stands in with: the note, or the
+		// headphones for a book.
 		lv_image_set_src(studio_empty_icon, lv_image_get_src(cover_placeholder_icon));
 		lv_obj_set_style_image_recolor(studio_empty_icon, theme()->text_secondary, 0);
 	}
@@ -2782,15 +2278,6 @@ static void studio_take_back(void) {
 			lv_obj_set_parent(format_label, song_side_obj);
 			lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_RIGHT, 0);
 		}
-		// The marks go back to the corner of the artwork they share with every
-		// other arrangement.
-		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
-		for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
-			if (marks[i]) {
-				lv_obj_set_parent(marks[i], cover_panel);
-				lv_obj_align(marks[i], LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-			}
-		}
 		set_over_cover(current_cover.pixels != NULL);
 	}
 
@@ -2829,7 +2316,7 @@ static void studio_put(void) {
 
 	// The line under the sleeve is the same label the standard arrangement
 	// keeps beside the artist -- it already knows how to say "16/44.1 FLAC",
-	// "320 kbps MP3" and "DSD256", a station included. Moved, not copied.
+	// "320 kbps MP3" and "DSD256". Moved, not copied.
 	if (format_label) {
 		lv_obj_set_parent(format_label, studio_quality);
 		lv_obj_set_hidden(format_label, false);
@@ -2849,10 +2336,6 @@ static void studio_put(void) {
 		lv_obj_set_ignore_layout(fav_btn_obj, true);
 		lv_obj_align(fav_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
 	}
-
-	// Onto the panel, so they draw over the sleeve rather than under it, and
-	// below the ellipsis. studio_place() settles where.
-	studio_badges_move(studio_box, 0);
 
 	// The blurred sleeve is the whole background here, so everything that would
 	// otherwise cover it gets out of the way: the two panels' own fills, the
@@ -3020,7 +2503,7 @@ static void apply_layout(void) {
 // nowhere else.
 static void update_layout(const device_state_t *state) {
 	// Studio only wants a picture and a name, and takes whatever is playing:
-	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
+	// a file or a book.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
 	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
@@ -3234,7 +2717,7 @@ static void cover_request_size(int *w, int *h) {
 // then. Only with the screen on: with it off nobody sees the cover arrive, and
 // the decode would be battery spent on a guess.
 static void prefetch_next_cover(void) {
-	if (!power_screen_is_on() || live_mode) {
+	if (!power_screen_is_on()) {
 		return;
 	}
 	char next[512];
@@ -3393,7 +2876,7 @@ static void apply_cover_result(void) {
 	if (has_cover) {
 		// What is now on screen, so the next track can be asked whether its
 		// artwork is this same picture. Usually known already; when it is not
-		// -- the first cover after the player opens, a station's icon -- the
+		// -- the first cover after the player opens -- the
 		// loader is asked, because working the id out reads the file and this
 		// is the interface thread.
 		cover_shown_id = cover_incoming_id;
@@ -3512,7 +2995,6 @@ static void player_refresh_theme(void) {
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
 	update_repeat_button();
-	update_speed_button();
 
 	device_state_t state;
 	device_state_get(&state);
@@ -3521,8 +3003,6 @@ static void player_refresh_theme(void) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
 	}
 }
-
-static void update_qobuz_badge(void);
 
 // Refreshes the now-playing info (title + artist) from the current
 // device state and resets the per-track length cache. Used both when the user
@@ -3545,34 +3025,9 @@ static void refresh_now_playing(void) {
 	device_state_t state;
 	device_state_get(&state);
 
-	apply_live_mode(state.live);
-	apply_connecting();
 	// Before anything is drawn: which arrangement this source gets decides
 	// where the title goes and what colour everything is.
 	update_layout(&state);
-	// Decided from the path every time, as for books: a flag raised at start
-	// would have to be cleared on every route by which the track can change,
-	// and the first one forgotten leaves the player dressed as a podcast over
-	// a song.
-	apply_audiobook_mode(!state.live && audiobook_is_playing(),
-						 !state.live && podcastcache_is_episode(state.current_file));
-
-	if (state.live) {
-		// The station on top, what it says is on air underneath -- the same
-		// two lines as a track, carrying the two things a radio knows.
-		scrolltext_set(song_title_label, state.metadata.title);
-		scrolltext_set(song_artist_label, state.metadata.artist);
-		lyrics_head_sync();
-		alt_pills_sync();
-
-		update_fav_button();
-		update_format_label(&state);
-
-		// The artwork is the station's own icon, downloaded when it started.
-		// An empty path simply leaves the radio placeholder up.
-		refresh_cover(state.live_cover);
-		return;
-	}
 
 	const char *file = state.current_file;
 	const char *slash = strrchr(file, '/');
@@ -3586,147 +3041,10 @@ static void refresh_now_playing(void) {
 
 	update_fav_button();
 	update_format_label(&state);
-	update_qobuz_badge();
 
 	lyrics_request(&state);
 
 	refresh_cover(file);
-}
-
-// The parts of the now-playing display a live stream changes while it runs:
-// the station name (the stream's own name arrives with the connection), what
-// is on air (an ICY title, every few minutes), the bitrate, and the artwork
-// once the icon has been downloaded. Deliberately not a full
-// refresh_now_playing(): that throws the decoded cover away and asks for it
-// again, which for a station whose icon has not changed is work for nothing.
-static void refresh_live_texts(const device_state_t *state) {
-	scrolltext_set(song_title_label, state->metadata.title);
-	scrolltext_set(song_artist_label, state->metadata.artist);
-	lyrics_head_sync();
-	alt_pills_sync();
-	update_fav_button();
-	update_format_label(state);
-
-	if (strcmp(cover_shown_path, state->live_cover) != 0) {
-		refresh_cover(state->live_cover);
-	}
-}
-
-// The mirror of the Qobuz favourites has arrived, so the star may need to
-// change face. It comes from the qobuzsync worker, hence the bounce onto the
-// UI thread.
-
-static void fav_refresh_async(void *user) {
-	(void)user;
-	update_fav_button();
-}
-
-static void qobuz_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
-static void tidal_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
-
-// The Qobuz id of the loaded track, 0 when what is playing does not come from
-// Qobuz. This is the question that splits the star and "add to playlist" in
-// two: a user's own file is written to the local database, a Qobuz track to
-// the account.
-static long current_qobuz_track(void) {
-	device_state_t state;
-	device_state_get(&state);
-	return state.current_file[0] ? qobuzcache_track_id(state.current_file) : 0;
-}
-
-// The podcast the playing episode belongs to, plus what following it needs:
-// title, author and cover. All from the sidecar written when the episode was
-// downloaded -- no network, which listening to an already cached episode may
-// well not have.
-static bool podcast_current_feed(long long *id_out, podcast_feed_t *feed_out) {
-	device_state_t state;
-	device_state_get(&state);
-	if (state.live || !state.current_file[0]) {
-		return false;
-	}
-	long long id = 0;
-	if (!podcastcache_feed_id(state.current_file, &id) || id <= 0) {
-		return false;
-	}
-	if (id_out) {
-		*id_out = id;
-	}
-	if (feed_out) {
-		memset(feed_out, 0, sizeof(*feed_out));
-		feed_out->id = id;
-		// The podcast name is also the episode's album tag: see
-		// podcastcache_write_sidecars(), which writes it to both places on
-		// purpose.
-		snprintf(feed_out->title, sizeof(feed_out->title), "%.*s", (int)sizeof(feed_out->title) - 1,
-				 state.metadata.album);
-		podcastcache_tag(state.current_file, "feed_author", feed_out->author, sizeof(feed_out->author));
-		podcastcache_tag(state.current_file, "feed_image", feed_out->image, sizeof(feed_out->image));
-	}
-	return true;
-}
-
-static bool current_podcast_episode(void) {
-	device_state_t state;
-	device_state_get(&state);
-	return state.current_file[0] && podcastcache_is_episode(state.current_file);
-}
-
-// The playing episode's podcast, for callers outside the player (the control
-// centre): the same lookup the player uses for its own star, exposed so both
-// stars say the same thing.
-bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out) {
-	return podcast_current_feed(id_out, feed_out);
-}
-
-// The same for Tidal. Two separate questions rather than one returning "which
-// service": the two caches live in different directories, so a path can answer
-// yes to at most one, which makes it impossible by construction for the player
-// to believe a track comes from both.
-static long current_tidal_track(void) {
-	device_state_t state;
-	device_state_get(&state);
-	return state.current_file[0] ? tidalcache_track_id(state.current_file) : 0;
-}
-
-// The Qobuz mark, top right, when what is playing comes from there. Same place
-// and same purpose as the live badge for radio: say where the music comes from
-// without taking space from anything else.
-//
-// The question is the star's own -- is the file in the Qobuz cache? -- so
-// there is no extra state to keep in step.
-static void update_qobuz_badge(void) {
-	// The marks share one corner and can never appear together: a track comes
-	// from one service only. So which one shows is decided here, rather than
-	// leaving each badge to hide itself -- which is how they would eventually
-	// have overlapped.
-	bool from_qobuz = !live_mode && current_qobuz_track() != 0;
-	bool from_tidal = !live_mode && !from_qobuz && current_tidal_track() != 0;
-	bool from_podcast = !live_mode && !from_qobuz && !from_tidal && current_podcast_episode();
-
-	if (qobuz_badge) {
-		if (from_qobuz) {
-			lv_obj_set_hidden(qobuz_badge, false);
-			lv_obj_move_foreground(qobuz_badge);
-		} else {
-			lv_obj_set_hidden(qobuz_badge, true);
-		}
-	}
-	if (tidal_badge) {
-		if (from_tidal) {
-			lv_obj_set_hidden(tidal_badge, false);
-			lv_obj_move_foreground(tidal_badge);
-		} else {
-			lv_obj_set_hidden(tidal_badge, true);
-		}
-	}
-	if (podcast_badge) {
-		if (from_podcast) {
-			lv_obj_set_hidden(podcast_badge, false);
-			lv_obj_move_foreground(podcast_badge);
-		} else {
-			lv_obj_set_hidden(podcast_badge, true);
-		}
-	}
 }
 
 // Repaints the star from the database: filled yellow when the loaded track
@@ -3736,40 +3054,13 @@ static void update_fav_button(void) {
 		return;
 	}
 
-	// A station is starred in the radio favourites, not the music library:
-	// there is no file to put in the database, and the list the star feeds is
-	// the one on the Radio page.
-	radio_station_t station;
-	bool starred = false;
-	long qobuz_id = 0;
-	long tidal_id = 0;
-	long long feed_id = 0;
-	if (radio_current_station(&station)) {
-		starred = radio_fav_contains(station.uuid);
-	} else if (podcast_current_feed(&feed_id, NULL)) {
-		// On a podcast the star does not mark a liked track: it follows the
-		// podcast, so it turns up in the followed list without searching. The
-		// list is on the card, so the answer is immediate and nothing has to
-		// be asked of the network.
-		starred = podcastsubs_is_followed(feed_id);
-	} else if ((qobuz_id = current_qobuz_track()) > 0) {
-		// A Qobuz track: the star reports what is on the account, not what is
-		// in the local database. Until the mirror arrives it is drawn empty
-		// and asked for -- one request per session, not one per song.
-		starred = qobuzsync_is_favorite(qobuz_id);
-		qobuzsync_favorites_refresh(qobuz_favorites_changed);
-	} else if ((tidal_id = current_tidal_track()) > 0) {
-		starred = tidalsync_is_favorite(tidal_id);
-		tidalsync_favorites_refresh(tidal_favorites_changed);
-	} else {
-		// device_state, not audio_get_current_file(): the star is drawn from
-		// one source and toggled from another, and when the two disagreed the
-		// star never filled in -- the tap wrote the right track to the
-		// database while the drawing looked up a different one.
-		device_state_t state;
-		device_state_get(&state);
-		starred = state.current_file[0] && library_fav_contains(state.current_file);
-	}
+	// device_state, not audio_get_current_file(): the star is drawn from one
+	// source and toggled from another, and when the two disagreed the star
+	// never filled in -- the tap wrote the right track to the database while
+	// the drawing looked up a different one.
+	device_state_t state;
+	device_state_get(&state);
+	bool starred = state.current_file[0] && library_fav_contains(state.current_file);
 
 	// The star's colour is decided here and nowhere else. This function runs
 	// last on every track change, so anything that tints the star elsewhere is
@@ -3789,81 +3080,12 @@ static void update_fav_button(void) {
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
 }
 
-// The outcome of a Qobuz star, from the qobuzsync worker. Success says
-// nothing -- the filled star already did; failure has to be said, because the
-// star had filled in optimistically and is about to empty again.
-static char fav_error[192];
-
-static void fav_error_async(void *user) {
-	(void)user;
-	if (fav_error[0]) {
-		gui_notify_popup(fav_error);
-	}
-	update_fav_button();
-}
-
-static void qobuz_fav_done(bool ok, const char *error, void *user) {
-	(void)user;
-	snprintf(fav_error, sizeof(fav_error), "%s", ok ? "" : (error && error[0] ? error : tr("qobuz_favourites_failed")));
-	gui_post(fav_error_async, NULL);
-}
-
-static void tidal_fav_done(bool ok, const char *error, void *user) {
-	(void)user;
-	snprintf(fav_error, sizeof(fav_error), "%s", ok ? "" : (error && error[0] ? error : tr("tidal_favourites_failed")));
-	gui_post(fav_error_async, NULL);
-}
-
 static void fav_btn_event_cb(lv_event_t *e) {
 	(void)e;
-
-	radio_station_t station;
-	if (radio_current_station(&station)) {
-		if (radio_fav_contains(station.uuid)) {
-			radio_fav_remove(station.uuid);
-		} else {
-			radio_fav_add(&station);
-		}
-		update_fav_button();
-		return;
-	}
-
-	// A podcast: the star follows or unfollows it. Written to the card at
-	// once, so switching the player off a moment later does not lose it.
-	long long feed_id = 0;
-	podcast_feed_t feed;
-	if (podcast_current_feed(&feed_id, &feed)) {
-		if (podcastsubs_is_followed(feed_id)) {
-			podcastsubs_unfollow(feed_id);
-		} else {
-			podcastsubs_follow(&feed);
-		}
-		update_fav_button();
-		return;
-	}
 
 	device_state_t state;
 	device_state_get(&state);
 	if (!state.current_file[0]) {
-		return;
-	}
-
-	// A Qobuz track goes into the account's favourites. Saving it in the local
-	// database would mean keeping the path of a cache file that will be gone
-	// twenty tracks from now, and invisible from any other device.
-	long qobuz_id = qobuzcache_track_id(state.current_file);
-	if (qobuz_id > 0) {
-		bool want = !qobuzsync_is_favorite(qobuz_id);
-		qobuzsync_favorite_toggle(qobuz_id, want, qobuz_fav_done, NULL);
-		update_fav_button(); // the mirror has already flipped: shows at once
-		return;
-	}
-
-	long tidal_id = tidalcache_track_id(state.current_file);
-	if (tidal_id > 0) {
-		bool want = !tidalsync_is_favorite(tidal_id);
-		tidalsync_favorite_toggle(tidal_id, want, tidal_fav_done, NULL);
-		update_fav_button();
 		return;
 	}
 
@@ -3892,35 +3114,7 @@ static void update_format_label(const device_state_t *state) {
 		return;
 	}
 
-	if (state->live) {
-		// A lossy station is quoted by its bitrate, a lossless one by depth and
-		// rate like a track from the card ("16/44.1 FLAC"). The codec is the
-		// decoder's, not the directory's claim. Nothing at all until the first
-		// frame has been decoded.
-		radio_now_t now;
-		radio_get_now(&now);
-		if (now.bits > 0 && now.sample_rate > 0 && now.codec[0]) {
-			lv_label_set_text_fmt(format_label, "%d/%g %s", now.bits, now.sample_rate / 1000.0, now.codec);
-		} else if (now.bitrate > 0) {
-			lv_label_set_text_fmt(format_label, "%d kbps %s", now.bitrate, now.codec[0] ? now.codec : "MP3");
-		} else if (now.codec[0]) {
-			lv_label_set_text(format_label, now.codec);
-		} else {
-			lv_label_set_text(format_label, "");
-		}
-		return;
-	}
-
 	if (state->stream_sample_rate <= 0 || !state->current_file[0]) {
-		lv_label_set_text(format_label, "");
-		return;
-	}
-
-	// Nothing on a podcast. "16/44.1 MP3" is true and useless: an episode is
-	// not chosen for its audio quality, there is no better version to buy, and
-	// the number takes the line under the title without saying anything worth
-	// knowing.
-	if (podcastcache_is_episode(state->current_file)) {
 		lv_label_set_text(format_label, "");
 		return;
 	}
@@ -3954,21 +3148,16 @@ static void update_format_label(const device_state_t *state) {
 
 	// A lossy format has no bit depth of its own: "16/44.1 MP3" describes the
 	// PCM leaving the decoder, not the file, and is equally true of a 96 kbps
-	// MP3 and a 320 kbps one. What an MP3, an AAC or an Opus is -- exactly as
-	// for a radio station -- is its bitrate.
+	// MP3 and a 320 kbps one. What an MP3, an AAC or an Opus is, is its
+	// bitrate.
 	if (audio_stream_is_lossy()) {
-		// The nominal figure first, the one written in the file. It is the
-		// only one showable on a Qobuz or Tidal track: the cache file is still
-		// growing while it plays, so the bytes-over-seconds average climbed on
-		// screen until the download finished and it settled.
+		// The nominal figure first, the one written in the file.
 		int kbps = audio_get_stream_bitrate_kbps();
 
 		// When the file does not declare one (a variable-bitrate MP3, a silent
-		// AAC) the real average stands in -- but only once the download has
-		// finished, for the reason just given.
+		// AAC) the real average stands in.
 		struct stat st;
-		if (kbps <= 0 && !qobuzcache_owns(state->current_file) && !tidalcache_owns(state->current_file) &&
-			state->progress_total_secs > 0.5 && stat(state->current_file, &st) == 0 && st.st_size > 0) {
+		if (kbps <= 0 && state->progress_total_secs > 0.5 && stat(state->current_file, &st) == 0 && st.st_size > 0) {
 			kbps = (int)((double)st.st_size * 8.0 / state->progress_total_secs / 1000.0 + 0.5);
 		}
 
@@ -3984,65 +3173,6 @@ static void update_format_label(const device_state_t *state) {
 
 	int bits = audio_get_stream_bits();
 	lv_label_set_text_fmt(format_label, "%d/%g %s", bits > 0 ? bits : 16, state->stream_sample_rate / 1000.0, name);
-}
-
-// The speed setting of what is playing: an episode has its own, apart from the
-// books'.
-static bool speed_is_podcast(void) { return podcast_mode && !audiobook_mode; }
-
-static int speed_current_permille(void) {
-	return speed_is_podcast() ? podcast_speed_permille() : audiobook_speed_permille();
-}
-
-// The gauge wears the accent colour whenever the book or episode is not at
-// normal speed, the way the repeat glyph it stands in for marks a mode that is
-// on.
-static void update_speed_button(void) {
-	if (!speed_btn_icon) {
-		return;
-	}
-	bool normal = speed_current_permille() == AUDIOBOOK_SPEED_NORMAL;
-	lv_obj_set_style_image_recolor(speed_btn_icon, normal ? lv_color_make(100, 100, 100) : chrome_accent(), 0);
-	lv_obj_set_style_image_recolor_opa(speed_btn_icon, LV_OPA_COVER, 0);
-}
-
-static void speed_pick(void *user) {
-	int permille = (int)(intptr_t)user;
-	if (speed_is_podcast()) {
-		podcast_set_speed_permille(permille);
-		permille = podcast_speed_permille();
-	} else {
-		audiobook_set_speed_permille(permille);
-		permille = audiobook_speed_permille();
-	}
-	// Straight through to the playback thread: it picks the factor up on the
-	// next block, so the change is heard within a period rather than at the
-	// next track.
-	audio_set_speed((double)permille / 1000.0);
-	update_speed_button();
-}
-
-static void speed_btn_event_cb(lv_event_t *e) {
-	static const int CHOICES[] = {500, 750, 1000, 1250, 1500, 1750, 2000};
-	static const char *const LABELS[] = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "1.75x", "2.0x"};
-	enum { CHOICE_COUNT = sizeof(CHOICES) / sizeof(CHOICES[0]) };
-
-	// Zeroed, not just filled field by field: popover_item_t also has
-	// `checked`, and stack garbage in it puts a tick on a random entry -- along
-	// with the different row layout a tick brings.
-	//
-	// The tick belongs here for the same reason it does in the Qobuz quality
-	// menu: this is a choice between alternatives, not a list of actions, so
-	// the current one has to be visible.
-	popover_item_t items[CHOICE_COUNT] = {0};
-	int current = speed_current_permille();
-	for (int i = 0; i < CHOICE_COUNT; i++) {
-		items[i].label = LABELS[i];
-		items[i].action = speed_pick;
-		items[i].user = (void *)(intptr_t)CHOICES[i];
-		items[i].checked = CHOICES[i] == current;
-	}
-	popover_show(lv_event_get_current_target(e), items, CHOICE_COUNT);
 }
 
 // Updates the repeat-mode button's icon and colour to reflect the active mode.
@@ -4090,27 +3220,6 @@ static void update_repeat_button(void) {
 // per the active playback mode. If a next track starts, refresh the UI to it;
 // otherwise playback simply stays stopped (end of folder in normal mode).
 static void handle_track_finished(void) {
-	// What is playing came from DLNA: the queue belongs to the phone, not to
-	// the player. Tell it the track finished and wait for the next URL,
-	// instead of drawing from a local queue one entry long.
-	if (dlna_owns_playback()) {
-		dlna_notify_finished();
-		return;
-	}
-
-	// "Stop at the end of the episode": the queue is left exactly where it is,
-	// which is what the player already does when a queue simply runs out. Asked
-	// here and not at a boundary inside the file, because for a podcast the end
-	// of the episode IS the end of the track -- there is no chapter to watch
-	// for, which is what makes this the cheaper half of the audiobook's version.
-	char path[512];
-	audio_get_current_file(path, sizeof(path));
-	if (podcast_stop_at_episode_end() && podcastcache_is_episode(path)) {
-		fprintf(stderr, "player: end of the episode; not starting the next\n");
-		refresh_now_playing();
-		return;
-	}
-
 	if (device_state_advance_auto(NULL, 0)) {
 		refresh_now_playing();
 	} else {
@@ -4143,38 +3252,9 @@ static void update_progress(void) {
 	device_state_t state;
 	device_state_get(&state);
 
-	// The live source moves under the player: the station's own name comes
-	// with the connection, the on-air title arrives later and keeps changing,
-	// the artwork lands when its download finishes -- and the whole thing
-	// ends by itself when a station drops for good. None of that goes through
-	// a track change, so it is followed here.
-	{
-		static bool was_live;
-		static unsigned last_serial;
-		unsigned serial = radio_now_serial();
-
-		if (state.live != was_live) {
-			was_live = state.live;
-			last_serial = serial;
-			// In or out of live: the whole display changes hands.
-			refresh_now_playing();
-			device_state_get(&state);
-		} else if (state.live && serial != last_serial) {
-			last_serial = serial;
-			refresh_live_texts(&state);
-		}
-	}
-
-	// Asked on every poll and not only at a track change, for the routes that
-	// are not one: a phone claiming the output over AirPlay does not change the
-	// track -- it takes the DAC away under the one that is loaded -- and the
-	// answer here has to follow it. Two string compares and a struct copy,
-	// twice a second.
+	// Asked on every poll and not only at a track change, so a book starting or
+	// ending is followed. A struct copy, twice a second.
 	update_layout(&state);
-	// Likewise the transport: radio.txt can be reloaded under a station, which
-	// decides whether previous and next are there for it.
-	apply_live_mode(state.live);
-	apply_connecting();
 
 	// The bar itself is set by set_progress_label() below, which knows
 	// whether it stands for the file or for the chapter.
@@ -4192,60 +3272,18 @@ static void update_progress(void) {
 
 	set_progress_label(state.progress_current_secs, current_total_length);
 	wave_refresh(cover_shown_path, state.progress_current_secs);
-	if (state.status == AUDIO_STATUS_PLAYING && !state.live) {
+	if (state.status == AUDIO_STATUS_PLAYING) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
 	lyrics_request(&state);
 	lyrics_follow(state.progress_current_secs);
 	apply_playback_status(state.status);
-	// Asked every poll rather than only on a track change: the answer comes
-	// from the audiobook index, which a scan finishing can change under a
-	// track that is already playing. Both answers come from the path every
-	// time -- a flag raised at start would have to be cleared on every route
-	// by which the track can change, and the first one forgotten leaves the
-	// player dressed as a podcast over a song.
-	apply_audiobook_mode(!state.live && audiobook_is_playing(),
-						 !state.live && podcastcache_is_episode(state.current_file));
 	update_format_label(&state); // the rate/bits settle shortly after the start
 
 	// The status LED follows playback promptly from here (the battery poll
 	// only comes round once a minute). Only writes when the colour changes.
-	// A podcast lights purple instead of the sample-rate colour.
 	led_update_playback(state.status == AUDIO_STATUS_PLAYING, state.stream_sample_rate,
-						!state.live && podcastcache_is_episode(state.current_file),
-						!state.live && audio_get_dsd_multiple() > 0);
-
-	// Where the book got to. Not the same thing as "remember track" below and
-	// not subject to its switch: that setting is about which track comes back
-	// on the next boot, while this is the whole point of a book -- it is
-	// remembered per book, it survives listening to something else in between,
-	// and turning it off would make the feature meaningless. Throttled inside
-	// audiobook_note_position(); forced whenever playback stops or pauses, so
-	// a shutdown loses at most a few seconds.
-	if (!state.live && audiobook_mode) {
-		bool stopped_itself = audiobook_auto_stop(&state);
-
-		static audio_status_t book_last_status = AUDIO_STATUS_STOPPED;
-		bool changed = state.status != book_last_status;
-		book_last_status = state.status;
-		// Not when it has just stopped itself: that path already wrote the
-		// position it stopped at, and this snapshot is from before the seek.
-		if (!stopped_itself) {
-			audiobook_note_position(state.progress_current_secs, state.progress_total_secs,
-									changed || state.status != AUDIO_STATUS_PLAYING);
-		}
-	}
-
-	// Where a podcast episode got to, kept per episode in the same spirit:
-	// throttled inside podcaststate_note(), forced when the playback state
-	// changes.
-	if (!state.live && podcastcache_is_episode(state.current_file)) {
-		static audio_status_t episode_last_status = AUDIO_STATUS_STOPPED;
-		bool episode_changed = state.status != episode_last_status;
-		episode_last_status = state.status;
-		podcaststate_note(state.current_file, state.progress_current_secs, state.progress_total_secs,
-						  episode_changed);
-	}
+						audio_get_dsd_multiple() > 0);
 
 	// "Remember track". The decision, and the writing, live in device_state.c:
 	// the power menu and the automatic shutdown have to do the same thing on
@@ -4256,67 +3294,17 @@ static void update_progress(void) {
 static void play_btn_event_cb(lv_event_t *e) {
 	(void)e;
 
-	// A live stream has no position to come back to, so this is a stop, not a
-	// pause: the connection goes, the station stays on screen, and pressing
-	// play again reconnects to it. Not while it is still connecting.
-	if (radio_is_active()) {
-		if (radio_is_connecting()) {
-			return;
-		}
-		if (radio_is_playing()) {
-			radio_stop();
-		} else {
-			radio_resume();
-		}
-		player_refresh_now_playing();
-		return;
-	}
-
 	audio_status_t new_status = device_state_toggle_play_pause();
 	apply_playback_status(new_status); // optimistic UI update; next poll reconciles against the real status
 }
 
-// What the on-screen prev/next buttons do. On a book or a podcast they are
-// jumps of seconds; on a track they are previous/next, Spotify style -- within
-// the first few seconds of a track prev moves to the previous one, later it
+// What the on-screen prev/next buttons do: previous/next, Spotify style -- within the
+// first few seconds of a track prev moves to the previous one, later it
 // restarts the current one. Public so the control centre can do exactly this:
-// the same buttons cannot mean two different things in the two places. (The
-// physical side keys stay episode changes on a podcast: see
-// player_key_prev/next.)
-// Previous and next on a stream. True when the press was the stream's: it
-// changed station along the list the station came from, or there was nowhere
-// to go, or the station is still connecting (see apply_connecting()), and it
-// did nothing. False when no station is loaded and the press is the queue's.
-static bool live_step(int step) {
-	if (!radio_is_active()) {
-		return false;
-	}
-	if (radio_is_connecting()) {
-		return true;
-	}
-	if (radio_step(step)) {
-		refresh_now_playing();
-	}
-	return true;
-}
-
+// the same buttons cannot mean two different things in the two places.
 void player_screen_prev(void) {
-	if (live_step(-1)) {
-		return;
-	}
-
 	device_state_t state;
 	device_state_get(&state);
-
-	// On a book these two are not "previous chapter" and "next chapter": they
-	// are ten seconds back and ten seconds on, which is what somebody who
-	// missed a sentence reaches for. Chapters have their own list.
-	if (audiobook_mode || podcast_mode) {
-		int back = podcast_mode && !audiobook_mode ? podcast_skip_back() : audiobook_skip_back();
-		audiobook_seek_by(-(double)back, &state);
-		update_progress();
-		return;
-	}
 
 	// Past the first three seconds, prev restarts the track instead of leaving
 	// it: the same rule every player follows, so a double press is what goes
@@ -4333,19 +3321,6 @@ void player_screen_prev(void) {
 }
 
 void player_screen_next(void) {
-	if (live_step(1)) {
-		return;
-	}
-
-	if (audiobook_mode || podcast_mode) {
-		device_state_t state;
-		device_state_get(&state);
-		int fwd = podcast_mode && !audiobook_mode ? podcast_skip_forward() : audiobook_skip_forward();
-		audiobook_seek_by((double)fwd, &state);
-		update_progress();
-		return;
-	}
-
 	if (device_state_next(NULL, 0)) {
 		refresh_now_playing();
 	}
@@ -4373,31 +3348,6 @@ void player_key_play_pause(void) {
 }
 
 void player_key_next(void) {
-	if (live_step(1)) {
-		return;
-	}
-
-	// On a track coming from DLNA, "next" is a question for the phone: the
-	// queue is its own.
-	if (dlna_owns_playback()) {
-		dlna_request_next();
-		return;
-	}
-
-	// The side keys stay previous/next track on a podcast, deliberately. A
-	// book is a single file, so "next track" means nothing there and the keys
-	// become jumps. A podcast sits in a real queue of episodes: if the side
-	// keys also jumped thirty seconds, there would be no way to reach the next
-	// episode without opening the queue. This way both exist -- jumps on
-	// screen, episode change under the finger.
-	if (audiobook_mode) {
-		device_state_t state;
-		device_state_get(&state);
-		audiobook_seek_by((double)audiobook_skip_forward(), &state);
-		update_progress();
-		return;
-	}
-
 	if (device_state_next(NULL, 0)) {
 		refresh_now_playing();
 	}
@@ -4405,29 +3355,8 @@ void player_key_next(void) {
 }
 
 void player_key_prev(void) {
-	if (live_step(-1)) {
-		return;
-	}
-
 	device_state_t state;
 	device_state_get(&state);
-
-	if (dlna_owns_playback()) {
-		// As elsewhere: within the first few seconds go back to the start,
-		// later ask for the previous track -- only here the phone is asked.
-		if (state.progress_current_secs > 3.0) {
-			device_state_seek(0);
-		} else {
-			dlna_request_prev();
-		}
-		return;
-	}
-
-	if (audiobook_mode) {
-		audiobook_seek_by(-(double)audiobook_skip_back(), &state);
-		update_progress();
-		return;
-	}
 
 	if (state.progress_current_secs > 3.0) {
 		device_state_seek(0);
@@ -4439,51 +3368,8 @@ void player_key_prev(void) {
 	update_progress();
 }
 
-// The book's menu. A book with no chapters still lists them, and says so when
-// asked: a plainer answer than an entry that comes and goes between books.
-static void book_chapters_action(void *user) {
-	(void)user;
-	if (audiobook_has_chapters) {
-		chapters_open();
-	} else {
-		gui_notify_popup("player_this_audiobook_has_no_chapters_2");
-	}
-}
-
-static void book_add_bookmark_action(void *user) {
-	(void)user;
-	audiobookextras_add_bookmark();
-}
-
-static void book_bookmarks_action(void *user) {
-	(void)user;
-	audiobookextras_open_current_bookmarks();
-}
-
-static void book_summary_action(void *user) {
-	(void)user;
-	audiobookextras_open_current_summary();
-}
-
-// The overflow button: the book's menu on a book, the episode queue on a
-// podcast, the track menu on anything else.
+// The overflow button: the track menu.
 static void more_btn_event_cb(lv_event_t *e) {
-	if (audiobook_mode) {
-		static const popover_item_t BOOK_ITEMS[] = {
-			{"chapters", book_chapters_action, NULL},
-			{"audiobook_add_bookmark", book_add_bookmark_action, NULL},
-			{"bookmarks", book_bookmarks_action, NULL},
-			{"audiobook_summary", book_summary_action, NULL},
-		};
-		popover_show(lv_event_get_current_target(e), BOOK_ITEMS, (int)(sizeof(BOOK_ITEMS) / sizeof(BOOK_ITEMS[0])));
-		return;
-	}
-	// A podcast has no chapters: it has episodes, and the episodes are already
-	// the queue. The button goes straight there.
-	if (podcast_mode) {
-		trackmenu_open_queue();
-		return;
-	}
 	trackmenu_open(lv_event_get_current_target(e));
 }
 
@@ -4602,8 +3488,8 @@ void player_play_file(const char *filepath) {
 }
 
 // audio_pause() rather than device_state_toggle_play_pause(): this is a pause,
-// not a toggle, and the toggle would start a stopped radio station playing
-// again. The button glyph is corrected here rather than left to the next poll
+// not a toggle, and the toggle would start a stopped track playing again.
+// The button glyph is corrected here rather than left to the next poll
 // because half a second of a pause button over a paused track reads as a
 // control that did not take.
 player_layout_t player_layout_get(void) { return layout_choice; }
@@ -4628,8 +3514,8 @@ void player_layout_set(player_layout_t layout) {
 	config_set_int("screen", "player_layout_alt", (int)layout);
 	config_save();
 
-	// Not apply_layout() directly: choosing Alternative while a radio station
-	// is on must not put the alternative arrangement up. What the setting does
+	// Not apply_layout() directly: choosing Alternative while a book is
+	// on must not put the alternative arrangement up. What the setting does
 	// is change the answer update_layout() will give, so it is asked again.
 	device_state_t state;
 	device_state_get(&state);
@@ -4657,20 +3543,6 @@ static void sleep_timer_cb(lv_timer_t *timer) {
 		return;
 	}
 
-	// A book being put down has two things to settle that a track does not: the
-	// rewind that the next play would otherwise add -- it is for a sentence
-	// somebody interrupted, not for one the player stopped on purpose -- and
-	// the position, written through rather than left to the ten second throttle.
-	if (audiobook_is_playing()) {
-		device_state_t state;
-		device_state_get(&state);
-		audiobook_suppress_rewind_once();
-		audio_pause();
-		apply_playback_status(AUDIO_STATUS_PAUSED);
-		audiobook_note_position(state.progress_current_secs, 0, true);
-		return;
-	}
-
 	audio_pause();
 	apply_playback_status(AUDIO_STATUS_PAUSED);
 }
@@ -4684,7 +3556,7 @@ void player_refresh_artist(void) {
 	}
 	device_state_t state;
 	device_state_get(&state);
-	if (state.live || !state.current_file[0]) {
+	if (!state.current_file[0]) {
 		return;
 	}
 	scrolltext_set(song_artist_label, metadata_shown_artist(&state.metadata));
@@ -4803,16 +3675,7 @@ void player_set_statusbar_always(bool on) {
 	bar_always = on;
 	back_btn_player_below_bar(on);
 
-	// The marks in the artwork's corner, and everything lined up with the
-	// chevron, follow it down or back up.
-	if (!studio_up) {
-		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
-		for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
-			if (marks[i]) {
-				lv_obj_align(marks[i], LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-			}
-		}
-	}
+	// Everything lined up with the chevron follows it down or back up.
 	if (layout_studio_now) {
 		studio_place();
 	}
@@ -5363,26 +4226,6 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_center(repeat_btn_icon);
 	update_repeat_button(); // the icon for the mode already in force
 
-	// The playback-speed gauge, in exactly the same corner: on a book the
-	// repeat mode is meaningless and the speed is the thing worth reaching,
-	// so one hides and the other appears in its place.
-	lv_obj_t *speed_btn = lv_btn_create(player_controls_buttons);
-	speed_btn_obj = speed_btn;
-	lv_obj_set_ignore_layout(speed_btn, true);
-	lv_obj_set_size(speed_btn, 56, 56);
-	lv_obj_set_style_bg_opa(speed_btn, 0, 0);
-	lv_obj_set_style_shadow_width(speed_btn, 0, 0);
-	lv_obj_add_event_cb(speed_btn, speed_btn_event_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_align(speed_btn, LV_ALIGN_LEFT_MID, 0, 0);
-	lv_obj_set_ext_click_area(speed_btn, CORNER_BTN_EXT_CLICK);
-	lv_obj_set_hidden(speed_btn, true);
-
-	speed_btn_icon = lv_image_create(speed_btn);
-	lv_image_set_src(speed_btn_icon, &icon_play_speed);
-	lv_obj_add_style(speed_btn_icon, &theme_style_icon, 0);
-	lv_obj_center(speed_btn_icon);
-	update_speed_button();
-
 	// The overflow menu, mirroring the repeat button on the right: queue and
 	// details in an iOS-style popover next to the button.
 	lv_obj_t *more_btn = lv_btn_create(player_controls_buttons);
@@ -5396,7 +4239,6 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_ext_click_area(more_btn, CORNER_BTN_EXT_CLICK);
 
 	lv_obj_t *more_icon = lv_image_create(more_btn);
-	more_btn_icon = more_icon;
 	lv_image_set_src(more_icon, &icon_ellipsis_vertical);
 	lv_obj_add_style(more_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor(more_icon, lv_color_make(150, 150, 150), 0);
@@ -5416,7 +4258,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_center(prev_icon);
 
 	lv_obj_add_event_cb(prev_btn, prev_btn_event_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED); // see apply_connecting()
+	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED);
 
 	// Play/pause: a white disc, with the glyph carrying the colour.
 	play_btn = lv_btn_create(player_controls_buttons);
@@ -5463,45 +4305,6 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(cover_panel, 0, 0);
 	lv_obj_set_style_pad_all(cover_panel, 0, 0);
 	lv_obj_set_scrollable(cover_panel, false);
-
-	// The live badge, top right over the artwork: the one thing that has to be
-	// legible at a glance is that this is not a file being played but a
-	// broadcast going past. Red because that is what a live indicator is, and
-	// deliberately not the accent colour -- it says something about the
-	// stream, not about the theme.
-	live_badge = lv_label_create(cover_panel);
-	lv_label_set_text(live_badge, tr("player_live"));
-	lv_obj_set_style_text_font(live_badge, &font_ui_18, 0);
-	lv_obj_set_style_text_color(live_badge, lv_color_white(), 0);
-	lv_obj_set_style_bg_color(live_badge, lv_color_make(224, 27, 36), 0); // Adwaita red
-	lv_obj_set_style_bg_opa(live_badge, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(live_badge, 6, 0);
-	lv_obj_set_style_pad_hor(live_badge, 10, 0);
-	lv_obj_set_style_pad_ver(live_badge, 5, 0);
-	lv_obj_align(live_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-	lv_obj_set_hidden(live_badge, true);
-
-	// The Qobuz mark, in the same corner and for the same reason: say where
-	// what is playing comes from. It is the white-outlined image, legible even
-	// over a black cover, and is not recoloured (theme_style_icon would turn
-	// it into a solid square).
-	qobuz_badge = lv_image_create(cover_panel);
-	lv_image_set_src(qobuz_badge, &icon_qobuz_badge);
-	lv_obj_align(qobuz_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-	lv_obj_set_hidden(qobuz_badge, true);
-
-	// Same corner, same size: the marks replace each other instead of sitting
-	// side by side, and update_qobuz_badge() decides which.
-	tidal_badge = lv_image_create(cover_panel);
-	lv_image_set_src(tidal_badge, &icon_tidal_badge);
-	lv_obj_align(tidal_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-	lv_obj_set_hidden(tidal_badge, true);
-
-	// And the third, same corner and same size as the other two.
-	podcast_badge = lv_image_create(cover_panel);
-	lv_image_set_src(podcast_badge, &icon_podcast_badge);
-	lv_obj_align(podcast_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
-	lv_obj_set_hidden(podcast_badge, true);
 
 	// Shown while there is no artwork for the current track.
 	cover_placeholder_icon = lv_image_create(cover_panel);

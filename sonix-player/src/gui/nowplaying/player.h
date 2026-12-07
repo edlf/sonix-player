@@ -4,7 +4,6 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/shell/gui.h"
 #include "src/system/library/library.h"
-#include "src/system/streaming/podcast.h" // podcast_feed_t
 
 #include "lvgl/lvgl.h"
 
@@ -28,11 +27,6 @@ void player_refresh_artist(void);
 // brings their page in when it is the file playing.
 void player_lyrics_reload(const char *path);
 
-// The "4/12" under the progress bar: the place in the queue as the screen shows
-// it (the deal's order under shuffle) and the length. False, with both zero,
-// where the screen shows nothing -- one track, a book, DLNA, a stream.
-bool player_queue_position(int *position, int *count);
-
 // ---------------------------------------------------------------------------
 // The three arrangements of the now-playing page
 //
@@ -48,7 +42,7 @@ bool player_queue_position(int *position, int *count);
 //
 // Which one is actually in force also depends on what is playing: see the note
 // on layout_alternative in player.c. Waveform is for a file on the card; Studio
-// takes whatever is playing, a station included.
+// takes whatever is playing.
 //
 // The names below are the ones the code has always used; the pills say
 // Normale, Waveform and Alternativo. ALTERNATIVE is the one the pill calls
@@ -94,14 +88,10 @@ void player_key_next(void);
 void player_key_prev(void);
 
 // What the player's on-screen prev/next buttons do: seconds-sized skips on an
-// audiobook or podcast, previous/next track otherwise. The control centre
+// audiobook, previous/next track otherwise. The control centre
 // calls these so that it behaves exactly like the player.
 void player_screen_prev(void);
 void player_screen_next(void);
-
-// The feed of the episode being played, for the control centre's star button.
-// Returns true and fills id/feed when a podcast is playing.
-bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out);
 
 bool player_sheet_is_open(void);
 

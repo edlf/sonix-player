@@ -28,9 +28,6 @@ void toast_success(const char *text);
 void toast_error(const char *text);
 void toast_plain(const char *text);
 
-// The same green card with a glyph the caller picks, for a confirmation whose
-// own symbol says more than a tick does: a bookmark saved wears a bookmark.
-void toast_glyph(const lv_image_dsc_t *glyph, const char *text);
 
 // The card with a spinner instead of a glyph, for work the user waits on. It
 // stays, and a tap does not take it away, until toast_busy_end() or the next

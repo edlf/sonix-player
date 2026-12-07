@@ -1108,7 +1108,7 @@ static bool panel_shows_artist(const panel_t *p) {
 	if (!show_artist || p->from_paths) {
 		return false;
 	}
-	if ((p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_NONE) || p->kind == LIBRARY_LIST_MOST_PLAYED) {
+	if (p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_NONE) {
 		return (artist_lists & MEDIALIST_ARTIST_TRACKS) != 0;
 	}
 	if ((p->kind == LIBRARY_LIST_ALBUMS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_YEAR)) ||
@@ -1170,7 +1170,7 @@ static bool panel_selectable(const panel_t *p) {
 	}
 	return p->kind == LIBRARY_LIST_TRACKS || p->kind == LIBRARY_LIST_ALBUMS || p->kind == LIBRARY_LIST_ARTISTS ||
 		   p->kind == LIBRARY_LIST_ALBUM_ARTISTS || p->kind == LIBRARY_LIST_PLAYLIST ||
-		   p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_MOST_PLAYED;
+		   p->kind == LIBRARY_LIST_FAVOURITES;
 }
 
 // What a row stands for in the selection: its position on a playlist, which
@@ -3127,7 +3127,7 @@ static bool take_one_path_cb(const char *name, const char *path, const char *art
 // Starting a whole artist
 //
 // The corner button on an artist's records opens a small card in the middle of
-// the screen -- the shape the Gearboy pause menu uses -- rather than doing one
+// the screen rather than doing one
 // thing. There are three sensible ways to start an artist and no reason to
 // choose one of them for the user.
 //
@@ -3180,8 +3180,7 @@ static library_index_t *menu_tracks_open(panel_t *p) {
 	window_update(p);
 
 	library_index_t *ix = NULL;
-	if (p->kind == LIBRARY_LIST_TRACKS || p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_PLAYLIST ||
-		p->kind == LIBRARY_LIST_MOST_PLAYED) {
+	if (p->kind == LIBRARY_LIST_TRACKS || p->kind == LIBRARY_LIST_FAVOURITES || p->kind == LIBRARY_LIST_PLAYLIST) {
 		ix = library_index_clone(p->ix);
 	} else if (p->kind == LIBRARY_LIST_ALBUMS) {
 		ix = library_index_open(LIBRARY_LIST_TRACKS, p->filter, p->filter_value[0] ? p->filter_value : NULL,
@@ -4916,7 +4915,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// last level; an album list narrowed to one artist or genre is the middle
 	// one; everything else is where a walk starts.
 	bool tracks_like = (kind == LIBRARY_LIST_TRACKS || kind == LIBRARY_LIST_FAVOURITES ||
-						kind == LIBRARY_LIST_PLAYLIST || kind == LIBRARY_LIST_MOST_PLAYED);
+						kind == LIBRARY_LIST_PLAYLIST);
 	bool artist_albums =
 		kind == LIBRARY_LIST_ALBUMS && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST ||
 										filter == LIBRARY_FILTER_GENRE || filter == LIBRARY_FILTER_YEAR);
@@ -4974,7 +4973,6 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// on the name lists, where a row is not a set of tracks.
 	bool want_play = artist_albums || (kind == LIBRARY_LIST_ALBUMS && filter == LIBRARY_FILTER_NONE) ||
 					 kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_PLAYLIST ||
-					 kind == LIBRARY_LIST_MOST_PLAYED ||
 					 (kind == LIBRARY_LIST_TRACKS &&
 					  (filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_ARTIST ||
 					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_ALBUM));
@@ -5048,13 +5046,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// newest belongs on top.
 	bool desc = (sortable && sort_desc) || (kind == LIBRARY_LIST_FAVOURITES && fav_reversed);
 
-	// Most played starts out empty for a reason of its own: nothing has been
-	// listened to long enough yet, not a library still to scan. Its note is
-	// wrapped inside the page, since a translation can run wider than the
-	// screen; the usual one keeps the width of its own lines.
-	bool most_played = kind == LIBRARY_LIST_MOST_PLAYED;
-	lv_label_set_text(p->empty, tr(most_played ? "medialist_most_played_empty" : "library_empty_note"));
-	lv_obj_set_width(p->empty, most_played ? lv_pct(90) : LV_SIZE_CONTENT);
+	lv_label_set_text(p->empty, tr("library_empty_note"));
+	lv_obj_set_width(p->empty, LV_SIZE_CONTENT);
 
 	p->from_paths = false;
 	p->list_order = order;
@@ -5257,45 +5250,4 @@ void medialist_init(gui_config_t *cfg) {
 	power_pause_in_standby(index_timer);
 	theme_register_refresh(index_theme_refresh);
 	theme_register_refresh(head_theme_refresh);
-}
-
-// ---------------------------------------------------------------------------
-// The order, for SonixLink
-// ---------------------------------------------------------------------------
-
-// The same decisions the corner buttons make in the list itself: which lists
-// can be reversed or put by date or by year.
-void medialist_list_order(library_list_t kind, library_filter_t filter, library_order_t *order, bool *desc) {
-	bool sortable = (kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
-					(kind == LIBRARY_LIST_ALBUMS && filter == LIBRARY_FILTER_NONE) || kind == LIBRARY_LIST_ARTISTS ||
-					kind == LIBRARY_LIST_ALBUM_ARTISTS;
-	library_order_t sort_order = LIBRARY_ORDER_DEFAULT;
-	bool sort_desc = false;
-	sort_order_for(kind, filter, &sort_order, &sort_desc);
-	if (order) {
-		*order = sort_order;
-	}
-	if (desc) {
-		*desc = (sortable && sort_desc) || (kind == LIBRARY_LIST_FAVOURITES && fav_reversed);
-	}
-}
-
-void medialist_sort_prefs(unsigned *desc_mask, unsigned *added_mask, bool *artist_by_album, bool *favourites_reversed) {
-	// The app knows names and dates, not years: a list the player runs by year
-	// is described to it as A-Z rather than as a direction it would apply to
-	// the names.
-	if (desc_mask) {
-		*desc_mask = sort_desc_mask & ~sort_year_mask;
-	}
-	if (added_mask) {
-		*added_mask = sort_added_mask;
-	}
-	// An artist's tracks always run by title now; their records are a page of
-	// their own.
-	if (artist_by_album) {
-		*artist_by_album = false;
-	}
-	if (favourites_reversed) {
-		*favourites_reversed = fav_reversed;
-	}
 }

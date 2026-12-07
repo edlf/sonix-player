@@ -25,8 +25,8 @@ static void child_exec(const char *const argv[], bool own_session) {
 	}
 	// Normal priority, whatever the thread that started it runs at. The
 	// threads that start programs run in the background (SCHED_IDLE or nice
-	// 10), and a child inherits that: wpa_supplicant, udhcpc, dmrd and
-	// shairport would get the core only when the interface leaves it idle.
+	// 10), and a child inherits that: wpa_supplicant and udhcpc
+	// would get the core only when the interface leaves it idle.
 	// HiBy's sys_server started them all at normal priority.
 	struct sched_param normal;
 	memset(&normal, 0, sizeof(normal));

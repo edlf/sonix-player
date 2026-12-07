@@ -57,7 +57,7 @@ lv_obj_t *settingsrow_action(lv_obj_t *parent, const char *name, lv_event_cb_t c
 
 // Paints a row's chevron: active gives it the "on" green at full strength,
 // otherwise it goes back to the quiet themed one. For rows whose page carries
-// something that can be switched on (Equaliser, MSEB).
+// something that can be switched on (Equaliser, PEQ).
 void settingsrow_chevron_active(lv_obj_t *row, bool active);
 
 // A card with a name, its current value on the right, and a slider underneath

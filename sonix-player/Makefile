@@ -7,8 +7,6 @@ TARGET_BIN = sonix_player
 LAUNCH_BIN = sonix_launch
 # Built from logo/, see "sonix_logo" below.
 LOGO_BIN = sonix_logo
-# Built from webcgi/, see "sonix_webcgi" below.
-WEBCGI_BIN = sonix_webcgi
 
 # The unstripped copy of the target binary, kept beside the stripped one.
 #
@@ -21,7 +19,6 @@ TARGET_DEBUG_BIN = sonix_player_debug
 LVGL_DIR = $(CURDIR)/lvgl
 
 CC = gcc
-CXX = g++
 
 # The target build is Buildroot's: buildroot/package/sonix-player in
 # sonix-tree runs it (`./build_rootfs.sh sonix-player-rebuild` there) with its
@@ -29,13 +26,12 @@ CXX = g++
 # wavpack, found through PKG_CONFIG_TARGET. Run by hand, these have to point
 # at a Buildroot output's host/bin.
 CROSS_CC ?=
-CROSS_CXX ?=
 CROSS_STRIP ?=
 PKG_CONFIG_TARGET ?= pkg-config
 
 ifneq ($(filter target $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN),$(MAKECMDGOALS)),)
 ifeq ($(CROSS_CC),)
-$(error the target is built by Buildroot: ./build_rootfs.sh sonix-player-rebuild in sonix-tree (or give CROSS_CC, CROSS_CXX, CROSS_STRIP and PKG_CONFIG_TARGET))
+$(error the target is built by Buildroot: ./build_rootfs.sh sonix-player-rebuild in sonix-tree (or give CROSS_CC, CROSS_STRIP and PKG_CONFIG_TARGET))
 endif
 endif
 
@@ -74,10 +70,9 @@ endif
 #                               readdir()/stat() fail with EOVERFLOW on an inode
 #                               or offset wider than 32 bits, which an exFAT
 #                               card produces routinely.
-CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
+CFLAGS = -O3 -g -Wall -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1
 
-# Warnings on top of -Wall, for the player's own C (src/, not LVGL and not the
-# Game Boy core's C++). Each one either found nothing in this code or found
+# Warnings on top of -Wall, for the player's own C (src/, not LVGL). Each one either found nothing in this code or found
 # something that was fixed; none is there for show.
 #
 #   -Wextra                     less -Wmissing-field-initializers: a partly
@@ -162,73 +157,41 @@ TARGET_CFLAGS = $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -
 # -O on the command line is the one that counts).
 #
 # -O3 inlines and unrolls, and the code grows with it: worth it where the
-# player spends its time with music playing or a game running, and nowhere
+# player spends its time with music playing, and nowhere
 # else. Locked into RAM as all the code is (see above), the rest at -O2 is
 # about half a megabyte given back, and on a core with a small instruction
 # cache, smaller code is seldom slower code.
 #
-# The hot paths: the audio chain and its effects, the decoders, the Game Boy
-# core, and LVGL's software renderer and colour mixing.
+# The hot paths: the audio chain and its effects, the decoders, and LVGL's
+# software renderer and colour mixing.
 #
 # TARGET_OPT is per object: the default level everywhere, the hot one on the
 # objects matching TARGET_HOT_PATTERNS.
 TARGET_DEFAULT_OPT = -O2
 TARGET_HOT_OPT = -O3
-TARGET_HOT_PATTERNS = build_target/system/audio/% build_target/system/decode/% build_target/gb/% \
+TARGET_HOT_PATTERNS = build_target/system/audio/% build_target/system/decode/% \
 					  build_target/lvgl/src/draw/sw/% build_target/lvgl/src/misc/lv_color%
 TARGET_OPT = $(TARGET_DEFAULT_OPT)
 $(TARGET_HOT_PATTERNS): TARGET_OPT = $(TARGET_HOT_OPT)
 
-# The C++ in this project is the Game Boy core (src/gb, Gearboy) plus the facade
-# that makes it callable from the player, which is C.
-#
-#   -DGEARBOY_DISABLE_DISASSEMBLER  drops the disassembler and the breakpoints:
-#       they are for Gearboy's own debugger, which is not here.
-#   -fno-exceptions -fno-rtti       the core uses neither, and without them a
-#       few tables and some dead code go away.
-#   The -I are needed because Gearboy's sources include each other by short name
-#       ("Video.h"), as if they were in their own directory -- which is how they
-#       sit upstream, and they are not touched so that the next update does not
-#       have to be merged by hand.
-#   -Wno-attributes                 Gearboy declares InvalidOPCode() noinline
-#       first and inline afterwards. Upstream code, left alone on purpose (see
-#       src/gb/README.md).
-GB_CFLAGS = -DGEARBOY_DISABLE_DISASSEMBLER -fno-exceptions -fno-rtti -Wno-attributes \
-			-Isrc/gb/core -Isrc/gb/miniz
-HOST_CXXFLAGS = $(HOST_CFLAGS) $(GB_CFLAGS)
-TARGET_CXXFLAGS = $(TARGET_CFLAGS) $(GB_CFLAGS)
-
 # Link flags
-#
-# -static-libstdc++ -static-libgcc: the Game Boy core is the only C++ on the
-# device, and the firmware packer leaves libstdc++.so out of the image, so the
-# player carries the little of it the core uses.
-#
-# Target only. On the host they ask for a static libstdc++ that most
-# distributions do not ship, and the link fails with "cannot find -lstdc++".
-GB_LDFLAGS = -static-libstdc++ -static-libgcc
+
 HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs $(PLAYER_PKGS))
 #
 # --gc-sections: the other half of -ffunction-sections (see TARGET_CFLAGS).
 TARGET_LDFLAGS = $(TARGET_LIB_LIBS) -lpthread -lm -ldl -lasound \
-				 $(GB_LDFLAGS) -Wl,--gc-sections $(NOPIE_LDFLAGS)
+				 -Wl,--gc-sections $(NOPIE_LDFLAGS)
 
-# Source files. src/gb holds a .c as well (the miniz shell) alongside the C++
-# core, so both searches reach into it.
+# Source files
 APP_SRCS := $(shell find src -name '*.c')
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -type f -name '*.c')
-
-# The C++ here is the Game Boy core under src/gb/core plus its facade. Separate
-# list because it takes different flags, and the link goes through the C++
-# compiler so that libstdc++ comes along.
-APP_CXX_SRCS := $(shell find src/gb -name '*.cpp')
-HOST_LD = $(CXX)
-TARGET_LD = $(CROSS_CXX)
+HOST_LD = $(CC)
+TARGET_LD = $(CROSS_CC)
 
 # Object files
-HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(APP_CXX_SRCS:src/%.cpp=build_host/%.opp) \
+HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) \
 			$(LVGL_SRCS:$(LVGL_DIR)/%.c=build_host/lvgl/%.o)
-TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
+TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) \
 			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o)
 
 .PHONY: all host target clean compile_commands.json warn
@@ -249,41 +212,15 @@ $(HOST_BIN): $(HOST_OBJS)
 	$(HOST_LD) -o $@ $(HOST_OBJS) $(HOST_LDFLAGS)
 	@echo "Host build complete: Run './$(HOST_BIN)' to start the simulator."
 
-# The key that opens streaming-keys.bin (src/system/streaming/streamkeys.h),
-# kept outside git and compiled into streamkeys.c. The header is rewritten only
-# when the key changes. Without the key file the build still works and the
-# player reads only a plain streaming-keys.ini.
-STREAMKEYS_KEY ?= streaming-keys.key
-STREAMKEYS_KEY_H = build_gen/streamkeys_key.h
-$(STREAMKEYS_KEY_H): FORCE
-	@mkdir -p $(dir $@)
-	@{ echo '// Generated by the Makefile from $(STREAMKEYS_KEY). Not in git.'; \
-	  if [ -f "$(STREAMKEYS_KEY)" ]; then \
-		hex=$$(tr -dc '0-9a-fA-F' < "$(STREAMKEYS_KEY)"); \
-		[ $${#hex} -eq 64 ] || { echo "$(STREAMKEYS_KEY) is not 32 bytes of hex" >&2; exit 1; }; \
-		echo '#define STREAMKEYS_KEY_LEN 32'; \
-		echo "static const unsigned char streamkeys_key[STREAMKEYS_KEY_LEN] = {$$(echo $$hex | sed 's/../0x&,/g')};"; \
-	  else \
-		echo '#define STREAMKEYS_KEY_LEN 0'; \
-	  fi; } > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; \
-		if [ -f "$(STREAMKEYS_KEY)" ]; then echo "streamkeys: key from $(STREAMKEYS_KEY)"; \
-		else echo "streamkeys: no $(STREAMKEYS_KEY), this build reads only a plain streaming-keys.ini"; fi; fi
-build_host/system/streaming/streamkeys.o build_target/system/streaming/streamkeys.o: $(STREAMKEYS_KEY_H)
-
 build_host/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) $(APP_WARN) $(WARN_ERROR) -c $< -o $@
-
-build_host/%.opp: src/%.cpp
-	@mkdir -p $(dir $@)
-	$(CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 build_host/lvgl/%.o: $(LVGL_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -c $< -o $@
 
-target: $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN) $(WEBCGI_BIN) compile_commands.json
+target: $(TARGET_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json
 
 $(TARGET_BIN): $(TARGET_OBJS)
 	$(TARGET_LD) -o $@ $(TARGET_OBJS) $(TARGET_LDFLAGS)
@@ -327,23 +264,6 @@ $(LOGO_BIN): logo/sonix_logo.c src/system/image/stb_image.h
 	@echo "sonix_logo: $$(wc -c < $@) bytes"
 
 # ---------------------------------------------------------------------------
-# sonix_webcgi
-#
-# The Wi-Fi transfer page's CGI programs, one program under all their names
-# (webcgi/sonix_webcgi.c, src/system/net/webcgi.h). libc only: thttpd starts
-# it once per request.
-# ---------------------------------------------------------------------------
-
-WEBCGI_CFLAGS = -Os -Wall -Wextra -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -fdata-sections \
-				-I. $(NOPIE_CFLAGS)
-WEBCGI_LDFLAGS = -Wl,--gc-sections $(NOPIE_LDFLAGS)
-
-$(WEBCGI_BIN): webcgi/sonix_webcgi.c src/system/net/webcgi.h
-	$(CROSS_CC) $(WEBCGI_CFLAGS) -o $@ $< $(WEBCGI_LDFLAGS)
-	$(CROSS_STRIP) $@
-	@echo "sonix_webcgi: $$(wc -c < $@) bytes"
-
-# ---------------------------------------------------------------------------
 # Splitting the link output in two
 #
 # The cross strip and not the host one. /usr/bin/strip is built for x86-64 and
@@ -365,7 +285,7 @@ strip-target:
 # included. Rewritten only when they differ, so a change of flags rebuilds
 # everything and nothing else does.
 TARGET_FLAGS_STAMP = build_target/.flags
-TARGET_FLAGS_LINE = $(TARGET_CFLAGS) $(APP_WARN) | $(TARGET_CXXFLAGS) | $(TARGET_DEFAULT_OPT) $(TARGET_HOT_OPT) $(TARGET_HOT_PATTERNS)
+TARGET_FLAGS_LINE = $(TARGET_CFLAGS) $(APP_WARN) | $(TARGET_DEFAULT_OPT) $(TARGET_HOT_OPT) $(TARGET_HOT_PATTERNS)
 $(TARGET_FLAGS_STAMP): FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(TARGET_FLAGS_LINE)' | cmp -s - $@ || \
@@ -376,10 +296,6 @@ build_target/%.o: src/%.c $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CROSS_CC) $(TARGET_CFLAGS) $(APP_WARN) $(TARGET_OPT) -c $< -o $@
 
-build_target/%.opp: src/%.cpp $(TARGET_FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(CROSS_CXX) $(TARGET_CXXFLAGS) $(TARGET_OPT) -c $< -o $@
-
 build_target/lvgl/%.o: $(LVGL_DIR)/%.c $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CROSS_CC) $(TARGET_CFLAGS) $(TARGET_OPT) -c $< -o $@
@@ -389,11 +305,9 @@ compile_commands.json:
 	@python3 generate_compile_commands.py
 
 clean:
-	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) $(LOGO_BIN) $(WEBCGI_BIN) compile_commands.json compile_flags.txt
+	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) $(LOGO_BIN) compile_commands.json compile_flags.txt
 
 # Header dependencies recorded by -MMD (see CFLAGS). The dashes keep make quiet
-# on the first build, when no .d files exist yet. The C++ objects end in .opp
-# so the two compile rules cannot overlap, which is why both suffixes are
-# substituted -- otherwise make reads an object file as a makefile.
--include $(patsubst %.opp,%.d,$(patsubst %.o,%.d,$(HOST_OBJS)))
--include $(patsubst %.opp,%.d,$(patsubst %.o,%.d,$(TARGET_OBJS)))
+# on the first build, when no .d files exist yet.
+-include $(HOST_OBJS:%.o=%.d)
+-include $(TARGET_OBJS:%.o=%.d)

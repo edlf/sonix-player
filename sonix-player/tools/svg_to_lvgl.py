@@ -58,7 +58,6 @@ ICONS = [
     ("folder-root.svg", "folder_root", 34), # browser corner: back to the card root
     ("file.svg", "file", 32),
     ("music-settings.svg", "music_settings", 34),
-    ("book-finished.svg", "book_finished", 34),  # the Audiobooks page's corner: the finished books
     ("audio-waveform.svg", "audio_waveform", 34),
     # AutoEq search corner: download the headphone index again.
     ("autoeq-update.svg", "autoeq_update", 34),
@@ -67,18 +66,12 @@ ICONS = [
     ("repeat-off.svg", "repeat_off", 30),
     ("play.svg", "play", 40),
     ("pause.svg", "pause", 40),
-    # A live stream has no position to come back to, so on a radio the same
-    # button stops. Smaller than play/pause: a solid square of the same side
-    # reads heavier than either of them.
-    ("stop.svg", "stop", 34),
     # The status bar's playback indicator, from its own outlined glyphs: the
     # player's filled play/pause are too heavy at bar size.
     ("play-status.svg", "play_status", 26),
     ("pause-status.svg", "pause_status", 26),
     # The same place when a phone is playing rather than the player. It
     # replaces play/pause instead of joining them, and shares their size.
-    ("airplay-status.svg", "airplay_status", 26),
-    ("sonixlink-status.svg", "sonixlink_status", 26),
     # Detect changes, beside play/pause: looking over the card, then done.
     ("database-search.svg", "library_checking", 26),
     ("database-check.svg", "library_checked", 26),
@@ -91,19 +84,11 @@ ICONS = [
     ("skip-back.svg", "skip_back_large", 42),
     ("skip-forward.svg", "skip_forward_large", 42),
     ("music-note.svg", "music_note", 128),
-    # Placeholders that swap in for the music note in the same box: a radio
-    # station, an AirPlay sender and a DLNA renderer are not tracks.
-    ("radio-player.svg", "radio_player", 128),
-    ("airplay-page-icon.svg", "airplay_page", 128),
-    ("dlna-page-icon.svg", "dlna_page", 128),
     # Status bar. The charging shell and its bolt are separate bitmaps so the
     # bolt can be yellow while the shell stays white.
     ("battery.svg", "battery", 38),
     ("battery-charging-body.svg", "battery_charging_body", 38),
     ("battery-charging-bolt.svg", "battery_charging_bolt", 38),
-    # The same cell for the ebook reader's footer strip, where the text is 16
-    # and the status bar's cell would be twice the height of its line.
-    ("battery.svg", "battery_small", 26),
     # Volume: three states of the same glyph, picked by level.
     ("volume.svg", "volume_mute", 30),
     ("headphones.svg", "headphones", 26), # jack indicator beside the volume
@@ -120,7 +105,6 @@ ICONS = [
     # the 56 px one on a search hit.
     ("music-2.svg", "music2", 32),
     ("artist.svg", "artist", 32),
-    ("podcast-list.svg", "podcast_list", 40), # 40 px for the 60 px podcast rows
     ("artist-album.svg", "artist_album", 32),
     ("genre.svg", "genre", 32),
     ("album.svg", "album", 32),
@@ -136,10 +120,6 @@ ICONS = [
     # up while they come down.
     ("year-arrow-down.svg", "sort_year_asc", 34),
     ("year-arrow-up.svg", "sort_year_desc", 34),
-    # The audiobook lists also run by when a book was last listened to, and a
-    # series by the number of each book in it.
-    ("history.svg", "sort_played", 34),
-    ("list-ordered.svg", "sort_series", 34),
     ("album.svg", "album_corner", 34),  # built, and currently unused
     # Cover Flow draws this in a 210 px square where a cover is missing.
     ("album.svg", "album_big", 96),
@@ -190,28 +170,15 @@ ICONS = [
     # 24 units, so 56 px of bitmap is a ~33 px bar.
     ("control-center-line.svg", "control_center_line", 56),
     # The control centre's round toggles.
-    ("mseb.svg", "mseb", 46),
     ("equalizer.svg", "equalizer", 46),
     ("lineout.svg", "lineout", 46),
     ("fade-track.svg", "fade_track", 46),
     ("low-gain.svg", "low_gain", 46),
     ("high-gain.svg", "high_gain", 46),
-    # AirPlay and SonixLink carry the same drawing as their status bar glyph at
-    # circle size: the toggle and the symbol it raises must read as one thing.
-    ("airplay-status.svg", "airplay_quick", 46),
     ("peq.svg", "peq_quick", 46),
-    ("sonixlink-status.svg", "sonixlink_quick", 46),
-    # DLNA's menu tile is a coloured square, so the circle carries the line
-    # drawing of the logo instead.
-    ("dlna-quick.svg", "dlna_quick", 46),
-    # Wi-Fi transfer: a folder with the two arrows of a sync, since the tile's
-    # own drawing is a coloured square.
-    ("wifi-transfer-quick.svg", "wifi_transfer_quick", 46),
-    # One sleep timer per kind of listening: there are three of them, and
-    # stopping one from the control centre must not stop another.
+    # One sleep timer per kind of listening: there are two of them, and
+    # stopping one from the control centre must not stop the other.
     ("sleep-timer-music.svg", "sleep_music_quick", 46),
-    ("sleep-timer-audiobook.svg", "sleep_audiobook_quick", 46),
-    ("sleep-timer-podcast.svg", "sleep_podcast_quick", 46),
     # Gapless: two drawings and not one recoloured, because what changes is
     # the gap itself -- the two halves apart while off, closed up while on.
     ("gapless-on-quick.svg", "gapless_on_quick", 46),
@@ -227,8 +194,6 @@ ICONS = [
     ("files-image.svg", "files_image", 32),
     ("files-text.svg", "files_text", 32),
     ("files-update.svg", "files_update", 32),
-    ("files-gamepad.svg", "files_game", 32),
-    ("files-book.svg", "files_book", 32),
     # The bin in a file's action menu. Not icon_delete, which despite the name
     # is the keyboard's backspace arrow.
     ("trash.svg", "trash", 34),
@@ -241,31 +206,12 @@ ICONS = [
     # Moving them by hand is arrow_down_up, next to it.
     ("circle-dashed-check.svg", "select_mode", 34),
     ("plus.svg", "plus", 36),
-    ("minus.svg", "minus", 36),             # the metronome: one beat per minute slower
     ("import.svg", "import", 34), # brings an .m3u from the card into the player's folder
     ("reset.svg", "reset", 36),             # MSEB / equalizer: back to flat
     ("circle-check.svg", "circle_check", 64), # the confirmation popup
     ("circle-alert.svg", "circle_alert", 64), # ...and what a failure shows instead
-    ("book-headphones.svg", "book_headphones", 128),
-    ("book-headphones.svg", "book_headphones_row", 64), # audiobook rows with no cover
     # Music and Audiobooks with no card in the slot, or the card at a computer.
     ("sd-card.svg", "sd_card", 128),
-    # Podcasts on the card: the badge on a cover (copied in, or downloaded by
-    # Sonix), the line without a network, the empty folder, the OPML files.
-    ("sd-card.svg", "sd_card_badge", 16),
-    ("arrow-down-to-line.svg", "download_badge", 16),
-    # Downloading the chosen episodes, on the disc of a podcast's page.
-    ("arrow-down-to-line.svg", "download", 34),
-    ("wifi-off.svg", "wifi_off", 30),
-    ("folder-open.svg", "folder_open", 80),
-    ("file-down.svg", "file_down", 34),
-    # An episode's state in its row, and the play and pause buttons of the podcast pages.
-    ("check.svg", "check_small", 22),
-    ("play.svg", "play_small", 26),
-    ("pause.svg", "pause_small", 26),
-    # The same glyph the podcast rows use, at the size the three the player
-    # stands in with are drawn: an episode with no artwork gets this one.
-    ("podcast-list.svg", "podcast_cover", 128),
     # Player extras. Shuffle and shuffle-repeat share a button.
     ("shuffle.svg", "shuffle", 30),
     ("shuffle-repeat.svg", "shuffle_repeat", 30),
@@ -275,41 +221,16 @@ ICONS = [
     ("arrow-down-up.svg", "arrow_down_up", 34),
     ("star.svg", "star", 32),
     ("star-filled.svg", "star_filled", 32),
-    ("star.svg", "star_corner", 34),
     # Over the lyrics, beside the star or the ellipsis: look the words up again
     # on LRCLIB, to replace them. The star's size, since the two sit together.
     ("lyrics-search.svg", "lyrics_search", 32),
-    ("radio-recent.svg", "radio_recent", 34), # stations played most recently
-    ("custom-radio.svg", "radio_custom", 34), # the stations written into radio.txt
-    # Under a station's name: the stream's quality, one glyph in four colours
-    # that follow the theme, so white like the rest of this list and tinted by
-    # the page (radiopage.c). The size of the track rows' quality badges.
-    ("radio-quality.svg", "radio_quality", 26),
     ("refresh.svg", "refresh", 34), # the Processes page's refresh
-    # Audiobook transport: the four jumps the two buttons can be set to, plus
-    # the chapter list. Which pair is on screen follows Settings -> Audiobooks
-    # -> Change controls, so all of them are built.
-    ("prev_10.svg", "prev_10", 50),
-    ("next_10.svg", "next_10", 50),
-    ("prev_30.svg", "prev_30", 50),
-    ("next_30.svg", "next_30", 50),
-    ("prev_60.svg", "prev_60", 50),
-    ("next_60.svg", "next_60", 50),
-    ("chapter.svg", "chapter", 34),
-    # The same place on a podcast, where the queue is the episode list.
-    ("podcast-episodes.svg", "podcast_episodes", 34),
-    # The playback-speed gauge, in the repeat button's place while a book plays.
-    ("play-speed.svg", "play_speed", 34),
     # The DAC page's charging toggle.
     ("zap.svg", "zap", 34),
     ("zap-off.svg", "zap_off", 34),
-    # Corner buttons: Qobuz quality and sign-out, the remap page's side swap,
-    # and Gearboy's two save states.
-    ("qobuz-quality.svg", "qobuz_quality", 34),
+    # Corner buttons: sign-out and the remap page's side swap.
     ("log-out.svg", "log_out", 34),
     ("swap-remap.svg", "swap_remap", 34),
-    ("save-state.svg", "save_state", 34),
-    ("load-state.svg", "load_state", 34),
     # The turning wheel, at two sizes: beside a row it is a detail, in the
     # middle of the screen it is the only thing being looked at.
     ("loader-circle.svg", "loader_small", 26),
@@ -363,23 +284,6 @@ ICONS = [
     ("transparency.svg", "airpods_transparency", 32),
     ("adaptive.svg", "airpods_adaptive", 32),
 
-    # The EPUB reader. The first three are the bar that opens on a long press
-    # in the middle of the page, at 44 px because they are finger targets. The
-    # three after are the page-turn styles in the theme settings, beside a name
-    # at the size of a line of text.
-    ("chapter.svg", "ebook_chapter", 44),
-    ("font-settings.svg", "ebook_font", 44),
-    ("book-theme.svg", "ebook_theme", 44),
-    ("fast-turn.svg", "ebook_turn_fast", 34),
-    ("scroll-turn.svg", "ebook_turn_slide", 34),
-    ("vertical-turn.svg", "ebook_turn_vertical", 34),
-    # The shelf's placeholder, in a 300 px tall tile and beside a row.
-    ("ebook-cover.svg", "ebook_cover", 96),
-    ("ebook-cover.svg", "ebook_cover_small", 40),
-    # Bookmarks: the Books page's corner button, and the glyph in the popup
-    # that confirms a save.
-    ("bookmark.svg", "bookmark", 36),
-    ("bookmark-check.svg", "bookmark_check", 64),
     # The heart that jumps out when the coffee QR code is closed. 160 px
     # because the animation grows it to 1:1 and no further.
     ("heart.svg", "heart", 160),
@@ -401,9 +305,8 @@ COLOR_ICONS = [
     ("hifi-quality.svg", "quality_hifi", 26),
     ("dsd-quality.svg", "quality_dsd", 26),
 
-    # The three pages where the player stops being a player.
+    # The two pages where the player stops being a player.
     ("dac-icon-page.png", "dac_page", 200),
-    ("sonixlink-icon-page.png", "sonixlink_page", 200),
     ("bluetooth-receiver-icon-page.png", "bluetooth_receiver_page", 200),
 
     ("music.png", "menu_music", MAIN_MENU_ICON_SIZE),
@@ -415,45 +318,20 @@ COLOR_ICONS = [
     ("genre.png", "menu_genre", SECTION_ICON_SIZE),
     ("year.png", "menu_year", SECTION_ICON_SIZE),
     ("favourites.png", "menu_favourites", SECTION_ICON_SIZE),
-    ("most-played.png", "menu_most_played", SECTION_ICON_SIZE),
     ("explorer.png", "menu_explorer", SECTION_ICON_SIZE),
     ("playlist.png", "menu_playlist", SECTION_ICON_SIZE),
-    ("streaming.png", "menu_streaming", MAIN_MENU_ICON_SIZE),
     ("wireless.png", "menu_wireless", MAIN_MENU_ICON_SIZE),
     # The Wireless section's own grid.
     ("wifi-settings.png", "menu_wifi_settings", SECTION_ICON_SIZE),
     ("bluetooth.png", "menu_bluetooth", SECTION_ICON_SIZE),
-    ("airplay.png", "menu_airplay", SECTION_ICON_SIZE),
-    ("wifi-transfer.png", "menu_wifi_transfer", SECTION_ICON_SIZE),
-    ("sonixlink.png", "menu_sonixlink", SECTION_ICON_SIZE),
-    ("dlna.png", "menu_dlna", SECTION_ICON_SIZE),
-    # The Streaming section's own grid.
-    ("tidal.png", "menu_tidal", SECTION_ICON_SIZE),
-    ("qobuz.png", "menu_qobuz", SECTION_ICON_SIZE),
-    ("radio.png", "menu_radio", SECTION_ICON_SIZE),
-    ("podcast.png", "menu_podcast", SECTION_ICON_SIZE),
-    ("audiobooks.png", "menu_audiobooks", MAIN_MENU_ICON_SIZE),
-    ("audiobook-library.png", "menu_audiobook_library", SECTION_ICON_SIZE),
-    ("audiobook-series.png", "menu_audiobook_series", SECTION_ICON_SIZE),
-    ("audiobook-author.png", "menu_audiobook_author", SECTION_ICON_SIZE),
-    ("audiobook-continue.png", "menu_audiobook_continue", SECTION_ICON_SIZE),
     ("settings.png", "menu_settings", MAIN_MENU_ICON_SIZE),
+    # Audio settings on the main menu: the settings card in violet, opening
+    # the same page as the Music section's settings button.
+    ("audio-settings.png", "menu_audio_settings", MAIN_MENU_ICON_SIZE),
     ("more.png", "menu_more", MAIN_MENU_ICON_SIZE),
     # What lives inside "More", at section size.
     ("dac.png", "menu_dac", SECTION_ICON_SIZE),
-    ("gearboy.png", "menu_gearboy", SECTION_ICON_SIZE),
-    ("flappy-bird.png", "menu_flappy_bird", SECTION_ICON_SIZE),
-    ("ebook.png", "menu_books", SECTION_ICON_SIZE),
     ("file-explorer.png", "menu_file_explorer", SECTION_ICON_SIZE),
-    ("metronome.png", "menu_metronome", SECTION_ICON_SIZE),
-
-    # The service badges in the player's top right corner, where the radio puts
-    # its LIVE mark. They sit over the cover art, so these are the outlined
-    # versions rather than the menu ones, which would vanish on a dark cover.
-    # One size for all three: they replace each other in the same place.
-    ("qobuz-badge.png", "qobuz_badge", 52),
-    ("tidal-badge.png", "tidal_badge", 52),
-    ("podcast-badge.png", "podcast_badge", 52),
 ]
 
 

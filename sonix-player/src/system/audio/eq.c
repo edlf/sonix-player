@@ -31,7 +31,6 @@ static const double EQ_WIDTH_Q[EQ_WIDTHS] = {0.7, 1.1, 2.0};
 static volatile int band_tenths[EQ_BANDS]; // tenths of a dB, in steps of EQ_STEP_TENTHS
 static volatile int eq_enabled;
 static volatile int eq_width = EQ_WIDTH_NORMAL;
-static volatile int mseb_value[MSEB_BANDS];
 
 // PEQ. The bands are not `volatile`: they are structs, and a volatile struct is
 // not an atomic access in C, only slower code. The module's usual rule applies:
@@ -41,18 +40,9 @@ static peq_band_t peq_bands[PEQ_BANDS];
 static volatile int peq_enabled;
 static volatile int peq_preamp_tenths;
 
-// How far the sliders may travel. The stock player's own sliders run to 20;
-// the wider settings are for anyone who wants to push a characteristic past
-// what HiBy offers. The per-step dB scales below do not change with it, so 20
-// means exactly what it means on the original and a wider range simply reaches
-// further.
-static volatile int mseb_range = MSEB_RANGE_DEFAULT;
-
 // Where the named presets live, once the card's root is known.
-static char mseb_preset_dir[512];
 static char eq_preset_dir[512];
 static char peq_preset_dir[512];
-static volatile int mseb_enabled;
 static volatile unsigned settings_version = 1;
 
 // Soundfield: on/off and the stereo width in hundredths (100 = untouched).
@@ -301,24 +291,6 @@ void eq_init(void) {
 	cf_ready_rate = 0;
 	crossfeed_reset();
 
-	mseb_enabled = (int)config_get_int("mseb", "enabled", 0);
-	mseb_range = (int)config_get_int("mseb", "range", MSEB_RANGE_DEFAULT);
-	if (mseb_range != 20 && mseb_range != 40 && mseb_range != 100) {
-		mseb_range = MSEB_RANGE_DEFAULT;
-	}
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		char key[16];
-		snprintf(key, sizeof(key), "v%d", i);
-		long v = config_get_int("mseb", key, 0);
-		if (v < MSEB_VALUE_MIN) {
-			v = MSEB_VALUE_MIN;
-		}
-		if (v > MSEB_VALUE_MAX) {
-			v = MSEB_VALUE_MAX;
-		}
-		mseb_value[i] = (int)v;
-	}
-
 	peq_load();
 
 	settings_version++;
@@ -362,46 +334,6 @@ void eq_set_width(int width) {
 }
 
 int eq_get_width(void) { return eq_width; }
-
-// ---------------------------------------------------------------------------
-// MSEB settings. Same contract as the graphic EQ's: UI writes, audio thread
-// rebuilds on the next buffer.
-// ---------------------------------------------------------------------------
-
-// The stock engine's real parameter set, extracted from its data section:
-// master_temp (scale -0.06 across four filters) plus bass0 0.25, bass1 0.2,
-// thickness 0.12, vocal 0.125, female 0.1, male_vocal 0.1, female_vocal 0.1,
-// instruments 0.1, air 0.25 -- sliders -10..+10, like its presets
-// (e.g. {1,9,7,5,5,7,-6,10,7,-1}).
-const char *const mseb_band_name[MSEB_BANDS] = {
-	"eq_temperature", "eq_extended_bass", "eq_bass_texture", "eq_note_thickness", "eq_vocals",
-	"eq_female_overtones", "eq_male_vocal", "eq_female_vocal", "eq_instruments", "eq_air",
-};
-
-void mseb_set_enabled(bool enabled) {
-	mseb_enabled = enabled ? 1 : 0;
-	settings_version++;
-	config_set_int("mseb", "enabled", mseb_enabled);
-	config_save();
-}
-
-bool mseb_get_enabled(void) { return mseb_enabled != 0; }
-
-void mseb_set_value(int band, int value) {
-	if (band < 0 || band >= MSEB_BANDS) {
-		return;
-	}
-	if (value < -mseb_range) {
-		value = -mseb_range;
-	}
-	if (value > mseb_range) {
-		value = mseb_range;
-	}
-	mseb_value[band] = value;
-	settings_version++;
-}
-
-int mseb_get_value(int band) { return (band >= 0 && band < MSEB_BANDS) ? mseb_value[band] : 0; }
 
 // ---------------------------------------------------------------------------
 // The equalizer's own presets: the ready-made curves everyone expects, and
@@ -1120,161 +1052,6 @@ void peq_reset(void) {
 }
 
 
-int mseb_get_range(void) { return mseb_range; }
-
-void mseb_set_range(int range) {
-	if (range != 20 && range != 40 && range != 100) {
-		range = MSEB_RANGE_DEFAULT;
-	}
-	mseb_range = range;
-
-	// A narrower range has to bring the values that no longer fit back inside
-	// it, or the sliders would show something the engine is not doing.
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		if (mseb_value[i] > range) {
-			mseb_value[i] = range;
-		}
-		if (mseb_value[i] < -range) {
-			mseb_value[i] = -range;
-		}
-	}
-	settings_version++;
-
-	config_set_int("mseb", "range", range);
-	mseb_save();
-}
-
-void mseb_reset(void) {
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		mseb_value[i] = 0;
-	}
-	settings_version++;
-	mseb_save();
-}
-
-// ---------------------------------------------------------------------------
-// Named presets, one small file each in <card>/.local/MSEB.
-// ---------------------------------------------------------------------------
-
-void mseb_presets_set_dir(const char *sd_root) {
-	if (!sd_root || !sd_root[0]) {
-		mseb_preset_dir[0] = '\0';
-		return;
-	}
-	snprintf(mseb_preset_dir, sizeof(mseb_preset_dir), "%s/.local/MSEB", sd_root);
-}
-
-static bool preset_path(const char *name, char *out, size_t out_size) {
-	if (!mseb_preset_dir[0] || !name || !name[0] || strlen(name) > 100) {
-		return false;
-	}
-	for (const char *c = name; *c; c++) {
-		if (strchr("/\\:*?\"<>|", *c) != NULL) {
-			return false;
-		}
-	}
-	snprintf(out, out_size, "%s/%s.ini", mseb_preset_dir, name);
-	return true;
-}
-
-bool mseb_preset_save(const char *name) {
-	char path[700];
-	if (!preset_path(name, path, sizeof(path))) {
-		return false;
-	}
-
-	mkdir_with_parent(mseb_preset_dir); // on demand, like every other folder here
-
-	FILE *f = fopen(path, "w");
-	if (!f) {
-		fprintf(stderr, "mseb: cannot write '%s': %s\n", path, strerror(errno));
-		return false;
-	}
-	fprintf(f, "# MSEB preset\nrange=%d\n", mseb_range);
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		fprintf(f, "v%d=%d\n", i, mseb_value[i]);
-	}
-	fclose(f);
-	return true;
-}
-
-bool mseb_preset_load(const char *name) {
-	char path[700];
-	if (!preset_path(name, path, sizeof(path))) {
-		return false;
-	}
-
-	FILE *f = fopen(path, "r");
-	if (!f) {
-		return false;
-	}
-
-	int values[MSEB_BANDS] = {0};
-	int range = mseb_range;
-	char line[128];
-	while (fgets(line, sizeof(line), f)) {
-		int index = 0, value = 0;
-		if (sscanf(line, "range=%d", &value) == 1) {
-			range = value;
-		} else if (sscanf(line, "v%d=%d", &index, &value) == 2 && index >= 0 && index < MSEB_BANDS) {
-			values[index] = value;
-		}
-	}
-	fclose(f);
-
-	mseb_set_range(range); // the preset carries the range it was made at
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		mseb_set_value(i, values[i]);
-	}
-	mseb_save();
-	return true;
-}
-
-int mseb_preset_for_each(mseb_preset_cb_t cb, void *user) {
-	if (!cb || !mseb_preset_dir[0]) {
-		return 0;
-	}
-
-	DIR *dir = opendir(mseb_preset_dir);
-	if (!dir) {
-		return 0;
-	}
-
-	int count = 0;
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		size_t len = strlen(de->d_name);
-		if (len < 5 || strcasecmp(de->d_name + len - 4, ".ini") != 0) {
-			continue;
-		}
-		char name[128];
-		snprintf(name, sizeof(name), "%.*s", (int)(len - 4), de->d_name);
-		count++;
-		if (!cb(name, user)) {
-			break;
-		}
-	}
-	closedir(dir);
-	return count;
-}
-
-bool mseb_preset_delete(const char *name) {
-	char path[700];
-	if (!preset_path(name, path, sizeof(path))) {
-		return false;
-	}
-	return remove(path) == 0;
-}
-
-void mseb_save(void) {
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		char key[16];
-		snprintf(key, sizeof(key), "v%d", i);
-		config_set_int("mseb", key, mseb_value[i]);
-	}
-	config_save();
-}
-
 // ---------------------------------------------------------------------------
 // The filters. All state below belongs to the audio thread.
 // ---------------------------------------------------------------------------
@@ -1286,7 +1063,7 @@ typedef struct {
 	float z1[EQ_MAX_CHANNELS], z2[EQ_MAX_CHANNELS]; // direct form II transposed state
 } biquad_t;
 
-// The shapes a biquad can take. The first three serve MSEB and the graphic EQ;
+// The shapes a biquad can take. The first three serve the graphic EQ;
 // the last two come with the parametric and have no gain -- a low-pass does not
 // boost anything, it only cuts.
 enum { F_PEAK, F_LOWSHELF, F_HIGHSHELF, F_LOWPASS, F_HIGHPASS };
@@ -1314,39 +1091,12 @@ static int peq_filter_type(int type) {
 // "zero gain" does not mean "does nothing".
 static bool filter_uses_gain(int type) { return type == F_PEAK || type == F_LOWSHELF || type == F_HIGHSHELF; }
 
-typedef struct {
-	int slider;
-	int type;
-	int freq;
-	float db_per_step;
-	float q;
-} mseb_def_t;
-
-// What MSEB's sliders drive: the stock module's own bank, frequency by
-// frequency, with its per-step dB scales and its Q.
-//
-// Temperature is four filters and not one. The stock master_temp is a tilt made
-// of four overlapping high shelves, each cut by value * 0.06; folding them into
-// a single shelf carrying the combined 0.24 dB/step gives a curve of a
-// different shape, and -- because the automatic pre-gain below measures the
-// cascade rather than the declared gains -- a different level as well.
-static const mseb_def_t MSEB_DEFS[] = {
-	{0, F_HIGHSHELF, 33, -0.06f, 0.4425f},	  {0, F_HIGHSHELF, 231, -0.06f, 0.4425f},	// master_temp
-	{0, F_HIGHSHELF, 1617, -0.06f, 0.4425f},  {0, F_HIGHSHELF, 11319, -0.06f, 0.4425f}, // ...four of them
-	{1, F_LOWSHELF, 70, 0.25f, 0.7289f},	  {2, F_PEAK, 100, 0.20f, 0.8571f},			// bass0 / bass1
-	{3, F_PEAK, 200, 0.12f, 0.6667f},		  {4, F_PEAK, 650, 0.125f, 0.4041f},		// thickness / vocal
-	{5, F_PEAK, 3000, 0.10f, 1.4140f},		  {6, F_PEAK, 5800, 0.10f, 0.9991f},		// female / male_vocal
-	{7, F_PEAK, 9200, 0.10f, 0.9991f},		  {8, F_PEAK, 7500, 0.10f, 0.4041f}, // female_vocal / instruments
-	{9, F_HIGHSHELF, 10000, 0.25f, 0.7289f},											 // air
-};
-#define MSEB_FILTERS ((int)(sizeof(MSEB_DEFS) / sizeof(MSEB_DEFS[0])))
-
 // Fixed slots, one per possible filter, so a settings change updates
 // coefficients in place and the delay-line state carries over. Resetting the
 // state on every slider tick was an audible click, and the chain re-shuffling
 // positions made it a crackle while adjusting.
-#define CHAIN_SLOTS (MSEB_FILTERS + EQ_BANDS + PEQ_BANDS)
-#define PEQ_SLOT0 (MSEB_FILTERS + EQ_BANDS)
+#define CHAIN_SLOTS (EQ_BANDS + PEQ_BANDS)
+#define PEQ_SLOT0 EQ_BANDS
 static biquad_t chain[CHAIN_SLOTS];
 static bool chain_active[CHAIN_SLOTS];
 // The graphic equaliser and the parametric's headroom: what their samples are
@@ -1354,12 +1104,6 @@ static bool chain_active[CHAIN_SLOTS];
 static float pregain = 1.0f;
 static float pregain_target = 1.0f;
 
-// MSEB's, which is a different thing computed a different way -- see the note
-// over mseb_auto_preamp_db(). Kept in dB as well because the settings page
-// reports it and because it can be positive.
-static float mseb_pregain = 1.0f;
-static float mseb_pregain_target = 1.0f;
-static float mseb_pregain_db;
 static unsigned built_version;
 static int built_rate;
 
@@ -1564,166 +1308,15 @@ void eq_response_curve(const int *freqs, int count, int sample_rate, int *out_te
 	}
 }
 
-// ---------------------------------------------------------------------------
-// MSEB's own pre-gain
-//
-// The stock module does not take headroom off the peak of its curve. It
-// measures the combined response of its bank at 128 logarithmic frequencies,
-// weights those points on a curve of its own, and then searches for the offset
-// in dB that balances what is left above the line against what is left below
-// it. The answer can be negative, zero OR POSITIVE: a setting that cuts more
-// than it boosts gets some level handed back.
-//
-// So it is a level normalisation and not a clip guard, and the two disagree
-// almost everywhere. Four overlapping filters at +3 dB make a curve that peaks
-// well above +3; a filter that boosts and one that cuts partly cancel; a curve
-// that only cuts leaves the stock louder than a player that can only attenuate.
-//
-// It belongs to MSEB alone. The graphic equaliser and the parametric keep the
-// separate headroom further down, which is a Sonix stage and is not this: the
-// stock MSEB module has no idea they exist, and feeding their boosts into this
-// search would bend an algorithm that was reverse-engineered, not designed
-// here.
-//
-// The numbers below -- 128 points over three decades from 20 Hz, the two
-// weight ramps, ten halvings between -100 and +100 dB, the 0.2 ratio and the
-// 1e-6 floor -- are the stock module's, read out of it rather than chosen.
-// ---------------------------------------------------------------------------
-
-#define MSEB_PROBE_POINTS 128
-#define MSEB_PROBE_DECADES 3.0
-#define MSEB_PROBE_START_HZ 20.0
-#define MSEB_PROBE_RISING 30 // the first points, weighted 1.0 up to 2.0
-#define MSEB_SEARCH_ROUNDS 10
-#define MSEB_SEARCH_RATIO 0.2f
-#define MSEB_SEARCH_FLOOR 1.0e-6f
-
-// The weights, which depend on nothing and are built once. The heaviest point
-// is around 100 Hz and the weight falls away towards the top of the band, so
-// what happens under the voice counts for more than what happens above it.
-static float mseb_weight[MSEB_PROBE_POINTS];
-static bool mseb_weight_ready;
-
-static void mseb_weights_build(void) {
-	if (mseb_weight_ready) {
-		return;
-	}
-	for (int i = 0; i < MSEB_PROBE_RISING; i++) {
-		mseb_weight[i] = 1.0f + (float)i / (float)(MSEB_PROBE_RISING - 1);
-	}
-	int falling = MSEB_PROBE_POINTS - MSEB_PROBE_RISING;
-	for (int j = 0; j < falling; j++) {
-		mseb_weight[MSEB_PROBE_RISING + j] = 0.5f + (((float)falling - (float)j) / (float)(falling + 1)) * 1.5f;
-	}
-	mseb_weight_ready = true;
-}
-
-// The MSEB bank as the settings describe it, on the caller's own biquads.
-//
-// Built here rather than read out of `chain` because two callers want it: the
-// rebuild, which runs on the audio thread and has the chain in front of it, and
-// the settings page, which runs on the interface thread while the audio thread
-// is using those same filters -- and which is asked with nothing playing at
-// all, when the chain holds whatever the last track left in it.
-static int mseb_bank_build(biquad_t *out, int rate) {
-	int count = 0;
-	if (!mseb_enabled) {
-		return 0;
-	}
-	for (int i = 0; i < MSEB_FILTERS; i++) {
-		double gain = (double)mseb_value[MSEB_DEFS[i].slider] * (double)MSEB_DEFS[i].db_per_step;
-		memset(&out[count], 0, sizeof(out[count]));
-		if (biquad_set_coeffs(&out[count], MSEB_DEFS[i].type, MSEB_DEFS[i].freq, gain, (double)MSEB_DEFS[i].q, rate)) {
-			count++;
-		}
-	}
-	return count;
-}
-
-static float mseb_auto_preamp_db(int rate) {
-	biquad_t bank[MSEB_FILTERS];
-	int count = mseb_bank_build(bank, rate);
-	if (count == 0) {
-		return 0.0f; // nothing to normalise: unity, the way the stock leaves it
-	}
-
-	mseb_weights_build();
-
-	float response[MSEB_PROBE_POINTS];
-	for (int i = 0; i < MSEB_PROBE_POINTS; i++) {
-		double freq = pow(10.0, log10(MSEB_PROBE_START_HZ) + MSEB_PROBE_DECADES * (double)i / MSEB_PROBE_POINTS);
-		double w = 2.0 * M_PI * freq / (double)rate;
-		// Above Nyquist there is nothing for the bank to act on, and the
-		// transfer function evaluated past pi is the mirrored image rather than
-		// an answer. The grid keeps the stock's shape -- its top point is just
-		// under 19 kHz, which is inside Nyquist at every rate from 44.1 kHz --
-		// and only a 32 kHz or slower file reaches this.
-		if (w >= M_PI) {
-			response[i] = 0.0f;
-			continue;
-		}
-		double cos1 = cos(w), sin1 = sin(w);
-		double cos2 = cos(2.0 * w), sin2 = sin(2.0 * w);
-		double power = 1.0;
-		for (int f = 0; f < count; f++) {
-			power *= biquad_power_ratio_at(&bank[f], cos1, sin1, cos2, sin2);
-		}
-		response[i] = power > 0.0 ? (float)(10.0 * log10(power)) : 0.0f;
-	}
-
-	float low = -100.0f;
-	float high = 100.0f;
-	float p = 0.0f;
-
-	for (int round = 0; round < MSEB_SEARCH_ROUNDS; round++) {
-		p = (low + high) * 0.5f;
-
-		float sum = 0.0f;	   // the weighted curve, offset by p, added up signed
-		float negative = 0.0f; // and how much of it sits below the line
-
-		for (int i = 0; i < MSEB_PROBE_POINTS; i++) {
-			float x = (p + response[i]) * mseb_weight[i];
-			sum += x;
-			if (x < 0.0f) {
-				negative -= x;
-			}
-		}
-
-		if (negative < MSEB_SEARCH_FLOOR) {
-			high = p; // nothing below the line: come down
-			continue;
-		}
-		// sum is (above - below), so the ratio is (above - below) / below and
-		// the target 0.2 puts the curve at about six parts above for five
-		// below.
-		if (sum / negative > MSEB_SEARCH_RATIO) {
-			high = p;
-		} else {
-			low = p;
-		}
-	}
-
-	return p;
-}
-
 static void filters_rebuild(int rate) {
 	bool rate_changed = rate != built_rate;
 	double max_boost = 0;
 	int active = 0;
 
-	// MSEB's gains stay out of max_boost: its level is settled by its own
-	// pre-gain, further down, on the algorithm the stock module uses.
-	for (int i = 0; i < MSEB_FILTERS; i++) {
-		double gain = mseb_enabled ? (double)mseb_value[MSEB_DEFS[i].slider] * (double)MSEB_DEFS[i].db_per_step : 0.0;
-		slot_update(i, MSEB_DEFS[i].type, MSEB_DEFS[i].freq, gain, MSEB_DEFS[i].q, rate, rate_changed);
-		if (chain_active[i]) {
-			active++;
-		}
-	}
 	for (int i = 0; i < EQ_BANDS; i++) {
 		double gain = eq_enabled ? (double)band_tenths[i] / 10.0 : 0.0;
-		slot_update(MSEB_FILTERS + i, F_PEAK, eq_band_freq[i], gain, EQ_WIDTH_Q[eq_width], rate, rate_changed);
-		if (chain_active[MSEB_FILTERS + i]) {
+		slot_update(i, F_PEAK, eq_band_freq[i], gain, EQ_WIDTH_Q[eq_width], rate, rate_changed);
+		if (chain_active[i]) {
 			active++;
 			if (gain > max_boost) {
 				max_boost = gain;
@@ -1764,11 +1357,6 @@ static void filters_rebuild(int rate) {
 		}
 	}
 
-	// MSEB's own level, from its own bank. Its filters are the first thing the
-	// sample meets, and this is applied immediately in front of them.
-	mseb_pregain_db = mseb_auto_preamp_db(rate);
-	mseb_pregain_target = (float)pow(10.0, (double)mseb_pregain_db / 20.0);
-
 	// The anti-clip headroom (the stock's geq_pre_gain), for the graphic
 	// equaliser and the parametric. Not applied as a step: eq_process ramps the
 	// running gain toward this over ~20 ms, which is what kills the zipper
@@ -1785,13 +1373,11 @@ static void filters_rebuild(int rate) {
 	pregain_target = (float)pow(10.0, headroom_db(max_boost, manual) / 20.0);
 	if (rate_changed) {
 		pregain = pregain_target;
-		mseb_pregain = mseb_pregain_target;
 	}
 
 	built_version = settings_version;
 	built_rate = rate;
-	fprintf(stderr, "eq: rebuilt (%d filters at %d Hz, mseb pregain %+.2f dB -> %.4f, geq/peq pregain -> %.3f)\n",
-			active, rate, (double)mseb_pregain_db, (double)mseb_pregain_target, (double)pregain_target);
+	fprintf(stderr, "eq: rebuilt (%d filters at %d Hz, pregain -> %.3f)\n", active, rate, (double)pregain_target);
 }
 
 // ---------------------------------------------------------------------------
@@ -1842,18 +1428,12 @@ int peq_response_tenths(int freq, int sample_rate) {
 // only live while something is playing, and would report unity with the player
 // stopped whatever the settings say.
 //
-// Two stages added together, because that is what the ear gets: MSEB's own
-// normalisation, which can go either way, and the headroom taken off the
-// graphic equaliser and the parametric, which only ever comes down.
-//
-// The MSEB half is asked at 44.1 kHz. It depends on the rate -- the response is
-// measured on the unit circle -- and the page has no track in front of it; the
-// caveat below about slower files covers the difference.
+// The graphic equaliser's peak is asked at 44.1 kHz: it depends on the rate and
+// the page has no track in front of it.
 #define EQ_HEADROOM_REFERENCE_RATE 44100
 
 int eq_auto_headroom_tenths(void) {
 	double max_boost = 0;
-	double total = (double)mseb_auto_preamp_db(EQ_HEADROOM_REFERENCE_RATE);
 
 	if (eq_enabled) {
 		max_boost = graphic_peak_db(EQ_HEADROOM_REFERENCE_RATE);
@@ -1874,27 +1454,22 @@ int eq_auto_headroom_tenths(void) {
 	// Only the automatic part: the preamp has its own slider, and the page
 	// shows this beside it.
 	double manual = peq_enabled ? (double)peq_preamp_tenths / 10.0 : 0.0;
-	total += headroom_db(max_boost, manual) - manual;
+	double total = headroom_db(max_boost, manual) - manual;
 
 	return (int)(total >= 0 ? total * 10.0 + 0.5 : total * 10.0 - 0.5);
 }
 
 // The chain runs over a block in passes of up to EQ_PASS_FRAMES frames. A pass
-// first works out the two pre-gains frame by frame, then runs the active
+// first works out the pre-gain frame by frame, then runs the active
 // filters over every frame of the pass, two at a time, with their coefficients
 // and state held in locals and both channels together. Every sample goes through the same float
 // operations, in the same order, as it would one sample at a time through the
 // whole chain:
 //
-//     x -> * mseb_pregain -> MSEB bank -> * pregain -> geq + peq
-//
-// The stock MSEB module puts its coefficient on the samples immediately before
-// its own filters and knows nothing of what follows; the headroom for the other
-// two is Sonix's and sits in front of the filters it is protecting.
+//     x -> * pregain -> geq + peq
 #define EQ_PASS_FRAMES 256
 
 static float pass_buf[EQ_PASS_FRAMES * EQ_MAX_CHANNELS]; // interleaved, as the block
-static float pass_mseb_gain[EQ_PASS_FRAMES];
 static float pass_gain[EQ_PASS_FRAMES];
 
 // Direct form II transposed, one channel.
@@ -2042,20 +1617,9 @@ static void gain_run_const(float *buf, int samples, float gain, bool skip_unity)
 	}
 }
 
-static bool slots_any_active(int from, int to) {
-	for (int b = from; b < to; b++) {
-		if (chain_active[b]) {
-			return true;
-		}
-	}
-	return false;
-}
-
-// Both gains move toward their targets a step at a time rather than jumping.
-// The stock MSEB module has no such ramp -- its coefficient is recomputed and
-// used -- so this is a Sonix choice and a deliberate difference: it changes
-// nothing about where the gain settles, only how it gets there, and without it
-// a moving slider crackles.
+// The gain moves toward its target a step at a time rather than jumping. It
+// changes nothing about where the gain settles, only how it gets there, and
+// without it a moving slider crackles.
 static inline void pregain_glide(float step) {
 	if (pregain < pregain_target) {
 		pregain += step;
@@ -2068,48 +1632,30 @@ static inline void pregain_glide(float step) {
 			pregain = pregain_target;
 		}
 	}
-
-	if (mseb_pregain < mseb_pregain_target) {
-		mseb_pregain += step;
-		if (mseb_pregain > mseb_pregain_target) {
-			mseb_pregain = mseb_pregain_target;
-		}
-	} else if (mseb_pregain > mseb_pregain_target) {
-		mseb_pregain -= step;
-		if (mseb_pregain < mseb_pregain_target) {
-			mseb_pregain = mseb_pregain_target;
-		}
-	}
 }
 
 // One pass through the chain: pass_buf holds `n` frames on the way in and on
-// the way out. The pre-gains advance one step per frame, before that frame.
+// the way out. The pre-gain advances one step per frame, before that frame.
 //
-// Both pre-gains at their targets is the usual case -- they move only for the
-// few milliseconds after a setting changes -- and then every frame of the pass
-// would get the same two values: the pass takes them as constants.
+// The pre-gain at its target is the usual case -- it moves only for the few
+// milliseconds after a setting changes -- and then every frame of the pass
+// would get the same value: the pass takes it as a constant.
 static void chain_run_pass(int n, int channels, float step) {
-	if (pregain == pregain_target && mseb_pregain == mseb_pregain_target) {
-		bool mseb = slots_any_active(0, MSEB_FILTERS);
-		gain_run_const(pass_buf, n * channels, mseb_pregain, true);
-		slots_run_pass(pass_buf, n, channels, 0, MSEB_FILTERS);
-		gain_run_const(pass_buf, n * channels, pregain, !mseb);
-		slots_run_pass(pass_buf, n, channels, MSEB_FILTERS, CHAIN_SLOTS);
+	if (pregain == pregain_target) {
+		gain_run_const(pass_buf, n * channels, pregain, true);
+		slots_run_pass(pass_buf, n, channels, 0, CHAIN_SLOTS);
 		return;
 	}
 	for (int i = 0; i < n; i++) {
 		pregain_glide(step);
-		pass_mseb_gain[i] = mseb_pregain;
 		pass_gain[i] = pregain;
 	}
-	gain_run_pass(pass_buf, n, channels, pass_mseb_gain);
-	slots_run_pass(pass_buf, n, channels, 0, MSEB_FILTERS);
 	gain_run_pass(pass_buf, n, channels, pass_gain);
-	slots_run_pass(pass_buf, n, channels, MSEB_FILTERS, CHAIN_SLOTS);
+	slots_run_pass(pass_buf, n, channels, 0, CHAIN_SLOTS);
 }
 
 static bool process_prepare(int frame_count, int channels, int sample_rate) {
-	if ((!eq_enabled && !mseb_enabled && !peq_enabled) || frame_count <= 0 || sample_rate <= 0) {
+	if ((!eq_enabled && !peq_enabled) || frame_count <= 0 || sample_rate <= 0) {
 		return false;
 	}
 	if (channels > EQ_MAX_CHANNELS) {

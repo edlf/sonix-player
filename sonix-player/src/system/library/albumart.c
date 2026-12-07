@@ -38,8 +38,7 @@ static uint32_t syncsafe32(const uint8_t *b) {
 
 // Only JPEG, PNG and GIF reach the GUI: those are the formats the image decoder
 // is built with. The first two cover essentially every tagged file in the
-// wild; GIF is there for radio stations' icons, and is drawn wherever else it
-// turns up as well.
+// wild; GIF turns up now and then and is drawn too.
 static bool is_supported_image(const uint8_t *data, size_t size) {
 	if (!data || size < 12)
 		return false;
@@ -1157,14 +1156,6 @@ bool albumart_load_dir_candidate(const char *dirpath, int index, albumart_t *out
 	return read_embedded(track_path, out);
 }
 
-bool albumart_load_for_file(const char *filepath, albumart_t *out) {
-	for (int i = 0; i < ALBUMART_CANDIDATES; i++) {
-		if (albumart_load_candidate(filepath, i, out))
-			return true;
-	}
-	return false;
-}
-
 bool albumart_load_candidate(const char *filepath, int index, albumart_t *out) {
 	memset(out, 0, sizeof(*out));
 
@@ -1190,8 +1181,7 @@ bool albumart_load_candidate(const char *filepath, int index, albumart_t *out) {
 	}
 
 	// The path IS a picture. There is no track here to read tags from and no
-	// folder to search: a radio station's downloaded icon is simply the
-	// artwork, and the player asks for it by path like any other cover.
+	// folder to search: the file is simply the artwork.
 	if (has_extension(filepath, ".jpg") || has_extension(filepath, ".jpeg") || has_extension(filepath, ".png")) {
 		return index == 0 && read_whole_file(filepath, out);
 	}

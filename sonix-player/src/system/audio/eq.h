@@ -81,8 +81,8 @@ extern const int eq_band_freq[EQ_BANDS];
 // written in exactly this form -- "Filter 3: ON PK Fc 105 Hz Gain -4.2 dB
 // Q 0.70" -- and cannot be expressed on ten fixed-frequency sliders at all.
 //
-// It runs on the same biquads as the graphic EQ and MSEB, in the same chain and
-// with the same automatic anti-clipping pre-gain: they are filters, not three
+// It runs on the same biquads as the graphic EQ, in the same chain and
+// with the same automatic anti-clipping pre-gain: they are filters, not two
 // separate engines.
 // ---------------------------------------------------------------------------
 
@@ -167,79 +167,15 @@ int peq_preset_for_each(peq_preset_name_cb_t cb, void *user);
 // what is shown is what is heard.
 int peq_response_tenths(int freq, int sample_rate);
 
-// What the engine does to the level on its own, in tenths of a dB. Two stages
-// added together, because that is what the ear gets:
-//
-//   - the headroom taken off the graphic equaliser and the parametric, an
-//     attenuation equal to their most boosted band, less whatever a negative
-//     parametric preamp already takes off, so never above zero;
-//   - MSEB's own normalisation, which is not a clip guard and can go either
-//     way (see the note over mseb_auto_preamp_db in eq.c).
-//
-// So the total may be positive, and a positive number is not a bug: a mostly
-// cutting MSEB setting hands some level back, which is what the stock player
-// does too.
+// What the engine does to the level on its own, in tenths of a dB: the
+// headroom taken off the graphic equaliser and the parametric, an attenuation
+// equal to their most boosted band, less whatever a negative parametric preamp
+// already takes off, so never above zero.
 //
 // Worth showing because it is otherwise invisible: boosting a band by 8 dB
 // works, but the overall level drops by the same amount, and without a number
 // saying so the equalizer looks like it is doing nothing.
-//
-// The figure holds for a normal sample rate (44.1 kHz and above), which is the
-// rate the MSEB half is asked at. On a 32 kHz or slower file the engine drops
-// the highest bands and measures a shorter band, so the real figure differs a
-// little from the one reported here.
 int eq_auto_headroom_tenths(void);
-
-// ---------------------------------------------------------------------------
-// MSEB: the stock player's MageSound tuning, rebuilt on the same biquad
-// engine (the original drives a bank of fixed filters from named sliders --
-// master_temp, bass0... -- via mseb.ini; see decompile FUN_00484b00). Ten
-// characteristics, each running symmetrically around flat over the configured
-// range -- the parameter set and per-step dB scales read out of the stock
-// binary's data section.
-//
-// Ten sliders, thirteen filters: master_temp is a tilt made of four
-// overlapping high shelves. And the module carries a level of its own, which
-// the stock computes from the measured response of its bank rather than from
-// the boosts its sliders declare; eq.c has the whole of it.
-// ---------------------------------------------------------------------------
-
-#define MSEB_BANDS 10
-
-// How far the sliders travel: 20 (what the stock player offers), 40 or 100,
-// with 100 the default. The per-step dB scales are the stock player's, so a
-// setting of 20 here does exactly what 20 does on the original; 40 and 100
-// push a characteristic further than HiBy allows.
-#define MSEB_RANGE_DEFAULT 100
-#define MSEB_VALUE_MIN (-100)
-#define MSEB_VALUE_MAX 100
-
-extern const char *const mseb_band_name[MSEB_BANDS];
-
-void mseb_set_enabled(bool enabled); // saved to config
-bool mseb_get_enabled(void);
-void mseb_set_value(int band, int value); // clamped; NOT saved (see mseb_save)
-int mseb_get_value(int band);
-void mseb_save(void); // persists every value; call when a finger lifts
-
-// The slider travel: 20 (the stock player's own), 40 or 100. Saved, and it
-// clamps whatever no longer fits when it narrows.
-int mseb_get_range(void);
-void mseb_set_range(int range);
-
-// Every characteristic back to flat.
-void mseb_reset(void);
-
-// Named presets, one file each in <card>/.local/MSEB. The directory is told
-// to this module once the card's root is known.
-void mseb_presets_set_dir(const char *sd_root);
-bool mseb_preset_save(const char *name);
-bool mseb_preset_load(const char *name);
-bool mseb_preset_delete(const char *name);
-
-// Lists them; return false from the callback to stop early.
-typedef bool (*mseb_preset_cb_t)(const char *name, void *user);
-int mseb_preset_for_each(mseb_preset_cb_t cb, void *user);
 
 // ---------------------------------------------------------------------------
 // Soundfield -- the stock player's "Sound Field" module, rebuilt from the
@@ -388,7 +324,7 @@ void crossfeed_reset(void);
 void crossfeed_process(short *frames, int frame_count, int channels, int sample_rate);
 void crossfeed_process_s32(int32_t *frames, int frame_count, int channels, int sample_rate);
 
-// Applies MSEB + the graphic EQ in place to interleaved signed 16-bit PCM,
+// Applies the graphic EQ and the parametric in place to interleaved signed 16-bit PCM,
 // with automatic pre-gain so boosted bands cannot clip. A no-op when both are
 // disabled/flat. Audio thread only.
 void eq_process(short *frames, int frame_count, int channels, int sample_rate);

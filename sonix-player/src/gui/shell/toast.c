@@ -191,8 +191,6 @@ void toast_error(const char *text) { show(&icon_circle_alert, TOAST_RED, text); 
 
 void toast_plain(const char *text) { show(NULL, TOAST_GREEN, text); }
 
-void toast_glyph(const lv_image_dsc_t *glyph, const char *text) { show(glyph, TOAST_GREEN, text); }
-
 void toast_busy(const char *text) {
 	if (!card) {
 		return;

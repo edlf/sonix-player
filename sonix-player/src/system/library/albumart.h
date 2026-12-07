@@ -34,15 +34,6 @@ typedef struct {
 // How many places a cover can come from, for the candidate loaders below.
 #define ALBUMART_CANDIDATES 2
 
-// Finds the cover art for an audio file. Tries the picture embedded in the
-// file's tags first (ID3v2 APIC for MP3, .dsf, AIFF and WAV, PICTURE block for FLAC,
-// METADATA_BLOCK_PICTURE / COVERART for OGG and Opus, `covr` for MP4/ALAC, the
-// APEv2 cover item for WavPack and APE),
-// then falls back to a cover image file sitting in the same folder (cover.jpg,
-// folder.jpg, front.png, ...). Returns true and fills `out` on success; `out`
-// is left zeroed otherwise.
-bool albumart_load_for_file(const char *filepath, albumart_t *out);
-
 // Same, but only looks for a cover image file inside `dirpath`. Used for
 // folder rows in the file browser, where there is no single track to read.
 bool albumart_load_for_dir(const char *dirpath, albumart_t *out);

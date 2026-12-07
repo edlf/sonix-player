@@ -242,8 +242,7 @@ bool display_get_rotated(void) { return host_rotated; }
 void display_set_rotated(bool rotated) { host_rotated = rotated; }
 
 // The touch panel on the simulator is the mouse inside the SDL window: there
-// is no evdev node to hand over, and nothing to switch off.
-void panel_touch_enable(bool enabled) { (void)enabled; }
+// is no evdev node.
 const char *panel_touch_device(void) { return NULL; }
 
 // There is no framebuffer to read on the simulator, but the SDL renderer can
@@ -528,7 +527,7 @@ uint16_t *display_capture_frame(int *out_w, int *out_h) {
 
 	// One block, kept for the life of the process instead of allocating one
 	// per shot: nearly 700 KB contiguous, which is exactly the request malloc
-	// refuses on this device while Qobuz is downloading and a decoder is open.
+	// refuses on this device while a decoder is open.
 	//
 	// The caller must not free it (see screenshot.c): the block stays here.
 	static uint16_t *copy;
@@ -606,22 +605,12 @@ static void free_rot_pages_cb(void *unused) {
 
 bool display_rotation_supported(void) { return fb_display != NULL; }
 
-// The node lv_evdev_create() actually opened. Remembered because the emulator
-// must open exactly that one instead of guessing: touch is event1 on this
-// device, but the event0 fallback exists because that is not guaranteed.
+// The node lv_evdev_create() actually opened. Remembered because the input
+// threads must watch exactly that one instead of guessing: touch is event1 on
+// this device, but the event0 fallback exists because that is not guaranteed.
 static char fb_touch_node[32];
 
 const char *panel_touch_device(void) { return fb_touch_node[0] ? fb_touch_node : NULL; }
-
-// Hands the touch panel over and takes it back. While disabled the indev is
-// not polled and stops reading the node, so events pile up unread in the
-// kernel queue. Whatever re-enables it must wait a moment before trusting the
-// first touch (see gearboyplay.c).
-void panel_touch_enable(bool enabled) {
-	if (fb_touch) {
-		lv_indev_enable(fb_touch, enabled);
-	}
-}
 
 bool display_get_rotated(void) { return fb_rotated; }
 

@@ -7,8 +7,7 @@
 
 // File manager
 //
-// What the Wi-Fi transfer page does from a browser, done on the device: walk
-// the card, see what is on it and how big, and rename, delete or make a folder
+// Walk the card, see what is on it and how big, and rename, delete or make a folder
 // without needing another machine on the same network.
 //
 // It is not the music browser. That one lists what can be played and hides the

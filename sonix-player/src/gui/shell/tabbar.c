@@ -105,26 +105,3 @@ void tabbar_set_active(tabbar_t *t, int index) {
 		lv_obj_set_style_opa(t->tabs[i], off ? LV_OPA_40 : LV_OPA_COVER, 0);
 	}
 }
-
-void tabbar_set_text(tabbar_t *t, int index, const char *text) {
-	if (index < 0 || index >= t->count) {
-		return;
-	}
-	if (strcmp(lv_label_get_text(t->labels[index]), text) == 0) {
-		return;
-	}
-	lv_label_set_text(t->labels[index], text);
-	layout(t);
-}
-
-void tabbar_set_enabled(tabbar_t *t, int index, bool enabled) {
-	if (index < 0 || index >= t->count) {
-		return;
-	}
-	if (enabled) {
-		lv_obj_remove_state(t->tabs[index], LV_STATE_DISABLED);
-	} else {
-		lv_obj_add_state(t->tabs[index], LV_STATE_DISABLED);
-	}
-	tabbar_set_active(t, t->active);
-}

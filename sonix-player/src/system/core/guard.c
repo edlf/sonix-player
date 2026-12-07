@@ -745,7 +745,7 @@ static void terminate_handler(int sig, siginfo_t *info, void *context) {
 
 void install_signal_guards(void) {
 	// A closed socket or pipe must never be fatal: a daemon that drops a
-	// socket mid-write (wpa_supplicant, dmrd, bluealsa) would otherwise be a
+	// socket mid-write (wpa_supplicant, bluealsa) would otherwise be a
 	// boot loop.
 	signal(SIGPIPE, SIG_IGN);
 

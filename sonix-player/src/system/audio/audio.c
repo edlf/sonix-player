@@ -2,10 +2,8 @@
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/decode/decode.h"
-#include "src/system/decode/growfile.h"
 #include "src/system/decode/sndfile.h"
 #include "src/system/audio/replaygain.h"
-#include "src/system/audio/speed.h"
 #include "src/system/audio/swvolume.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/decimate.h"
@@ -426,11 +424,6 @@ static bool output_is_bluetooth(void) {
 // lost by it: there is no DAC to keep warm at that end of the link.
 static long paused_device_close_ms(void) { return output_is_bluetooth() ? 0 : PAUSED_DEVICE_CLOSE_MS; }
 
-// Set while the metronome waits for the output that a paused track still holds
-// (audio_external_begin_yielding): the pause hands it back at its next check
-// rather than when PAUSED_DEVICE_CLOSE_MS is up.
-static volatile bool paused_release_wanted;
-
 bool audio_output_is_bluetooth(void) { return output_is_bluetooth(); }
 
 // ---------------------------------------------------------------------------
@@ -574,21 +567,6 @@ static void report_position(double seconds) {
 	}
 }
 
-// Playback speed, for audiobooks. It lives here rather than being handed in
-// with the track because it can be changed while one is playing, from the
-// player's own pop-over. 1.0 is untouched and costs nothing: speed.c bypasses
-// itself entirely at that factor.
-static double playback_speed = 1.0;
-
-// What speed.c pulls its input through.
-typedef struct {
-	decoder_t *dec;
-} decoder_fill_t;
-
-static int decoder_fill(void *user, short *dst, int frames) {
-	decoder_fill_t *ctx = user;
-	return (int)decoder_read_pcm_frames_s16(ctx->dec, (uint64_t)frames, dst);
-}
 static double progress_total_secs = 0.0;
 
 static int stream_sample_rate = 0;
@@ -776,12 +754,9 @@ static bool wav_needs_conversion(const wav_info_t *info) {
 // When non-zero, the next open_pcm_device() sizes the buffer to this many
 // milliseconds instead of its own 750.
 //
-// It exists for the emulator, whose need is the reverse of the one the 750 ms
-// serve: a game has to sound a button press now, not three quarters of a second
-// later, and the short buffer doubles as its metronome -- writing 738 samples
-// per frame to a blocking PCM lets ALSA keep the 59.73 fps pace instead of an
-// estimating usleep. The short reserve is affordable because the emulator does
-// not read the card while running: the ROM is already entirely in memory.
+// It exists for the external sources that ask for a buffer of their own
+// (audio_external_begin_latency): audio arriving live from elsewhere wants a
+// short queue, not three quarters of a second of it.
 static int pcm_forced_buffer_ms;
 
 // ---------------------------------------------------------------------------
@@ -825,17 +800,10 @@ static int pcm_forced_buffer_ms;
 // than one tick of the timer that advances the queue.
 #define GAPLESS_HOLD_MS 600
 
-// How long a file that is still downloading is waited on before it is declared
-// unreadable. Six seconds in half-second steps: long enough for a slow network
-// to deliver the header, short enough not to look like a freeze -- and the
-// wait gives up on the first command anyway. See play_decoded_file().
-#define DECODER_GROW_RETRIES 12
-#define DECODER_GROW_RETRY_MS 500
-
 static bool gapless_enabled;
 
 // The pointer sits under a small lock of its own, held only briefly: another
-// thread can come to close it (the emulator claiming the PCM for itself, see
+// thread can come to close it (an external source claiming the PCM, see
 // audio_external_begin_latency), and closing the same handle twice is a crash.
 // The actual drain happens outside the lock -- snd_pcm_drain waits for the
 // card to finish, and nobody should queue up behind that.
@@ -1147,43 +1115,8 @@ static snd_pcm_t *gapless_take(int channels, int rate, int bits, snd_pcm_uframes
 	return pcm;
 }
 
-// The output as an external source holds it, and who to ask for it back. Both
-// are read in open_pcm_device() without external_lock: that pointer is what the
-// retry loop is about to find busy anyway, so a stale read costs at worst one
-// request that was not needed, or one that arrives a moment late.
+// The output as an external source holds it.
 static snd_pcm_t *external_pcm;
-static bool (*external_release_cb)(void);
-// Set when anything else asks for the output while an external source holds
-// it, for a source with no callback to be told through (audio_external_wanted).
-static volatile bool external_wanted;
-// The holder gives way to anyone who asks (audio_external_begin_yielding).
-static bool external_yielding;
-
-void audio_set_external_release_cb(bool (*cb)(void)) { external_release_cb = cb; }
-
-// Asks whoever holds the output for it back, if anyone does.
-//
-// The AirPlay receiver holds the PCM for as long as it is switched on -- it
-// cannot tell that the phone has finished, because shairport keeps its socket
-// open for its whole life. Without this, a local track or a streamed one would
-// meet a busy device, retry for two seconds and give up.
-//
-// The request does not block: the hand-back happens on the AirPlay thread
-// within its poll, and the retry loop in open_pcm_device() is already built to
-// wait out a device that is busy for a moment.
-//
-// Never fires on the external path itself: audio_external_begin_latency() only
-// reaches open_pcm_device() with external_pcm still NULL.
-static void release_external_output(void) {
-	if (external_pcm) {
-		external_wanted = true;
-	}
-	if (external_pcm && external_release_cb) {
-		external_release_cb();
-	}
-}
-
-bool audio_external_wanted(void) { return external_wanted; }
 
 static void bt_seek_probe_cancel(void);
 
@@ -1347,8 +1280,6 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 
 	// Not on the card while the route re-init after mem is powering it up.
 	alsa_wait_output_reinit();
-
-	release_external_output();
 
 	// A track change closes the old PCM and opens a new one back to back. On
 	// real hardware the close is not always instantaneous -- the driver can
@@ -1577,7 +1508,7 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 	// what a normal player uses.
 	//   [audio]
 	//   buffer_time_ms = 200
-	// The emulator asks for a much shorter buffer of its own and overrides both:
+	// An external source can ask for a buffer of its own and override both:
 	// see pcm_forced_buffer_ms.
 	int buffer_time_ms = pcm_forced_buffer_ms > 0 ? pcm_forced_buffer_ms : (int)config_get_int("audio", "buffer_time_ms", 0);
 	if (buffer_time_ms > 0) {
@@ -2510,140 +2441,6 @@ static bool retry_track_once(const char *filepath, const char *reason) {
 	return true;
 }
 
-// ---------------------------------------------------------------------------
-// Rebuffering
-//
-// Only tracks that are played while still downloading need this. The rule is
-// the usual one for anything playing off a network: play while there is enough
-// ahead, and when too little is left, stop and wait until there is plenty
-// again. The two thresholds differ on purpose -- stop at two seconds, resume
-// at eight -- otherwise the wait would be re-entered on every buffer, which is
-// stuttering by another name.
-// ---------------------------------------------------------------------------
-
-#define REBUFFER_LOW_SECS 2.0	// below this much ahead, stop
-#define REBUFFER_HIGH_SECS 8.0	// and do not resume before this much is back
-#define REBUFFER_MAX_WAIT_MS 60000
-
-// Seconds of music ahead of the play position, or -1 when the file is no
-// longer growing (and there is then nothing to wait for).
-static double growing_headroom_secs(decoder_t *dec, int sample_rate, uint64_t at_frame) {
-	uint64_t reachable = decoder_seekable_limit(dec);
-	if (reachable == 0 || sample_rate <= 0) {
-		return -1.0;
-	}
-	if (reachable <= at_frame) {
-		return 0.0;
-	}
-	return (double)(reachable - at_frame) / (double)sample_rate;
-}
-
-static void rebuffer_if_starved(decoder_t *dec, int sample_rate, uint64_t at_frame) {
-	double head = growing_headroom_secs(dec, sample_rate, at_frame);
-	if (head < 0 || head >= REBUFFER_LOW_SECS) {
-		return;
-	}
-
-	fprintf(stderr, "audio[%ld]: buffer run out (%.1f s ahead): waiting\n", log_ms(), head);
-
-	int waited_ms = 0;
-	while (waited_ms < REBUFFER_MAX_WAIT_MS) {
-		// A new command -- stop, pause, another track -- outranks the wait:
-		// leave at once and let the main loop deal with it.
-		pthread_mutex_lock(&audio_mutex);
-		bool leave = audio_command != AUDIO_CMD_PLAY || play_request || stop_thread || seek_request;
-		pthread_mutex_unlock(&audio_mutex);
-		if (leave) {
-			return;
-		}
-
-		// The download finished (or died): nothing more is coming, carry on
-		// with what is there.
-		if (!decoder_is_growing(dec)) {
-			return;
-		}
-
-		head = growing_headroom_secs(dec, sample_rate, at_frame);
-		if (head < 0 || head >= REBUFFER_HIGH_SECS) {
-			fprintf(stderr, "audio[%ld]: resuming with %.1f s buffered\n", log_ms(), head);
-			return;
-		}
-
-		usleep(100 * 1000);
-		waited_ms += 100;
-	}
-
-	fprintf(stderr, "audio[%ld]: a minute of waiting and the buffer will not fill: carrying on anyway\n", log_ms());
-}
-
-// The safety net for when the estimate above is wrong.
-//
-// The check above works from a ratio (bytes downloaded over total bytes,
-// carried onto frames) and is only an estimate: it can report headroom while
-// the decoder is already reading at the edge of the download, where reads
-// trickle and the card underruns continuously.
-//
-// A short read from a growing file is not an estimate: it is proof that the
-// edge has been reached. So this waits on real bytes: it takes where the
-// download has got to, computes the file's rate (total bytes over total
-// duration, both known), and does not resume before REBUFFER_HIGH_SECS
-// seconds of file are in hand beyond that point.
-static void rebuffer_after_short_read(decoder_t *dec, int sample_rate, uint64_t at_frame) {
-	long done = 0, total = 0;
-	if (!decoder_grow_span(dec, &done, &total) || total <= 0) {
-		return; // not growing (any more): nothing to wait for
-	}
-
-	// The flag can be stale: raised while playing at the edge, followed by a
-	// backwards seek. When there is already enough ahead of the play position
-	// there is no starvation to wait out, and waiting anyway would leave the
-	// music stuck at the seek target with the data already on disk.
-	double head = growing_headroom_secs(dec, sample_rate, at_frame);
-	if (head >= REBUFFER_LOW_SECS) {
-		return;
-	}
-	uint64_t total_frames = decoder_total_pcm_frames(dec);
-	if (total_frames == 0 || sample_rate <= 0) {
-		return;
-	}
-	double total_secs = (double)total_frames / (double)sample_rate;
-	if (total_secs <= 0) {
-		return;
-	}
-	double file_rate = (double)total / total_secs; // file bytes per second of music
-
-	long target = done + (long)(file_rate * REBUFFER_HIGH_SECS);
-	if (target > total) {
-		target = total;
-	}
-
-	fprintf(stderr, "audio[%ld]: reading at the edge of the download (%ld KB): waiting for the buffer\n", log_ms(),
-			done / 1024);
-
-	int waited_ms = 0;
-	while (waited_ms < REBUFFER_MAX_WAIT_MS) {
-		pthread_mutex_lock(&audio_mutex);
-		bool leave = audio_command != AUDIO_CMD_PLAY || play_request || stop_thread || seek_request;
-		pthread_mutex_unlock(&audio_mutex);
-		if (leave) {
-			return; // a command outranks the wait
-		}
-
-		if (!decoder_grow_span(dec, &done, &total)) {
-			fprintf(stderr, "audio[%ld]: the download is finished, resuming\n", log_ms());
-			return;
-		}
-		if (done >= target) {
-			fprintf(stderr, "audio[%ld]: resuming with the buffer full (%ld KB)\n", log_ms(), done / 1024);
-			return;
-		}
-
-		usleep(100 * 1000);
-		waited_ms += 100;
-	}
-	fprintf(stderr, "audio[%ld]: a minute at the edge and it is not growing: carrying on anyway\n", log_ms());
-}
-
 // Play routine for uncompressed WAV files: PCM data is streamed straight from
 // the file, no decode step needed.
 static void play_decoded_file(const char *filepath, decode_format_t format);
@@ -2656,10 +2453,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format);
 // a prepare does not acquire it back -- the writes after it are accepted and
 // the headphones hear nothing, or a transport torn down and set up again
 // under a run of seeks. The queue (under 700 ms) plays out and the new
-// position follows it. `already_dropped`: the stream was dropped anyway (a
-// wait for a download), so it is prepared again as a card would be.
-static void seek_flush(snd_pcm_t *pcm, bool already_dropped) {
-	if (pcm_is_bluetooth(pcm) && !already_dropped) {
+// position follows it.
+static void seek_flush(snd_pcm_t *pcm) {
+	if (pcm_is_bluetooth(pcm)) {
 		return;
 	}
 	snd_pcm_drop(pcm);
@@ -2799,7 +2595,7 @@ static void play_wav_file(const char *filepath) {
 			// already at the new position, the track stays paused, and the
 			// unpause opens a fresh stream from there.
 			if (pcm_handle) {
-				seek_flush(pcm_handle, false);
+				seek_flush(pcm_handle);
 				is_paused = false;
 				bt_seek_probe_arm(pcm_handle);
 			}
@@ -2854,7 +2650,7 @@ static void play_wav_file(const char *filepath) {
 			if (entering) {
 				paused_at_ms = log_ms();
 			}
-			if (pcm_handle && (paused_release_wanted || (log_ms() - paused_at_ms) >= paused_device_close_ms())) {
+			if (pcm_handle && (log_ms() - paused_at_ms) >= paused_device_close_ms()) {
 				snd_pcm_close(pcm_handle);
 				pcm_handle = NULL;
 				pcm_device_open = false;
@@ -2872,10 +2668,8 @@ static void play_wav_file(const char *filepath) {
 			// RESUME is a one-shot command: consumed here, back to
 			// AUDIO_CMD_PLAY. A command left at RESUME poisons every "is a
 			// command pending?" test (audio_command != AUDIO_CMD_PLAY) -- the
-			// growfile waits would give up immediately, the wait for room in
-			// the card's buffer would return -EINTR and throw away a block of
-			// samples per pass, and the "retry after rebuffering" path at the
-			// end of a track would loop without ever declaring the end.
+			// wait for room in the card's buffer would return -EINTR and throw
+			// away a block of samples per pass.
 			if (audio_command == AUDIO_CMD_RESUME) {
 				audio_command = AUDIO_CMD_PLAY;
 			}
@@ -3034,9 +2828,6 @@ static void play_wav_file(const char *filepath) {
 			// arrived while the last read was blocked. That is not an end but
 			// an interrupted read, and calling it "finished" advances the queue
 			// on top of what the user just asked for.
-			//
-			// It happens with tracks played while still downloading:
-			// abandoning the download makes the read in flight return empty.
 			pthread_mutex_lock(&audio_mutex);
 			bool natural_end = audio_command != AUDIO_CMD_STOP && !play_request;
 			audio_command = AUDIO_CMD_STOP;
@@ -3195,31 +2986,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		dec = decoder_open(filepath, format);
 	}
 
-	// A file still downloading is not a broken file: it is not all there yet.
-	//
-	// A streamed track starts playing while it arrives, as soon as the cache
-	// reports enough. Between that report and this open there are a couple of
-	// thread hops, and now and then the decoder arrives a moment too early: the
-	// FLAC header is not complete and decoder_open() refuses.
-	//
-	// So it waits: while the file grows, bytes are arriving and retrying is
-	// worthwhile. The wait gives up on any command (another track, a stop, a
-	// pause), so it blocks nothing.
-	for (int wait = 0; !dec && growfile_is_growing(filepath) && wait < DECODER_GROW_RETRIES; wait++) {
-		pthread_mutex_lock(&audio_mutex);
-		bool leave = audio_command != AUDIO_CMD_PLAY || play_request || stop_thread;
-		pthread_mutex_unlock(&audio_mutex);
-		if (leave) {
-			break;
-		}
-		if (wait == 0) {
-			fprintf(stderr, "audio[%ld]: '%s' is still downloading, waiting instead of giving up\n", log_ms(),
-					filepath);
-		}
-		usleep(DECODER_GROW_RETRY_MS * 1000);
-		dec = decoder_open(filepath, format);
-	}
-
 	if (!dec) {
 		fprintf(stderr, "Audio: Failed to open decoder for: %s\n", filepath);
 		pthread_mutex_lock(&audio_mutex);
@@ -3283,8 +3049,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	stream_lossy = decoder_is_lossy(dec);
 	snprintf(stream_codec, sizeof(stream_codec), "%s", decoder_codec_name(dec));
 	// A lossy format that does not declare its bitrate: the player can only
-	// print the format name. Worth logging, because on a streaming track there
-	// is no other way to work it out -- the cache file is still growing.
+	// print the format name. Worth logging.
 	if (stream_lossy && stream_bitrate_kbps <= 0) {
 		fprintf(stderr, "audio[%ld]: %s does not declare a bitrate\n", log_ms(), stream_codec);
 	}
@@ -3385,12 +3150,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	int route_check = 0;
 	int track_route = alsa_output_key(); // the output auto_set_output just applied
 
-	// The time stretcher. Only on the 16-bit path: what it is for is
-	// audiobooks, which are AAC and so always 16-bit, and a hi-res FLAC has no
-	// business being played at 1.5x. NULL simply means the feature is not
-	// available and playback runs at 1.0.
-	speed_t *stretch = (out_bits == 16) ? speed_open(channels, sample_rate) : NULL;
-	decoder_fill_t fill_ctx = {dec};
 	health_t health;
 	health_start(&health);
 
@@ -3411,61 +3170,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				target_frame = total_frames;
 			}
 
-			// The requested point may not have downloaded yet. Clamping the
-			// request to where the download has reached would mean asking for
-			// 1:17 and landing at 0:51; a streaming app does the other thing --
-			// it stops on the requested point, downloads up to it, and resumes
-			// from there.
-			//
-			// So when the requested point is past the edge, wait for the edge
-			// to reach it -- progress bar parked on the requested point, card
-			// silent, and the wait giving up on any command (including another
-			// seek: the last touch always wins).
-			uint64_t reachable = decoder_seekable_limit(dec);
-			bool dropped_while_waiting = false;
-			if (reachable > 0 && target_frame > reachable && decoder_is_growing(dec)) {
-				fprintf(stderr, "audio[%ld]: the requested point has not downloaded yet: waiting for it\n", log_ms());
-				// Silence while waiting, when there is a stream to silence: a
-				// seek can arrive with the device handed back.
-				if (pcm_handle) {
-					snd_pcm_drop(pcm_handle);
-					dropped_while_waiting = true;
-				}
-
-				// The bar sits on the requested point: that is where this is going.
-				pthread_mutex_lock(&audio_mutex);
-				progress_current_secs = (double)target_frame / sample_rate;
-				pthread_mutex_unlock(&audio_mutex);
-
-				while (true) {
-					pthread_mutex_lock(&audio_mutex);
-					bool leave = audio_command != AUDIO_CMD_PLAY || play_request || seek_request;
-					pthread_mutex_unlock(&audio_mutex);
-					if (leave) {
-						break; // the top of the loop handles it
-					}
-					if (!decoder_is_growing(dec)) {
-						break; // finished (or died): go as far as possible
-					}
-					reachable = decoder_seekable_limit(dec);
-					if (reachable >= target_frame) {
-						fprintf(stderr, "audio[%ld]: the requested point has downloaded, resuming from there\n", log_ms());
-						break;
-					}
-					usleep(100 * 1000);
-				}
-				reachable = decoder_seekable_limit(dec);
-			}
-			// As far as is reachable now: if the wait was interrupted (or the
-			// download died) this is still the closest point to the requested
-			// one that actually exists.
-			if (reachable > 0 && target_frame > reachable) {
-				target_frame = reachable;
-			}
-
-			// If the seek fails -- which happens on a file still downloading
-			// when the requested point has not arrived -- go back to where the
-			// decoder was rather than leaving it nowhere: the music carries on
+			// If the seek fails, go back to where the decoder was rather than leaving it nowhere: the music carries on
 			// from where it was, far better than playback dying for good.
 			uint64_t was_at = (uint64_t)(bytes_played / frame_bytes);
 			if (!decoder_seek_to_frame(dec, target_frame)) {
@@ -3473,8 +3178,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 					target_frame = was_at;
 				}
 			}
-			// What it is holding belongs to the part of the book just left.
-			speed_reset(stretch);
 			// Same for the crossfeed delay line: it holds half a millisecond of
 			// the point just left, which without this is heard crossing from
 			// one ear to the other.
@@ -3483,15 +3186,10 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				decimate_reset(&decim);
 			}
 
-			// And the starvation flag recorded before the seek: it belonged to
-			// the old position (growfile_seek already clears it; this is the
-			// second turn of the key for formats that seek by other routes).
-			(void)decoder_take_starved(dec);
-
 			// As in the WAV loop above: no device means no stream to flush, and
 			// asking alsa to drop a null one aborts the audio thread.
 			if (pcm_handle) {
-				seek_flush(pcm_handle, dropped_while_waiting);
+				seek_flush(pcm_handle);
 				is_paused = false;
 				bt_seek_probe_arm(pcm_handle);
 			}
@@ -3546,7 +3244,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			if (entering) {
 				paused_at_ms = log_ms();
 			}
-			if (pcm_handle && (paused_release_wanted || (log_ms() - paused_at_ms) >= paused_device_close_ms())) {
+			if (pcm_handle && (log_ms() - paused_at_ms) >= paused_device_close_ms()) {
 				snd_pcm_close(pcm_handle);
 				pcm_handle = NULL;
 				pcm_device_open = false;
@@ -3647,21 +3345,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			}
 		}
 
-		// --- the reserve of a track that is still downloading ----------------
-		//
-		// A streamed track plays while it downloads. Ahead of the play position
-		// is a reserve of bytes already received; when the network slows down
-		// the reserve is consumed and the decoder asks for data that is not
-		// there. Trickling onwards means the read blocks, the card runs its
-		// buffer dry and underruns, recovers and underruns again -- audible
-		// stutter, and after eight consecutive attempts the write gives up and
-		// the track dies.
-		//
-		// A streaming app instead stops, refills, and resumes. So does this.
-		if (decoder_is_growing(dec)) {
-			rebuffer_if_starved(dec, sample_rate, bytes_played / (uint64_t)frame_bytes);
-		}
-
 		// How many frames came out (what goes to the card) and how many went
 		// in (what the position in the track advances by). The two are the
 		// same at normal speed, and deliberately not at any other.
@@ -3699,18 +3382,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				balance_process_s32((int32_t *)buffer, (int)frames_read, channels);
 			}
 		} else {
-			pthread_mutex_lock(&audio_mutex);
-			double want_speed = playback_speed;
-			pthread_mutex_unlock(&audio_mutex);
-
-			if (stretch) {
-				speed_set_factor(stretch, want_speed);
-				frames_read = (uint64_t)speed_pull(stretch, (short *)buffer, (int)chunk_frames, decoder_fill, &fill_ctx,
-												   &input_frames);
-			} else {
-				frames_read = decoder_read_pcm_frames_s16(dec, chunk_frames, (short *)buffer);
-				input_frames = frames_read;
-			}
+			frames_read = decoder_read_pcm_frames_s16(dec, chunk_frames, (short *)buffer);
+			input_frames = frames_read;
 			health_lap(&health, STAGE_READ);
 			if (frames_read != 0 && !pure_now()) {
 				replaygain_process((short *)buffer, (int)frames_read, channels);
@@ -3728,34 +3401,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			}
 		}
 
-		// Has the decoder reached the edge of the download? Two signals:
-		//
-		//   * the read came back short (the simple case);
-		//   * the read came back full but had to wait (decoder_take_starved).
-		//     growfile fills the read by waiting for chunks, so from here it
-		//     looks normal -- except every read costs a tenth of a second and
-		//     every write is an underrun.
-		//
-		// Either way, do not trickle onwards: stop and refill, like any
-		// streaming app. (What the read already produced is still played below:
-		// the gap starts after the last good sample.)
-		uint64_t read_count = decim_factor > 1 ? input_frames : frames_read;
-		if (decoder_is_growing(dec) && (read_count < chunk_frames || decoder_take_starved(dec))) {
-			rebuffer_after_short_read(dec, sample_rate, (uint64_t)(bytes_played / frame_bytes));
-			if (frames_read == 0) {
-				// Nothing at all came out: retry after refilling. Falling
-				// through would declare "track finished" for a track merely
-				// stuck at the edge. If the download did die, the next pass
-				// sees a file that no longer grows and the cut-short branch
-				// decides the ending.
-				continue;
-			}
-		}
-
 		if (frames_read == 0) {
 			// First of all: the read can have come back empty not because the
-			// file ended but because a pending command made it give up
-			// (growfile's wake-up). Pause, stop, another track, a seek --
+			// file ended but because a pending command made it give up. Pause, stop, another track, a seek --
 			// whichever it is, the top of the loop handles it: a pause must
 			// pause, not end the track.
 			pthread_mutex_lock(&audio_mutex);
@@ -3793,14 +3441,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			//   * a stop or another track arrived while blocked in the last
 			//     read. That is an interrupted read, not an end: treating it as
 			//     one sends the queue on top of what the user just asked for;
-			//   * the file ended well short of its duration. This happens to
-			//     tracks played while downloading: if the download dies, what is
-			//     on disk stops halfway and the read comes back empty. It looks
-			//     like the end of the track, but the track is twice as long.
-			//
-			// Without the second test the player walks itself through the whole
-			// list: every truncated track advances the queue, and the next one --
-			// not downloaded yet -- is truncated in turn.
+			//   * the file ended well short of its duration: a truncated file
+			//     (an interrupted copy) whose read comes back empty halfway. It
+			//     looks like the end of the track, but the track is longer.
 			uint64_t declared = decoder_total_pcm_frames(dec);
 			uint64_t reached = (uint64_t)(bytes_played / frame_bytes);
 			bool cut_short = declared > 0 && sample_rate > 0 && reached + (uint64_t)sample_rate < declared;
@@ -3956,7 +3599,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		set_dac_dop(0);
 	}
 	free(buffer);
-	speed_close(stretch);
 	decoder_close(dec);
 }
 
@@ -3993,7 +3635,6 @@ static void play_file(const char *filepath) {
 	if (!gapless_holding()) {
 		playback_follow(NULL);
 	}
-	release_external_output();
 	auto_set_output();
 
 	if (format == DECODE_FORMAT_UNKNOWN) {
@@ -4093,11 +3734,8 @@ static void *playback_thread_func(void *arg) {
 	return NULL;
 }
 
-// What growfile asks every tenth of a second while the audio thread waits for
-// a chunk that is not coming: is there a reason to give up? A stop, a pause,
-// another track queued, or a seek. Without it the thread stays in that wait for
-// up to twenty seconds after the key was pressed, and from outside the player
-// looks dead: prev does nothing and local tracks will not start.
+// Whether the audio thread should give up a wait: a stop, a pause, another
+// track queued, or a seek.
 static bool playback_reader_should_abort(void) {
 	pthread_mutex_lock(&audio_mutex);
 	bool out = audio_command != AUDIO_CMD_PLAY || play_request || stop_thread || seek_request;
@@ -4110,7 +3748,6 @@ int audio_init(void) {
 	if (initialized)
 		return 0;
 
-	growfile_set_reader_abort_cb(playback_reader_should_abort);
 	playback_wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 
 	set_volume_percent(40); // a sane, audible default on the new dB taper
@@ -4501,21 +4138,6 @@ int audio_get_dsd_multiple(void) {
 	return m;
 }
 
-// Playback speed, for audiobooks. Applied on the next block, so it can be
-// changed while a book is playing without a gap.
-void audio_set_speed(double factor) {
-	pthread_mutex_lock(&audio_mutex);
-	playback_speed = factor;
-	pthread_mutex_unlock(&audio_mutex);
-}
-
-double audio_get_speed(void) {
-	pthread_mutex_lock(&audio_mutex);
-	double value = playback_speed;
-	pthread_mutex_unlock(&audio_mutex);
-	return value;
-}
-
 void audio_seek(double seconds) {
 	printf("seeking to %.2f seconds\n", seconds);
 
@@ -4574,11 +4196,8 @@ void audio_get_output_device(char *out, size_t out_size) {
 // ---------------------------------------------------------------------------
 // Somebody else's audio
 //
-// AirPlay is the case this exists for. shairport does not open a PCM -- it has
-// no ALSA backend at all, its `-o ot` backend is a unix-socket client -- so it
-// decodes ALAC and hands the player raw 44100/16/stereo frames to play. The
-// stock firmware does exactly the same thing, feeding them into the same output
-// chain local playback uses.
+// The USB DAC mode and the Bluetooth receiver hand the player raw frames to
+// play, through the same output chain local playback uses.
 //
 // This is deliberately NOT part of the playback thread: that thread's whole
 // shape is "open a file, decode it, write it", and there is no file here. It is
@@ -4605,8 +4224,8 @@ static pthread_mutex_t external_lock = PTHREAD_MUTEX_INITIALIZER;
 //   the ALSA device name, which is what sends it to a USB-C DAC rather than
 //   to the internal one.
 //
-// Without watching both, plugging anything in while a Bluetooth receiver,
-// AirPlay or the emulator is running leaves the stream coming out of whatever
+// Without watching both, plugging anything in while the Bluetooth receiver
+// or the USB DAC is running leaves the stream coming out of whatever
 // was in use when it started, and the socket the headphones are actually in
 // silent.
 static int external_rate;
@@ -4652,25 +4271,6 @@ static bool external_open_locked(void) {
 	return true;
 }
 
-bool audio_external_begin(int sample_rate, int channels, int bits) {
-	return audio_external_begin_latency(sample_rate, channels, bits, 0);
-}
-
-// Under external_lock, which it lets go of while it waits. Gives the holder up
-// to `ms` to close the PCM after being asked, and says whether it did.
-static bool external_wait_closed(int ms) {
-	for (int waited = 0; external_pcm && waited < ms; waited += 10) {
-		pthread_mutex_unlock(&external_lock);
-		usleep(10 * 1000);
-		pthread_mutex_lock(&external_lock);
-	}
-	return !external_pcm;
-}
-
-// How long a holder that gives way is waited for: it notices between two
-// writes, a few tens of milliseconds.
-#define EXTERNAL_YIELD_WAIT_MS 1000
-
 bool audio_external_begin_latency(int sample_rate, int channels, int bits, int buffer_ms) {
 	// A PCM held by gapless occupies the DAC. Callers here want to open one of
 	// their own on the same device, and without this they find it busy right
@@ -4678,13 +4278,6 @@ bool audio_external_begin_latency(int sample_rate, int channels, int bits, int b
 	gapless_release();
 
 	pthread_mutex_lock(&external_lock);
-
-	// The metronome holds the output only until someone else wants it: asked,
-	// it closes, and this opens the PCM afresh on this source's own terms.
-	if (external_pcm && external_yielding) {
-		external_wanted = true;
-		external_wait_closed(EXTERNAL_YIELD_WAIT_MS);
-	}
 
 	if (external_pcm) {
 		pthread_mutex_unlock(&external_lock);
@@ -4699,8 +4292,7 @@ bool audio_external_begin_latency(int sample_rate, int channels, int bits, int b
 
 	// Remembered rather than merely used: a re-open after the headphones move
 	// has to ask for exactly the same stream. The buffer among them, because
-	// the emulator's short one is the whole of how it keeps time.
-	external_wanted = false;
+	// a short one is chosen on purpose.
 	external_rate = sample_rate;
 	external_channels = channels;
 	external_bits = bits;
@@ -4716,49 +4308,6 @@ bool audio_external_begin_latency(int sample_rate, int channels, int bits, int b
 
 	pthread_mutex_unlock(&external_lock);
 	return ok;
-}
-
-bool audio_external_begin_yielding(int sample_rate, int channels, int bits, int buffer_ms) {
-	// Never shares: a PCM some other source holds is asked back first (the
-	// AirPlay receiver keeps one while it is merely switched on), and if it
-	// does not come back the answer is no.
-	//
-	// Asked without external_lock held, as local playback asks: the AirPlay
-	// side takes its own locks to hand the PCM back.
-	pthread_mutex_lock(&external_lock);
-	bool held = external_pcm != NULL;
-	pthread_mutex_unlock(&external_lock);
-	if (held) {
-		release_external_output();
-		pthread_mutex_lock(&external_lock);
-		bool closed = external_wait_closed(EXTERNAL_YIELD_WAIT_MS * 2);
-		pthread_mutex_unlock(&external_lock);
-		if (!closed) {
-			fprintf(stderr, "audio: the output is held by another source; not shared\n");
-			return false;
-		}
-	}
-
-	// A track paused a moment ago keeps the device for a few seconds more;
-	// paused, it is not playing, so it is asked to give it back now.
-	pthread_mutex_lock(&audio_mutex);
-	bool paused_holding = playback_status == AUDIO_STATUS_PAUSED && pcm_device_open;
-	pthread_mutex_unlock(&audio_mutex);
-	if (paused_holding) {
-		paused_release_wanted = true;
-		for (int waited = 0; pcm_device_open && waited < EXTERNAL_YIELD_WAIT_MS; waited += 10) {
-			usleep(10 * 1000);
-		}
-		paused_release_wanted = false;
-	}
-
-	if (!audio_external_begin_latency(sample_rate, channels, bits, buffer_ms)) {
-		return false;
-	}
-	pthread_mutex_lock(&external_lock);
-	external_yielding = external_pcm != NULL;
-	pthread_mutex_unlock(&external_lock);
-	return true;
 }
 
 // Under external_lock. Re-opens when the headphones have moved, and says
@@ -4904,7 +4453,6 @@ void audio_external_end(void) {
 		snd_pcm_close(external_pcm);
 		external_pcm = NULL;
 		pcm_device_open = false;
-		external_yielding = false;
 		external_route = -1;
 		external_device[0] = '\0';
 		printf("audio: external source finished; device handed back (%u underruns)\n", external_underruns);

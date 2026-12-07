@@ -160,9 +160,7 @@ int audio_get_stream_bits(void); // source bit depth (16/24/32); 0 while unknown
 // its own and is described by bitrate instead.
 //
 // audio_get_stream_bitrate_kbps() is the nominal bitrate read from the file,
-// not bytes divided by seconds: on a Qobuz or Tidal track the cache file is
-// still growing while it plays, so the average would visibly climb. 0 when
-// unknown.
+// not bytes divided by seconds. 0 when unknown.
 int audio_get_stream_bitrate_kbps(void);
 bool audio_stream_is_lossy(void);
 // "MP3", "AAC", "FLAC", "ALAC", ... Empty when the right name is the
@@ -174,12 +172,6 @@ void audio_get_stream_codec(char *out, size_t size);
 int audio_get_dsd_multiple(void);
 
 void audio_seek(double seconds);
-
-// Playback speed. 1.0 is normal; anything else goes through a time stretcher,
-// so the pitch does not move -- see speed.h. Only the 16-bit path honours it,
-// which is every audiobook and every lossy track; a hi-res FLAC ignores it.
-void audio_set_speed(double factor);
-double audio_get_speed(void);
 
 // Which ALSA device playback opens. "default" is the DAC and the jacks;
 // Bluetooth hands in a bluealsa PCM name ("bluealsa:DEV=..,PROFILE=a2dp"), so
@@ -202,50 +194,22 @@ bool audio_output_is_bluetooth(void);
 // ---------------------------------------------------------------------------
 // Playing audio the player did not decode
 //
-// AirPlay: shairport has no ALSA backend at all -- its `-o ot` output is a unix
-// socket client -- so it decodes ALAC and hands over raw frames for the player
-// to put out, which is exactly what the stock firmware does with them.
+// The USB DAC mode and the Bluetooth receiver hand over raw frames for the
+// player to put out.
 //
 // Stop local playback before calling begin(): one PCM takes one writer.
 // Frames are interleaved in the format `bits` asked for, and `count` is frames,
-// not bytes -- AirPlay hands over 32-bit stereo, so a frame is eight bytes.
+// not bytes.
 // ---------------------------------------------------------------------------
 
-// Told when local playback wants the output an external source is holding, so
-// that source can hand it back. Returns true when the device is free or about
-// to be; false means the external source is still using it and the open will
-// fail.
+// Opens the output for an external source, stating how deep the buffer must
+// be. `buffer_ms` of 0 means the usual depth (~750 ms).
 //
-// It exists because "holding the device" and "playing" are not the same thing
-// for the AirPlay receiver: shairport keeps its socket for as long as the
-// receiver is switched on, so nothing on that side notices that the phone has
-// finished. Registered by airplay.c; nothing else has the problem (the
-// emulator holds the output only while its own screen is up).
-void audio_set_external_release_cb(bool (*cb)(void));
-
-// The same request, for a source that polls rather than registers: true once
-// local playback, or another external source, has asked for the output since
-// this one began. The metronome checks it between writes and gives the output
-// back.
-bool audio_external_wanted(void);
-
-bool audio_external_begin(int sample_rate, int channels, int bits);
-
-// The same, but stating how deep the buffer must be. `buffer_ms` of 0 means the
-// usual depth (~750 ms), which is exactly what begin() above does.
-//
-// Needed by the emulator, which has the opposite problem to the one the 750 ms
-// solve: a game must sound the button press now, and the short buffer doubles
-// as its metronome -- writing one frame's samples to a blocking PCM lets ALSA
-// keep the pace of 59.73 frames per second.
+// Needed by the sources that have the opposite problem to the one the 750 ms
+// solve: audio arriving live from elsewhere (the Bluetooth receiver, the USB
+// DAC) wants a short queue.
 bool audio_external_begin_latency(int sample_rate, int channels, int bits, int buffer_ms);
 
-// begin_latency() for a source that gives the output up to anyone: the
-// metronome. It does not share a PCM another source holds (that one is asked
-// back first, and false comes back if it is not), and a later begin() from any
-// other source sets audio_external_wanted() and waits for it to end before
-// opening its own.
-bool audio_external_begin_yielding(int sample_rate, int channels, int bits, int buffer_ms);
 int audio_external_write(const void *frames, int count);
 void audio_external_end(void);
 

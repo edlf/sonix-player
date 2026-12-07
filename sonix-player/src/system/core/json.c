@@ -18,7 +18,7 @@ typedef struct {
 
 static int tok_new(parser_t *p, json_type_t type, int start, int parent) {
 	if (p->doc->count == p->capacity) {
-		// Doubling, starting at 64: a Qobuz response runs to a few thousand
+		// Doubling, starting at 64: a release list runs to a few thousand
 		// tokens, and starting at one would mean a dozen reallocs per request.
 		int wanted = p->capacity ? p->capacity * 2 : 64;
 		json_tok_t *grown = realloc(p->doc->toks, (size_t)wanted * sizeof(*grown));
@@ -330,47 +330,6 @@ int json_len(const json_doc_t *doc, int tok) {
 	return (type == JSON_ARRAY || type == JSON_OBJECT) ? doc->toks[tok].size : 0;
 }
 
-int json_path(const json_doc_t *doc, int from, const char *path) {
-	if (!valid(doc, from) || !path) {
-		return -1;
-	}
-
-	int at = from;
-	const char *p = path;
-	while (*p && at >= 0) {
-		char piece[128];
-		size_t n = 0;
-		while (*p && *p != '.' && n + 1 < sizeof(piece)) {
-			piece[n++] = *p++;
-		}
-		piece[n] = '\0';
-		while (*p && *p != '.') {
-			p++; // segment longer than the buffer: discard the remainder
-		}
-		if (*p == '.') {
-			p++;
-		}
-		if (n == 0) {
-			return -1;
-		}
-
-		// All digits on an array token means the segment is an index.
-		bool digits = true;
-		for (size_t i = 0; i < n; i++) {
-			if (piece[i] < '0' || piece[i] > '9') {
-				digits = false;
-				break;
-			}
-		}
-		if (digits && doc->toks[at].type == JSON_ARRAY) {
-			at = json_at(doc, at, atoi(piece));
-		} else {
-			at = json_get(doc, at, piece);
-		}
-	}
-	return at;
-}
-
 // ---------------------------------------------------------------------------
 // Extraction
 // ---------------------------------------------------------------------------
@@ -488,8 +447,8 @@ bool json_str(const json_doc_t *doc, int tok, char *out, size_t size) {
 				break;
 			}
 			i += 4;
-			// Surrogate pair: Qobuz titles are full of characters outside the
-			// basic plane (emoji in playlist names), and decoding one half at
+			// Surrogate pair: release notes and lyrics carry characters
+			// outside the basic plane (emoji), and decoding one half at
 			// a time produces mojibake.
 			if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < len && src[i + 1] == '\\' && src[i + 2] == 'u') {
 				int low = hex4(src + i + 3);
@@ -519,8 +478,7 @@ long json_long(const json_doc_t *doc, int tok, long fallback) {
 	if (t->type == JSON_BOOL) {
 		return doc->text[t->start] == 't' ? 1 : 0;
 	}
-	// Strings are accepted too: Qobuz sends ids sometimes as numbers and
-	// sometimes quoted, within the same response.
+	// Strings are accepted too: some APIs send numbers quoted.
 	if (t->type != JSON_NUMBER && t->type != JSON_STRING) {
 		return fallback;
 	}
@@ -535,31 +493,6 @@ long json_long(const json_doc_t *doc, int tok, long fallback) {
 
 	char *stop = NULL;
 	long value = strtol(buf, &stop, 10);
-	return (stop && stop != buf) ? value : fallback;
-}
-
-long long json_llong(const json_doc_t *doc, int tok, long long fallback) {
-	if (!valid(doc, tok)) {
-		return fallback;
-	}
-	const json_tok_t *t = &doc->toks[tok];
-	if (t->type == JSON_BOOL) {
-		return doc->text[t->start] == 't' ? 1 : 0;
-	}
-	if (t->type != JSON_NUMBER && t->type != JSON_STRING) {
-		return fallback;
-	}
-
-	char buf[32];
-	int len = t->end - t->start;
-	if (len <= 0 || len >= (int)sizeof(buf)) {
-		return fallback;
-	}
-	memcpy(buf, doc->text + t->start, (size_t)len);
-	buf[len] = '\0';
-
-	char *stop = NULL;
-	long long value = strtoll(buf, &stop, 10);
 	return (stop && stop != buf) ? value : fallback;
 }
 
@@ -593,8 +526,7 @@ bool json_bool(const json_doc_t *doc, int tok, bool fallback) {
 	if (t->type == JSON_BOOL) {
 		return doc->text[t->start] == 't';
 	}
-	// Qobuz sends its subscription flags as booleans in some responses and as
-	// 0/1 in others.
+	// Some APIs send flags as 0/1 rather than as booleans.
 	if (t->type == JSON_NUMBER) {
 		return json_long(doc, tok, fallback ? 1 : 0) != 0;
 	}
@@ -607,10 +539,6 @@ bool json_obj_str(const json_doc_t *doc, int obj, const char *key, char *out, si
 
 long json_obj_long(const json_doc_t *doc, int obj, const char *key, long fallback) {
 	return json_long(doc, json_get(doc, obj, key), fallback);
-}
-
-long long json_obj_llong(const json_doc_t *doc, int obj, const char *key, long long fallback) {
-	return json_llong(doc, json_get(doc, obj, key), fallback);
 }
 
 bool json_obj_bool(const json_doc_t *doc, int obj, const char *key, bool fallback) {

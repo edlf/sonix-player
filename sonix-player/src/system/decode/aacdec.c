@@ -72,8 +72,7 @@ aacdec_t *aacdec_open_adts(void) {
 
 	// No aacDecoder_ConfigRaw, by design: in ADTS the sample rate, channels and
 	// profile are written in every header, so the decoder configures itself from
-	// the first frame. Passing a configuration here would mean guessing one, and
-	// on a radio station it can change between programmes.
+	// the first frame. Passing a configuration here would mean guessing one.
 	d->handle = aacDecoder_Open(TT_MP4_ADTS, 1);
 	if (!d->handle) {
 		snprintf(last_error, sizeof(last_error), "the AAC decoder did not open");
@@ -81,9 +80,9 @@ aacdec_t *aacdec_open_adts(void) {
 		return NULL;
 	}
 
-	// Limiter on, unlike the audiobook case: radio sends material that is
-	// already compressed and pushed hard, and the peaks it produces are exactly
-	// what that limiter exists for.
+	// Limiter on, unlike the audiobook case: a bare .aac is often a broadcast
+	// capture, compressed and pushed hard, and the peaks it produces are
+	// exactly what that limiter exists for.
 	aacDecoder_SetParam(d->handle, AAC_PCM_LIMITER_ENABLE, 1);
 	aacDecoder_SetParam(d->handle, AAC_CONCEAL_METHOD, 1);
 	aacDecoder_SetParam(d->handle, AAC_PCM_MIN_OUTPUT_CHANNELS, -1);

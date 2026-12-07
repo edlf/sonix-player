@@ -26,7 +26,7 @@ bool library_open(const char *db_path);
 void library_close(void);
 
 // Closes and reopens the index when its file is no longer the one that was
-// opened: deleted (from the file manager, the Wi-Fi transfer page) or replaced
+// opened: deleted (from the file manager) or replaced
 // by another under the same name. A deleted database stays readable through the
 // open handle, so without this the library would go on showing what it held.
 // Reopening a deleted one creates it empty. True when it reopened.
@@ -56,7 +56,7 @@ void library_scan_folders_set(const char *const *names, int count);
 bool library_scan_start(const char *root);
 
 // "Detect changes": at startup and whenever the card comes back -- put in
-// again, returned by a computer, or left by the Wi-Fi transfer -- the index is
+// again or returned by a computer -- the index is
 // brought up to date without emptying it. The folders chosen for the scan are walked, and only a
 // folder whose names differ from what the index noted of it is looked into:
 // the tracks whose file is gone are taken out, and the files the index does not
@@ -241,9 +241,6 @@ typedef enum {
 	// at least one album has (an album's year is its tracks' latest, as
 	// LIBRARY_ORDER_YEAR reads it). A row's name is the year. Handles only.
 	LIBRARY_LIST_YEARS,
-	// The tracks played most, most plays first: those still in the index that
-	// library_note_play() has counted. Handles only.
-	LIBRARY_LIST_MOST_PLAYED,
 } library_list_t;
 
 // Fills `out` with up to `max` names, in the collation's order (see above).
@@ -330,10 +327,6 @@ void library_album_title(const char *value, char *out, size_t size);
 // found.
 bool library_album_same(const char *a, const char *b);
 
-// The album a track belongs to, as its name. False when the file is not
-// indexed or carries no album tag.
-bool library_track_album(const char *path, char *out, size_t out_size);
-
 // The same album as a value that names the record and not every album of its
 // name: what "Show album" opens.
 bool library_track_album_value(const char *path, char *out, size_t out_size);
@@ -412,10 +405,6 @@ long library_track_duration(const char *path);
 // Stars/unstars a track. Returns the new state (true = it is now a favourite).
 bool library_fav_toggle(const char *path, const char *name, const char *artist);
 
-// One more play of `path`, counted for the Most played list. Called once a
-// play has gone on long enough to count (playcount.h).
-void library_note_play(const char *path);
-
 // The history of what the queue has played: one entry each time a track was
 // left, finished or skipped (playhistory.h), oldest first. Only the latest
 // LIBRARY_HISTORY_MAX are kept.
@@ -462,15 +451,8 @@ int library_fav_remove_many(const char *const *paths, int count);
 // them. Returns how many tracks went.
 int library_forget_deleted(const char *const *paths, int count);
 
-// Removes from the favourites (and from the saved playback state) everything
-// under `prefix`. It is what clears rows pointing into the stream cache, whose
-// files are emptied and would otherwise show as dead favourites. Run once at
-// startup. Returns how many rows it removed.
-int library_forget_under(const char *prefix);
-
 // The ordering used everywhere (group by script, case/accent folded, leading
-// English/Italian articles skipped: "The Beatles" files under B). Exported so
-// the audiobook database can register the identical collation.
+// English/Italian articles skipped: "The Beatles" files under B).
 int library_collate_listorder(void *unused, int len_a, const void *a, int len_b, const void *b);
 
 // Whether that leading article is skipped at all. On by default. Switched off,

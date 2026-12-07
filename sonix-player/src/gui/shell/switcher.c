@@ -9,7 +9,6 @@
 #include "src/gui/shell/animpark.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
-#include "src/gui/library/audiobooks.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/library/music.h"
@@ -351,7 +350,7 @@ static void back_drag_cb(lv_event_t *e) {
 			return; // the sheet has its own horizontal gestures
 		}
 		lv_obj_t *screen = lv_screen_active();
-		if (screen == main_menu_screen || screen == libraryscan_screen || screen == audiobookscan_screen) {
+		if (screen == main_menu_screen || screen == libraryscan_screen) {
 			return; // nowhere to go back to / scans exit through their buttons
 		}
 		lv_indev_get_point(indev, &back_drag_start);
@@ -446,7 +445,7 @@ void switch_screen(lv_obj_t *target_screen) {
 	// already on screen, so there is nothing to load and nothing to remember.
 	if (target_screen == player_screen) {
 		// Except when arriving from a page the player opened itself: the queue,
-		// an audiobook's chapters, a Qobuz list. Tapping a track there brings
+		// an audiobook's chapters. Tapping a track there brings
 		// the player back up, but if the sheet slid over the queue, the next
 		// chevron press would pull the queue out again instead of the page the
 		// player was first opened from. Picking a track from the queue is not a
@@ -495,7 +494,7 @@ static lv_obj_t *chevron_hidden_on;
 // back to, the scan pages exit through their own buttons, and a page showing
 // a dialog with a close button already has its way out.
 static bool page_has_no_chevron(lv_obj_t *screen) {
-	return screen == main_menu_screen || screen == libraryscan_screen || screen == audiobookscan_screen ||
+	return screen == main_menu_screen || screen == libraryscan_screen ||
 		   (screen && screen == chevron_hidden_on);
 }
 
@@ -538,9 +537,8 @@ static void load_screen(lv_obj_t *target_screen) {
 	lv_screen_load(target_screen);
 }
 
-// Pages that have something to say before they will let go of the chevron.
-// Both of the current ones are a page that is also the switch for a service --
-// the Wi-Fi transfer and AirPlay -- and both ask before taking it down.
+// Pages that have something to say before they will let go of the chevron:
+// a page with a stack of its own, or one that asks before leaving.
 //
 // A table rather than a single slot: with one slot, whichever page was built
 // last would silently take the guard away from the other, and the symptom is a
@@ -589,7 +587,7 @@ void switcher_set_back_guard(lv_obj_t *screen, bool (*handler)(void)) {
 
 // The question the drag preview has to ask without moving anything: going back
 // now, does the page stay the same? Pages that keep a stack of their own --
-// Qobuz, Tidal, podcasts, every list that lives on one screen -- answer here,
+// every list that lives on one screen -- answer here,
 // and the drag uses it to avoid drawing another screen's page underneath when
 // that is not where the release will land.
 void switcher_set_back_guard_peek(lv_obj_t *screen, bool (*peek)(void)) {
@@ -714,11 +712,10 @@ void back_btn_tint_on_screen(lv_obj_t *screen, bool on, lv_color_t color) {
 	chevron_apply_color();
 }
 
-// Set true by a page that wants no chevron at all: Gearboy, while a game runs.
-// This is not a case for the visibility rule below -- that rule says which
-// pages have a way back, and Gearboy does. It is that while playing, the only
-// exit is the menu, and an arrow drawn over the frame would be a control the
-// touchscreen (which belongs to the emulator then) delivers to nobody.
+// Set true by a page that wants no chevron at all for a while: the Bluetooth
+// rename sheet, which has its own close in the corner. This is not a case for
+// the visibility rule below -- that rule says which pages have a way back, and
+// those pages do.
 static bool chevron_forced_hidden;
 
 void back_btn_force_hidden(bool hidden) {

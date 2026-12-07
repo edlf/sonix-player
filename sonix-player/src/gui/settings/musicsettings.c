@@ -13,12 +13,9 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/audio/eqpage.h"
-#include "src/gui/audio/msebsettings.h"
 #include "src/gui/audio/peqpage.h"
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/artistexceptions.h"
-#include "src/gui/settings/lastfmsettings.h"
-#include "src/gui/settings/listenbrainzsettings.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -39,6 +36,7 @@
 #include "src/system/library/metadata.h"
 
 lv_obj_t *musicsettings_screen;
+lv_obj_t *audiosettings_screen;
 
 // ---------------------------------------------------------------------------
 // Filters: the CS43198's four digital filters, the same set the stock player
@@ -103,8 +101,8 @@ static void build_filter_page(gui_config_t *cfg) {
 
 static lv_obj_t *dre_switch;
 
-// Gapless: local music only. A stream (radio, Qobuz while downloading) has no
-// "next track" ready to hand, and the emulator has a PCM of its own. The
+// Gapless: local music only. A stream from a phone has no "next track" ready
+// to hand. The
 // switch tells the audio engine how to behave at track boundaries; anything
 // that does not go through them is unaffected.
 static lv_obj_t *gapless_switch;
@@ -160,81 +158,6 @@ static void gain_toggle_cb(lv_event_t *e) {
 	config_set_int("audio", "high_gain", on ? 1 : 0);
 	config_save();
 	set_high_gain(on ? 1 : 0);
-}
-
-// ---------------------------------------------------------------------------
-// MSEB: the stock player's MageSound tuning (see eq.c for the engine and the
-// mapping); nine character sliders, -10..+10 around flat.
-// ---------------------------------------------------------------------------
-
-static lv_obj_t *mseb_screen;
-static lv_obj_t *mseb_enable_switch;
-static lv_obj_t *mseb_sliders[MSEB_BANDS];
-static lv_obj_t *mseb_values[MSEB_BANDS];
-
-static lv_obj_t *mseb_reset_btn;
-
-// A reset that would reset nothing is not offered: the button greys out with
-// the page's own switch.
-static void reset_button_enabled(lv_obj_t *btn, bool enabled) {
-	if (!btn) {
-		return;
-	}
-	if (enabled) {
-		lv_obj_remove_state(btn, LV_STATE_DISABLED);
-		lv_obj_set_clickable(btn, true);
-		lv_obj_set_style_opa(btn, LV_OPA_COVER, 0);
-	} else {
-		lv_obj_add_state(btn, LV_STATE_DISABLED);
-		lv_obj_set_clickable(btn, false);
-		lv_obj_set_style_opa(btn, LV_OPA_40, 0);
-	}
-}
-
-static void mseb_apply_sliders_enabled(bool enabled) {
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		if (!mseb_sliders[i]) {
-			continue;
-		}
-		if (enabled) {
-			lv_obj_remove_state(mseb_sliders[i], LV_STATE_DISABLED);
-		} else {
-			lv_obj_add_state(mseb_sliders[i], LV_STATE_DISABLED);
-		}
-	}
-}
-
-static void mseb_enable_cb(lv_event_t *e) {
-	(void)e;
-	bool on = lv_obj_has_state(mseb_enable_switch, LV_STATE_CHECKED);
-	mseb_set_enabled(on);
-	mseb_apply_sliders_enabled(on);
-	reset_button_enabled(mseb_reset_btn, on);
-}
-
-static void mseb_slider_cb(lv_event_t *e) {
-	int band = (int)(intptr_t)lv_event_get_user_data(e);
-	if (band < 0 || band >= MSEB_BANDS || !mseb_sliders[band]) {
-		return;
-	}
-	int value = (int)lv_slider_get_value(mseb_sliders[band]);
-	mseb_set_value(band, value);
-	lv_label_set_text_fmt(mseb_values[band], "%+d", value);
-}
-
-static void mseb_released_cb(lv_event_t *e) {
-	(void)e;
-	mseb_save(); // one config write when the finger lifts, not per pixel
-}
-
-static void refresh_mseb_sliders(void) {
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		theme_apply_slider_knob(mseb_sliders[i]);
-		if (mseb_sliders[i]) {
-			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->accent, LV_PART_INDICATOR);
-			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->text_secondary, LV_PART_MAIN);
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -802,8 +725,8 @@ static void dsd_gain_pick_cb(lv_event_t *e) {
 	dsd_gain_store((int)(intptr_t)lv_event_get_user_data(e));
 }
 
-// The round corner buttons on the MSEB and equalizer pages, the same shape the
-// music page uses for its gear and its search.
+// The round corner buttons on the effect pages, the same shape the music page
+// uses for its gear and its search.
 static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph,
 							   lv_event_cb_t cb, void *user) {
 	lv_obj_t *button = lv_btn_create(screen);
@@ -821,129 +744,6 @@ static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, co
 	lv_obj_center(icon);
 
 	return button;
-}
-
-// --- the two "back to flat" buttons ---------------------------------------
-
-static void refresh_mseb_sliders_values(void);
-
-static void mseb_reset_action(void *user) {
-	(void)user;
-	mseb_reset();
-	refresh_mseb_sliders_values();
-}
-
-static void mseb_reset_cb(lv_event_t *e) {
-	(void)e;
-	confirm_show("musicsettings_reset_mseb", "musicsettings_mseb_reset_confirm_note", "reset", mseb_reset_action, NULL);
-}
-
-static void mseb_open_settings_cb(lv_event_t *e) {
-	(void)e;
-	switch_screen(msebsettings_screen());
-}
-
-// Puts every MSEB slider where the engine's values are -- after a reset, a
-// preset, or a change of range (whose ends have just moved).
-static void refresh_mseb_sliders_values(void) {
-	int range = mseb_get_range();
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		if (!mseb_sliders[i]) {
-			continue;
-		}
-		lv_slider_set_range(mseb_sliders[i], -range, range);
-		lv_slider_set_value(mseb_sliders[i], mseb_get_value(i), LV_ANIM_OFF);
-		lv_label_set_text_fmt(mseb_values[i], "%+d", mseb_get_value(i));
-	}
-}
-
-static void build_mseb_page(gui_config_t *cfg) {
-	mseb_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(mseb_screen, cfg, "mseb");
-
-	settingsrow_toggle(container, "on", &mseb_enable_switch, mseb_enable_cb);
-	if (mseb_get_enabled()) {
-		lv_obj_add_state(mseb_enable_switch, LV_STATE_CHECKED);
-	}
-
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		lv_obj_t *card = lv_obj_create(container);
-		lv_obj_set_width(card, lv_pct(100));
-		lv_obj_set_height(card, 104);
-		lv_obj_add_style(card, &theme_style_card, 0);
-		lv_obj_set_style_radius(card, 12, 0);
-		lv_obj_set_style_border_width(card, 0, 0);
-		lv_obj_set_style_shadow_width(card, 0, 0);
-		lv_obj_set_style_pad_hor(card, 20, 0);
-		lv_obj_set_style_pad_ver(card, 12, 0);
-		lv_obj_set_scrollable(card, false);
-		lv_obj_set_event_bubble(card, true);
-
-		lv_obj_t *name = lv_label_create(card);
-		lv_label_set_text(name, tr(mseb_band_name[i]));
-		lv_obj_add_style(name, &theme_style_text, 0);
-		lv_obj_set_style_text_font(name, &font_ui_22, 0);
-		lv_obj_align(name, LV_ALIGN_TOP_LEFT, 0, 0);
-
-		mseb_values[i] = lv_label_create(card);
-		lv_label_set_text_fmt(mseb_values[i], "%+d", mseb_get_value(i));
-		lv_obj_add_style(mseb_values[i], &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(mseb_values[i], &font_ui_22, 0);
-		lv_obj_align(mseb_values[i], LV_ALIGN_TOP_RIGHT, 0, 0);
-
-		lv_obj_t *slider = lv_slider_create(card);
-		lv_obj_set_width(slider, lv_pct(100));
-		lv_obj_set_height(slider, 10);
-		lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -10);
-		lv_slider_set_range(slider, -mseb_get_range(), mseb_get_range());
-		// MSEB sliders are bipolar: zero sits in the middle and the coloured
-		// bar grows from there, forwards for positives and backwards for
-		// negatives. Without symmetrical mode LVGL fills from the left, so "-3"
-		// would read as "almost nothing" rather than "a step below".
-		lv_slider_set_mode(slider, LV_SLIDER_MODE_SYMMETRICAL);
-		lv_slider_set_value(slider, mseb_get_value(i), LV_ANIM_OFF);
-
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(slider, theme()->text_secondary, LV_PART_MAIN);
-		lv_obj_set_style_bg_opa(slider, LV_OPA_40, LV_PART_MAIN);
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(slider, theme()->accent, LV_PART_INDICATOR);
-		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-		lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
-		theme_apply_slider_knob(slider);
-		lv_obj_set_style_pad_all(slider, 7, LV_PART_KNOB);
-		lv_obj_set_style_shadow_width(slider, 6, LV_PART_KNOB);
-		lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
-		lv_obj_set_style_shadow_color(slider, lv_color_black(), LV_PART_KNOB);
-		// Drag the knob, do not tap the track. A plain LVGL slider jumps its
-		// value to wherever the finger lands, so brushing a row on the way past
-		// would move a band. With ADV_HITTEST the slider only answers a press
-		// that begins on the knob; anywhere else on the track the press goes to
-		// the card behind it and scrolls the page.
-		lv_obj_set_adv_hittest(slider, true);
-		// The knob is 24 px across, and with ADV_HITTEST the extended click area
-		// belongs to the knob alone rather than padding the whole track.
-		lv_obj_set_ext_click_area(slider, 18);
-		lv_obj_add_event_cb(slider, mseb_slider_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
-		lv_obj_add_event_cb(slider, mseb_released_cb, LV_EVENT_RELEASED, NULL);
-
-		mseb_sliders[i] = slider;
-	}
-
-	for (int i = 0; i < MSEB_BANDS; i++) {
-		lv_obj_set_style_opa(mseb_sliders[i], LV_OPA_40, LV_STATE_DISABLED);
-	}
-	mseb_apply_sliders_enabled(mseb_get_enabled());
-
-	// The gear and the reset, in the corner: the same pair of buttons the music
-	// page wears.
-	corner_button(mseb_screen, cfg, 0, &icon_music_settings, mseb_open_settings_cb, NULL);
-	mseb_reset_btn = corner_button(mseb_screen, cfg, 1, &icon_reset, mseb_reset_cb, NULL);
-	reset_button_enabled(mseb_reset_btn, mseb_get_enabled());
-	msebsettings_set_reload_cb(refresh_mseb_sliders_values);
-
-	switcher_attach_back_gesture(mseb_screen);
-	theme_register_refresh(refresh_mseb_sliders);
 }
 
 // Remember track / remember volume: what survives a power cycle.
@@ -983,7 +783,6 @@ static lv_obj_t *eq_screen;
 // ---------------------------------------------------------------------------
 
 lv_obj_t *musicsettings_eq_screen(void) { return eq_screen; }
-lv_obj_t *musicsettings_mseb_screen(void) { return mseb_screen; }
 
 lv_obj_t *musicsettings_fade_screen(void) { return fade_screen; }
 
@@ -1028,29 +827,14 @@ void musicsettings_set_eq_enabled(bool enabled) {
 	refresh_active_chevrons();
 }
 
-void musicsettings_set_mseb_enabled(bool enabled) {
-	mseb_set_enabled(enabled);
-	if (mseb_enable_switch) {
-		if (enabled) {
-			lv_obj_add_state(mseb_enable_switch, LV_STATE_CHECKED);
-		} else {
-			lv_obj_remove_state(mseb_enable_switch, LV_STATE_CHECKED);
-		}
-	}
-	mseb_apply_sliders_enabled(enabled);
-	reset_button_enabled(mseb_reset_btn, enabled);
-	refresh_active_chevrons();
-}
-
 // The rows whose chevron says whether what lies behind it is on. Every row
-// that can be switched off, not a selection of them: a green chevron on MSEB
-// and a grey one on an enabled fade is not a nuance, it is a lie.
-static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
+// that can be switched off, not a selection of them: a green chevron on the
+// equaliser and a grey one on an enabled fade is not a nuance, it is a lie.
+static lv_obj_t *eq_row, *peq_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
 
 static void refresh_active_chevrons(void) {
 	settingsrow_chevron_active(eq_row, eq_get_enabled());
 	settingsrow_chevron_active(peq_row, peq_get_enabled());
-	settingsrow_chevron_active(mseb_row, mseb_get_enabled());
 	settingsrow_chevron_active(soundfield_row, soundfield_get_enabled());
 	settingsrow_chevron_active(crossfeed_row, crossfeed_get_enabled());
 	settingsrow_chevron_active(fade_row, musicsettings_fade_enabled());
@@ -1432,7 +1216,7 @@ static void cover_accent_cb(lv_event_t *e) {
 //
 // Here and not under Appearance, where everything applies to the whole
 // interface: this applies to the music on the card and to nothing else -- not
-// to a radio station, not to a stream from a phone, not to an audiobook.
+// to a stream from a phone, not to an audiobook.
 //
 // The page owns the setting; this stores it and asks the page to decide again.
 // ---------------------------------------------------------------------------
@@ -1575,8 +1359,8 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 
 	// Said here rather than left to be discovered: the Waveform arrangement is
 	// built out of a file on the card -- the shape of the track, the sleeve it
-	// takes its colour from, the tags in the pill -- so a radio station, a
-	// stream from a phone and an audiobook all get the standard one whatever
+	// takes its colour from, the tags in the pill -- so a stream from a phone
+	// and an audiobook all get the standard one whatever
 	// this says. Studio asks for less and takes all of them.
 	option_note(container, "musicsettings_local_only_note");
 
@@ -1616,9 +1400,8 @@ static void endless_shuffle_cb(lv_event_t *e) {
 	config_save();
 }
 
-// The sleep timer for music, which is the card, Tidal and Qobuz: one transport,
-// one timer. Books and podcasts have their own, on their own pages, because the
-// stretch that suits one is not the one that suits another.
+// The sleep timer for music. Books have their own, on their own page, because
+// the stretch that suits one is not the one that suits another.
 static settingsrow_duration_t sleep_row;
 
 static void sleep_refresh(void) {
@@ -1802,7 +1585,6 @@ static void bit_perfect_paint(void) {
 	bool on = audio_get_bit_perfect();
 	bp_dim(eq_row, on);
 	bp_dim(peq_row, on);
-	bp_dim(mseb_row, on);
 	bp_dim(soundfield_row, on);
 	bp_dim(crossfeed_row, on);
 	bp_dim(balance_row, on);
@@ -1826,7 +1608,6 @@ static void bit_perfect_hold(bool on) {
 		bp_note("replaygain", (long)replaygain_mode());
 		bp_note("eq", eq_get_enabled());
 		bp_note("peq", peq_get_enabled());
-		bp_note("mseb", mseb_get_enabled());
 		bp_note("soundfield", soundfield_get_enabled());
 		bp_note("crossfeed", crossfeed_get_enabled());
 		bp_note("balance", balance_get_enabled());
@@ -1842,7 +1623,6 @@ static void bit_perfect_hold(bool on) {
 	rg_refresh();
 	musicsettings_set_eq_enabled(!on && bp_saved("eq"));
 	peq_set_enabled(!on && bp_saved("peq"));
-	musicsettings_set_mseb_enabled(!on && bp_saved("mseb"));
 	soundfield_set_enabled(!on && bp_saved("soundfield"));
 	if (soundfield_switch) {
 		soundfield_refresh();
@@ -1884,7 +1664,8 @@ static void musicsettings_loaded_cb(lv_event_t *e) {
 void musicsettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(musicsettings_screen, cfg, "music");
 
-	// In groups: the library, what playback does around a track, the sound from
+	// Two pages. The Music section's gear opens the library and what playback
+	// does around a track; the main menu's Audio settings opens the sound, from
 	// the engine's gains to the effects, the volume, and the DAC's own switches
 	// at the end.
 	settingsrow_heading(container, "musicsettings_section_library");
@@ -1898,12 +1679,6 @@ void musicsettings_init(gui_config_t *cfg) {
 	build_nowplaying_page(cfg);
 	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);
 
-	lastfmsettings_init(cfg);
-	settingsrow_add(container, "lastfm", NULL, switch_screen_cb, lastfmsettings_screen());
-
-	listenbrainzsettings_init(cfg);
-	settingsrow_add(container, "listenbrainz", NULL, switch_screen_cb, listenbrainzsettings_screen());
-
 	settingsrow_heading(container, "musicsettings_section_playback");
 	build_playback_page(cfg);
 	settingsrow_add(container, "musicsettings_playback_queue", NULL, switch_screen_cb, playback_screen);
@@ -1911,6 +1686,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	build_fade_page(cfg);
 	fade_row = settingsrow_add(container, "musicsettings_crossfade_gapless", NULL, switch_screen_cb, fade_screen);
 
+	container = settingsrow_page(audiosettings_screen, cfg, "audio_settings");
 	settingsrow_heading(container, "musicsettings_section_sound");
 	// First: while it is on, nothing under it acts on the sound.
 	settingsrow_toggle(container, "musicsettings_bit_perfect", &bit_perfect_switch, bit_perfect_toggle_cb);
@@ -1936,9 +1712,6 @@ void musicsettings_init(gui_config_t *cfg) {
 	// PEQ right below: the same thing said more precisely.
 	peqpage_init(cfg);
 	peq_row = settingsrow_add(container, "peq", NULL, switch_screen_cb, peqpage_screen());
-
-	build_mseb_page(cfg);
-	mseb_row = settingsrow_add(container, "mseb", NULL, switch_screen_cb, mseb_screen);
 
 	settingsrow_heading(container, "musicsettings_section_effects");
 	build_soundfield_page(cfg);
@@ -1986,7 +1759,7 @@ void musicsettings_init(gui_config_t *cfg) {
 
 	theme_register_refresh(rg_refresh);
 	theme_register_refresh(dsd_gain_refresh);
-	lv_obj_add_event_cb(musicsettings_screen, musicsettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(audiosettings_screen, musicsettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
 	// What was chosen last time becomes effective at boot. audio_init has
 	// already written a volume by this point, so the gain is re-applied here to
@@ -1998,10 +1771,10 @@ void musicsettings_init(gui_config_t *cfg) {
 	set_dac_nos((int)config_get_int("audio", "dac_nos", 0));
 	set_high_gain((int)config_get_int("audio", "high_gain", 0));
 
-	lv_obj_add_event_cb(musicsettings_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(audiosettings_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	// The parametric equaliser's chevron, which no setter on this page repaints,
 	// follows the control centre's button while the page is under it.
-	lv_obj_add_event_cb(musicsettings_screen, screen_loaded_cb, LV_EVENT_REFRESH, NULL);
+	lv_obj_add_event_cb(audiosettings_screen, screen_loaded_cb, LV_EVENT_REFRESH, NULL);
 
 	// The hold made to match the switch where the two disagree: a run cut
 	// short between switching and writing it down.

@@ -17,9 +17,8 @@
 // covering the entire width of the text -- so a fixed duration makes longer
 // text fly past faster, exactly backwards.
 //
-// The extreme case is an ICY on-air title, routinely something like "Artist -
-// Song (Radio Edit) | Radio XYZ 101.5 - the best hits" and several times the
-// length of a track title: under a fixed duration it goes past several times
+// The extreme case is a long title with a subtitle and a remix credit,
+// several times the length of an ordinary one: under a fixed duration it goes past several times
 // as fast and cannot be read at all. 55 px/s is a comfortable reading pace at
 // any length.
 #define SCROLL_SPEED_PX_S 55
@@ -317,7 +316,7 @@ static void fade_delete_cb(lv_event_t *e) {
 //
 // LVGL does offer a speed instead of a duration -- lv_anim_speed_clamped()
 // encodes px/s into the same field -- but it packs the speed and both bounds
-// into ten bits each, which caps the resulting pass at 10230 ms. A long radio
+// into ten bits each, which caps the resulting pass at 10230 ms. A very long
 // title needs more than that at a readable pace, so it would hit that ceiling
 // and start speeding up again. Sizing the text and setting a plain duration has
 // no such limit.

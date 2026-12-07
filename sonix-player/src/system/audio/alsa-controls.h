@@ -101,7 +101,6 @@ int get_high_gain(void);
 #define JACK_BALANCED 2 // 4.4 mm
 int headphone_jack_state(void);
 void change_volume(long amount);
-long get_volume(void);
 
 // The level the jacks play at for a volume index, in hundredths of a dB (0 at
 // the top of the high gain table, negative below), with the gain setting in
@@ -197,7 +196,7 @@ void change_volume_percent(int delta);
 
 // The volume limit: a ceiling for each of the two sockets and for USB-C, which
 // the level cannot be raised past while the limit is on, by any route -- the
-// keys, the slider, the app, a phone over DLNA. Lowering a ceiling under the
+// keys, the slider. Lowering a ceiling under the
 // level an output was left at brings that level down to it, at once if it is
 // the output in use. Bluetooth is not limited: the headphones out there keep a
 // volume of their own. Line out is a fixed level switched on on purpose, and

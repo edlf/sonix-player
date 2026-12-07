@@ -9,18 +9,20 @@
 // from the icon in the corner of the Music page, opposite the back button.
 extern lv_obj_t *musicsettings_screen;
 
+// The sound: bit-perfect, ReplayGain, the equalisers and effects, the volume
+// limit and the DAC. Reached from the main menu's Audio settings tile and from
+// the player's menu.
+extern lv_obj_t *audiosettings_screen;
+
 void musicsettings_init(gui_config_t *cfg);
 
-// The EQ and MSEB pages, so the control centre's quick buttons can open them
-// on a long press. They are settings pages like any other -- switch_screen()
-// takes them.
+// The EQ page, so the control centre's quick button can open it on a long
+// press. It is a settings page like any other -- switch_screen() takes it.
 lv_obj_t *musicsettings_eq_screen(void);
-lv_obj_t *musicsettings_mseb_screen(void);
 
-// Switches those two on or off from outside (the control centre's quick
-// buttons), keeping the pages' own switches and sliders in step.
+// Switches it on or off from outside (the control centre's quick
+// buttons), keeping the page's own switches and sliders in step.
 void musicsettings_set_eq_enabled(bool enabled);
-void musicsettings_set_mseb_enabled(bool enabled);
 
 // The same for the other two the control centre exposes: the crossfade, which
 // has a page of its own, and the 6 dB gain step, a plain switch on this page.

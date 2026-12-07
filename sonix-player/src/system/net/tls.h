@@ -8,8 +8,7 @@
 //
 // Verification is not optional: the certificate chain is checked against a CA
 // bundle and the hostname against the certificate. A TLS connection that
-// checks neither is a slower plain socket with a false sense of security, and
-// the radio directory supplies URLs from strangers.
+// checks neither is a slower plain socket with a false sense of security.
 //
 // Where the CA bundle is looked for, first hit wins:
 //

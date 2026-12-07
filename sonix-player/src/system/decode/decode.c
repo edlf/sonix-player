@@ -2,7 +2,6 @@
 
 #include "src/system/library/cue.h"
 
-#include "src/system/decode/growfile.h"
 
 #include "src/system/core/utils.h"
 
@@ -143,7 +142,7 @@ typedef struct {
 //
 // A .aac has no container: it is the bare sequence of frames, each preceded by
 // seven bytes of ADTS header giving its length, sample rate and channels. Handy
-// for a radio stream, awkward for a file: no table says how long it is or where
+// for a stream, awkward for a file: no table says how long it is or where
 // the second minute starts.
 //
 // So on open the file is walked once, header to header and decoding nothing, to
@@ -391,61 +390,6 @@ static bool adts_from_kept(adts_state_t *s, const char *path) {
 }
 
 // ---------------------------------------------------------------------------
-// Files that are still downloading
-//
-// A Qobuz track starts playing while it arrives. dr_flac and dr_mp3 can read
-// through callbacks instead of from a path, and that is all it takes:
-// growfile.c answers a read by waiting for the missing piece instead of
-// reporting end of file as soon as it reaches the end of what is there.
-//
-// There are two sets of adapters only because the two libraries have two
-// enumerations for the seek origin; they mean the same thing.
-// ---------------------------------------------------------------------------
-
-static size_t grow_read_flac(void *user, void *out, size_t bytes) {
-	return growfile_read((growfile_t *)user, out, bytes);
-}
-
-static drflac_bool32 grow_seek_flac(void *user, int offset, drflac_seek_origin origin) {
-	// DRFLAC_SEEK_END never arrives on a growing file -- the end is not
-	// written yet -- and refusing it is the right answer: dr_flac falls back
-	// on what it already knows.
-	if (origin == DRFLAC_SEEK_END) {
-		return DRFLAC_FALSE;
-	}
-	return growfile_seek((growfile_t *)user, (long)offset, origin == DRFLAC_SEEK_CUR ? 1 : 0) ? DRFLAC_TRUE
-																							 : DRFLAC_FALSE;
-}
-
-static drflac_bool32 grow_tell_flac(void *user, drflac_int64 *cursor) {
-	if (!cursor) {
-		return DRFLAC_FALSE;
-	}
-	*cursor = growfile_tell((growfile_t *)user);
-	return DRFLAC_TRUE;
-}
-
-static size_t grow_read_mp3(void *user, void *out, size_t bytes) {
-	return growfile_read((growfile_t *)user, out, bytes);
-}
-
-static drmp3_bool32 grow_seek_mp3(void *user, int offset, drmp3_seek_origin origin) {
-	if (origin == DRMP3_SEEK_END) {
-		return DRMP3_FALSE;
-	}
-	return growfile_seek((growfile_t *)user, (long)offset, origin == DRMP3_SEEK_CUR ? 1 : 0) ? DRMP3_TRUE
-																							: DRMP3_FALSE;
-}
-
-static drmp3_bool32 grow_tell_mp3(void *user, drmp3_int64 *cursor) {
-	if (!cursor) {
-		return DRMP3_FALSE;
-	}
-	*cursor = growfile_tell((growfile_t *)user);
-	return DRMP3_TRUE;
-}
-
-// ---------------------------------------------------------------------------
 // The MP3 frame index
 //
 // Without an index, seeking inside an MP3 costs a full decode from the current
@@ -496,7 +440,6 @@ static drmp3_bool32 grow_tell_mp3(void *user, drmp3_int64 *cursor) {
 typedef struct {
 	drmp3_seek_point *points;
 	drmp3_uint32 count;
-	long scanned_bytes; // how much file there was when it was built
 	bool failed;		// already tried and impossible: do not retry on every touch
 
 	// Whether the bitrate is constant, found out on the first seek: -1 not yet
@@ -561,10 +504,6 @@ struct decoder {
 		apedec_t *ape;
 		adts_state_t *adts;
 	} impl;
-
-	// Non-NULL when the file was still being written at open. Closed after the
-	// decoder, which reads through it right up to the end.
-	growfile_t *growing;
 
 	// One track of a CUE sheet: a window onto a file that holds a whole disc.
 	// The window is applied at this boundary rather than in each format's
@@ -940,16 +879,8 @@ static bool alac_fill(decoder_t *dec) {
 // The MP3 frame index (see the comment above mp3_index_t)
 // ---------------------------------------------------------------------------
 
-// How many bytes of the file can be read right now. For an ordinary file its
-// size; for one still downloading, how far it has got -- past that there is
-// nothing, and reading it would mean waiting.
+// How many bytes of the file can be read: its size.
 static long mp3_available_bytes(decoder_t *dec) {
-	if (dec->growing) {
-		long done = 0, total = 0;
-		if (growfile_span(dec->growing, &done, &total) && total > 0) {
-			return done;
-		}
-	}
 	FILE *f = fopen(dec->file, "rb");
 	if (!f) {
 		return 0;
@@ -1051,7 +982,6 @@ static void mp3_index_free(mp3_index_t *ix) {
 	free(ix->points);
 	ix->points = NULL;
 	ix->count = 0;
-	ix->scanned_bytes = 0;
 }
 
 // What a scan of the headers needs to know about the stream, and where it is.
@@ -1263,13 +1193,12 @@ static bool mp3_index_scan(const char *path, long start, long avail, uint64_t de
 
 // Puts a finished table in place. dr_mp3 holds the pointer without owning it,
 // so the old table is unbound before it is freed.
-static void mp3_index_install(decoder_t *dec, drmp3_seek_point *points, drmp3_uint32 count, long scanned) {
+static void mp3_index_install(decoder_t *dec, drmp3_seek_point *points, drmp3_uint32 count) {
 	mp3_index_t *ix = &dec->mp3_index;
 	drmp3_bind_seek_table(dec->impl.mp3, 0, NULL);
 	mp3_index_free(ix);
 	ix->points = points;
 	ix->count = count;
-	ix->scanned_bytes = scanned;
 	drmp3_bind_seek_table(dec->impl.mp3, count, points);
 }
 
@@ -1312,12 +1241,11 @@ static void mp3_index_keep(const file_version_t *before, long start, const drmp3
 // The kept index, when it was built on this very file: installed, and true.
 static bool mp3_index_from_kept(decoder_t *dec) {
 	file_version_t version;
-	if (dec->growing || !file_version_read(dec->file, &version)) {
+	if (!file_version_read(dec->file, &version)) {
 		return false;
 	}
 	drmp3_seek_point *copy = NULL;
 	drmp3_uint32 count = 0;
-	long scanned = 0;
 	pthread_mutex_lock(&mp3_kept_lock);
 	if (mp3_kept.points && file_version_same(&mp3_kept.file, &version) &&
 		mp3_kept.start == (long)dec->impl.mp3->streamStartOffset) {
@@ -1325,14 +1253,13 @@ static bool mp3_index_from_kept(decoder_t *dec) {
 		if (copy) {
 			memcpy(copy, mp3_kept.points, sizeof(*copy) * mp3_kept.count);
 			count = mp3_kept.count;
-			scanned = mp3_kept.scanned;
 		}
 	}
 	pthread_mutex_unlock(&mp3_kept_lock);
 	if (!copy) {
 		return false;
 	}
-	mp3_index_install(dec, copy, count, scanned);
+	mp3_index_install(dec, copy, count);
 	return true;
 }
 
@@ -1353,7 +1280,7 @@ static bool mp3_index_build(decoder_t *dec) {
 	}
 
 	file_version_t before;
-	bool keep = !dec->growing && file_version_read(dec->file, &before);
+	bool keep = file_version_read(dec->file, &before);
 	drmp3_seek_point *pts = NULL;
 	drmp3_uint32 count = 0;
 	long scanned = 0;
@@ -1366,7 +1293,7 @@ static bool mp3_index_build(decoder_t *dec) {
 	if (keep) {
 		mp3_index_keep(&before, start, pts, count, scanned);
 	}
-	mp3_index_install(dec, pts, count, scanned);
+	mp3_index_install(dec, pts, count);
 	return true;
 }
 
@@ -1451,7 +1378,7 @@ static void mp3_index_async(decoder_t *dec, long start, long avail) {
 	job->avail = avail;
 	job->delay = dec->impl.mp3->delayInPCMFrames;
 	job->spacing = mp3_spacing(dec->sample_rate, dec->total_pcm_frames);
-	job->keep = !dec->growing && file_version_read(dec->file, &job->before);
+	job->keep = file_version_read(dec->file, &job->before);
 	ix->cancel = 0;
 	ix->done = false;
 	if (pthread_create(&ix->thread, NULL, mp3_index_thread, job) != 0) {
@@ -1472,7 +1399,6 @@ static bool mp3_index_take(decoder_t *dec) {
 	bool done = ix->done;
 	drmp3_seek_point *pts = ix->built_points;
 	drmp3_uint32 count = ix->built_count;
-	long scanned = ix->built_scanned;
 	ix->built_points = NULL;
 	pthread_mutex_unlock(&ix->lock);
 	if (!done) {
@@ -1484,7 +1410,7 @@ static bool mp3_index_take(decoder_t *dec) {
 		ix->failed = true;
 		return false;
 	}
-	mp3_index_install(dec, pts, count, scanned);
+	mp3_index_install(dec, pts, count);
 	return true;
 }
 
@@ -1730,7 +1656,7 @@ static bool mp3_probe_cbr(decoder_t *dec, long start, long avail) {
 // A short file needs nothing either: its first seek builds the whole index in
 // place, as for any file, and keeps it.
 static void mp3_cue_prepare(decoder_t *dec) {
-	if (dec->growing || mp3_index_from_kept(dec)) {
+	if (mp3_index_from_kept(dec)) {
 		return;
 	}
 	long avail = mp3_available_bytes(dec);
@@ -1749,7 +1675,7 @@ static void mp3_cue_prepare(decoder_t *dec) {
 	long scanned = 0;
 	if (mp3_index_scan(dec->file, start, avail, delay, mp3_spacing(dec->sample_rate, dec->total_pcm_frames),
 					   dec->cue_begin + delay, NULL, true, &pts, &count, &scanned)) {
-		mp3_index_install(dec, pts, count, scanned);
+		mp3_index_install(dec, pts, count);
 		return;
 	}
 	// A track that starts before the first point the scan would note: the
@@ -1758,7 +1684,7 @@ static void mp3_cue_prepare(decoder_t *dec) {
 	pts = malloc(sizeof(*pts));
 	if (pts) {
 		pts[0] = mp3_start_point(start);
-		mp3_index_install(dec, pts, 1, start);
+		mp3_index_install(dec, pts, 1);
 	}
 }
 
@@ -1862,43 +1788,6 @@ static int mp3_probe_bitrate(decoder_t *dec) {
 		return 0;
 	}
 	return mp3_first_frame_kbps(dec);
-}
-
-// How long a still-downloading MP3 is, without reading all of it.
-//
-// drmp3_get_pcm_frame_count() has two routes. With a Xing/Info header the total
-// is written inside and the answer is immediate and exact. Without one, dr_mp3
-// reads the stream end to end, frame by frame -- and on a downloading file
-// those reads wait for the network, so counting means waiting for the whole
-// download, minutes on an hour-long podcast episode (feeds very often carry no
-// Xing header). A stalled download makes it worse: the count gives up halfway
-// and reports a duration proportional to what had arrived.
-//
-// So while the file is growing and the total is written nowhere, it is
-// estimated: total bytes (the server's Content-Length) divided by the bitrate
-// of the first header. Exact on a CBR, an approximation on a VBR without Xing.
-static uint64_t mp3_growing_estimate(decoder_t *dec) {
-	long done = 0;
-	long total = 0;
-	long bytes = 0;
-	if (growfile_span(dec->growing, &done, &total) && total > 0) {
-		bytes = total; // how much there will be, not how much has arrived
-	} else {
-		bytes = done;
-	}
-
-	// The head average, with the first frame as a safety net.
-	int kbps = mp3_head_average_kbps(dec, NULL);
-	if (kbps <= 0) {
-		kbps = mp3_first_frame_kbps(dec);
-	}
-	long start = (long)dec->impl.mp3->streamStartOffset;
-	if (kbps <= 0 || dec->sample_rate <= 0 || bytes <= start) {
-		return 0; // unknown: better no duration than an invented one
-	}
-
-	double seconds = (double)(bytes - start) * 8.0 / ((double)kbps * 1000.0);
-	return (uint64_t)(seconds * (double)dec->sample_rate);
 }
 
 // The length of a constant-bitrate MP3 with no Xing/Info header, from its size.
@@ -2049,15 +1938,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 			free(dec);
 			return NULL;
 		}
-		if (growfile_is_growing(filepath)) {
-			dec->growing = growfile_open(filepath);
-			if (!dec->growing || !drmp3_init(dec->impl.mp3, grow_read_mp3, grow_seek_mp3, grow_tell_mp3, NULL, dec->growing, NULL)) {
-				growfile_close(dec->growing);
-				free(dec->impl.mp3);
-				free(dec);
-				return NULL;
-			}
-		} else if (!drmp3_init_file(dec->impl.mp3, filepath, NULL)) {
+		if (!drmp3_init_file(dec->impl.mp3, filepath, NULL)) {
 			free(dec->impl.mp3);
 			free(dec);
 			return NULL;
@@ -2066,12 +1947,8 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 		dec->sample_rate = (int)dec->impl.mp3->sampleRate;
 		dec->mp3_index.cbr = -1; // found out on the first seek, if there is one
 		// A totalPCMFrameCount other than UINT64_MAX means one thing: there was
-		// a Xing/Info header and the total is already in hand. Only when that
-		// is missing and the file is still downloading does this estimate
-		// instead of counting -- see mp3_growing_estimate().
-		if (dec->growing && dec->impl.mp3->totalPCMFrameCount == DRMP3_UINT64_MAX) {
-			dec->total_pcm_frames = mp3_growing_estimate(dec);
-		} else if (dec->impl.mp3->totalPCMFrameCount == DRMP3_UINT64_MAX &&
+		// a Xing/Info header and the total is already in hand.
+		if (dec->impl.mp3->totalPCMFrameCount == DRMP3_UINT64_MAX &&
 				   (dec->total_pcm_frames = mp3_cbr_estimate(dec)) > 0) {
 			// A constant stream with no header: its size says its length.
 		} else {
@@ -2081,15 +1958,8 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 		break;
 
 	case DECODE_FORMAT_FLAC:
-		if (growfile_is_growing(filepath)) {
-			dec->growing = growfile_open(filepath);
-			dec->impl.flac =
-				dec->growing ? drflac_open(grow_read_flac, grow_seek_flac, grow_tell_flac, dec->growing, NULL) : NULL;
-		} else {
-			dec->impl.flac = drflac_open_file(filepath, NULL);
-		}
+		dec->impl.flac = drflac_open_file(filepath, NULL);
 		if (!dec->impl.flac) {
-			growfile_close(dec->growing);
 			free(dec);
 			return NULL;
 		}
@@ -2484,7 +2354,7 @@ int decoder_dsd_multiple(const decoder_t *dec) {
 int decoder_sample_rate(const decoder_t *dec) { return dec->sample_rate; }
 
 bool decoder_source_span(const decoder_t *dec, char *file, size_t size, double *begin, double *end) {
-	if (!dec || dec->growing || !dec->file[0] || !file || size == 0) {
+	if (!dec || !dec->file[0] || !file || size == 0) {
 		return false;
 	}
 	snprintf(file, size, "%s", dec->file);
@@ -2696,50 +2566,6 @@ static uint64_t decoder_read_s32_inner(decoder_t *dec, uint64_t frame_count, int
 	}
 }
 
-uint64_t decoder_seekable_limit(decoder_t *dec) {
-	if (!dec || dec->total_pcm_frames == 0) {
-		return 0;
-	}
-	if (!dec->growing) {
-		return dec->total_pcm_frames;
-	}
-
-	long done = 0, total = 0;
-	if (!growfile_span(dec->growing, &done, &total) || total <= 0) {
-		return dec->total_pcm_frames; // no longer growing: it is all there
-	}
-
-	// The ratio of bytes to time on a FLAC is not exact -- blocks compress
-	// differently -- so a margin is kept: better to stop a little short and
-	// succeed than to aim at the limit and fail.
-	double share = (double)done / (double)total;
-	return (uint64_t)((double)dec->total_pcm_frames * share * 0.90);
-}
-
-bool decoder_is_growing(const decoder_t *dec) {
-	if (!dec || !dec->growing) {
-		return false;
-	}
-	// `growing` stays attached even once the download has finished: what
-	// matters is whether it is still growing now.
-	long done = 0, total = 0;
-	return growfile_span((growfile_t *)dec->growing, &done, &total) && total > 0;
-}
-
-bool decoder_grow_span(decoder_t *dec, long *done, long *total) {
-	if (!dec || !dec->growing) {
-		return false;
-	}
-	return growfile_span(dec->growing, done, total);
-}
-
-bool decoder_take_starved(decoder_t *dec) {
-	if (!dec || !dec->growing) {
-		return false;
-	}
-	return growfile_take_starved(dec->growing);
-}
-
 int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 	if (!dec)
 		return 0;
@@ -2754,16 +2580,8 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 		frame_index += dec->cue_begin;
 	}
 
-	// A still-downloading file cannot be seeked past where it has got to, so
-	// the request is clamped to the furthest point that can really be served.
-	//
-	// Needed because the decoders' binary search asks for positions scattered
-	// across the whole file, and an unclamped one parks the audio thread waiting
-	// for bytes minutes away.
-	//
-	// Callers should have clamped already (decoder_seekable_limit); this is the
-	// second turn of the key, for the ones that forget.
-	uint64_t limit = decoder_seekable_limit(dec);
+	// Never past the end.
+	uint64_t limit = dec->total_pcm_frames;
 	if (limit > 0 && frame_index > limit) {
 		frame_index = limit;
 	}
@@ -2783,10 +2601,8 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 		if (ix->count == 0 && !ix->thread_started) {
 			mp3_index_from_kept(dec);
 		}
-		bool stale = ix->count > 0 && dec->growing && frame_index > ix->points[ix->count - 1].pcmFrameIndex &&
-					 mp3_available_bytes(dec) > ix->scanned_bytes;
 		long start = (long)dec->impl.mp3->streamStartOffset;
-		long avail = ix->count == 0 && !dec->growing ? mp3_available_bytes(dec) : 0;
+		long avail = ix->count == 0 ? mp3_available_bytes(dec) : 0;
 		if (ix->count == 0 && avail - start > MP3_ASYNC_BYTES) {
 			// A long file: see mp3_index_async(). The index when the thread has
 			// finished it, otherwise a point worked out on the spot.
@@ -2804,7 +2620,7 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 					drmp3_bind_seek_table(dec->impl.mp3, 0, NULL);
 				}
 			}
-		} else if (ix->count == 0 || stale) {
+		} else if (ix->count == 0) {
 			mp3_index_build(dec);
 		}
 		return (int)drmp3_seek_to_pcm_frame(dec->impl.mp3, frame_index);
@@ -2932,10 +2748,6 @@ void decoder_close(decoder_t *dec) {
 	if (!dec)
 		return;
 
-	// The decoder first, the file handle after: while the decoder is alive it
-	// keeps reading through it.
-	growfile_t *growing = dec->growing;
-
 	switch (dec->format) {
 	case DECODE_FORMAT_MP3:
 		// The seek table belongs to this module: dr_mp3 holds the pointer and
@@ -2980,6 +2792,5 @@ void decoder_close(decoder_t *dec) {
 		break;
 	}
 
-	growfile_close(growing);
 	free(dec);
 }

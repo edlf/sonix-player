@@ -64,8 +64,6 @@
 // seconds while a transfer runs, and that is the whole cost.
 static bool g_poll_slow;
 
-void wifi_set_status_poll_slow(bool slow) { g_poll_slow = slow; }
-
 // A DHCP attempt is not retried more often than this, so an access point that
 // hands out no lease does not turn into a fork loop.
 #define DHCP_RETRY_MS 20000
@@ -1513,44 +1511,6 @@ bool wifi_busy(void) {
 	bool busy = g_power_busy;
 	pthread_mutex_unlock(&lock);
 	return busy;
-}
-
-// The address the interface actually has, straight from the kernel.
-//
-// Not wifi_get_status(): that answers from the last poll of `wpa_cli status`,
-// which is a fork away and can come back without a wpa_state at all (a busy
-// supplicant, a read that lost the race) or with wpa_state=SCANNING while the
-// link is perfectly up and carrying traffic. Anything that decides whether to
-// keep a server running on one sample of that tears it down at random.
-//
-// An address on wlan0 is what a server needs and nothing else, and asking the
-// kernel for it is an ioctl: no fork, no supplicant, no flap.
-bool wifi_interface_address(char *out, size_t size) {
-	if (out && size) {
-		out[0] = '\0';
-	}
-
-	int fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd < 0) {
-		return false;
-	}
-
-	struct ifreq req;
-	memset(&req, 0, sizeof(req));
-	snprintf(req.ifr_name, sizeof(req.ifr_name), "%s", WIFI_IFACE);
-
-	bool have = false;
-	if (ioctl(fd, SIOCGIFADDR, &req) == 0) {
-		struct sockaddr_in *in = (struct sockaddr_in *)&req.ifr_addr;
-		if (in->sin_addr.s_addr != 0) {
-			have = true;
-			if (out && size) {
-				inet_ntop(AF_INET, &in->sin_addr, out, (socklen_t)size);
-			}
-		}
-	}
-	close(fd);
-	return have;
 }
 
 void wifi_get_status(wifi_status_t *out) {

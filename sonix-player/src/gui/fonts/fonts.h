@@ -51,8 +51,7 @@ extern lv_font_t font_ui_24_bold;
 extern lv_font_t font_ui_26;
 extern lv_font_t font_ui_28;
 extern lv_font_t font_ui_32;
-// The A and B letters on the Gearboy buttons, nothing else: on a 110 pixel
-// circle the regular weight is lost.
+// The value being typed on the PEQ entry pad.
 extern lv_font_t font_ui_36_bold;
 // The letter shown in the middle of the screen while the A-Z list index is in
 // use: one letter at a time, and it has to read from a distance.

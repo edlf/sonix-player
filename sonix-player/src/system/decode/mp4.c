@@ -13,7 +13,6 @@
 #define FOURCC(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
 #define MAX_TRACKS 8
-#define MAX_CHAPTERS 2000
 #define MAX_RUNS 200000	   // ceiling on stsc/stts entries held in memory
 #define SIZE_WINDOW 1024   // sample sizes cached at a time
 #define MAX_SMALL_BOX (4 * 1024 * 1024)
@@ -78,8 +77,6 @@ typedef struct {
 	// decoder, not what is being heard.
 	uint32_t avg_bitrate;
 	uint32_t max_bitrate;
-
-	uint32_t chap_id; // the text track this one takes its chapters from
 } track_t;
 
 struct mp4_file {
@@ -92,9 +89,6 @@ struct mp4_file {
 	uint32_t movie_timescale; // mvhd
 	char itunsmpb[160];		  // ----:iTunSMPB, whole
 
-	mp4_chapter_t *chapters;
-	int chapter_count;
-	int chapter_capacity;
 
 	char title[256];
 	char artist[256];
@@ -734,143 +728,6 @@ static void parse_ilst(mp4_file_t *m, const box_t *ilst) {
 }
 
 // ---------------------------------------------------------------------------
-// chapters
-// ---------------------------------------------------------------------------
-
-static void add_chapter(mp4_file_t *m, double start, const char *title) {
-	if (m->chapter_count >= MAX_CHAPTERS) {
-		return;
-	}
-	// Grown in blocks rather than allocated at the cap: a chapter entry is
-	// two hundred bytes, and most books have twenty of them, not two thousand.
-	if (m->chapter_count >= m->chapter_capacity) {
-		int want = m->chapter_capacity ? m->chapter_capacity * 2 : 32;
-		mp4_chapter_t *grown = realloc(m->chapters, (size_t)want * sizeof(*grown));
-		if (!grown) {
-			return;
-		}
-		m->chapters = grown;
-		m->chapter_capacity = want;
-	}
-	mp4_chapter_t *c = &m->chapters[m->chapter_count++];
-	c->start = start < 0 ? 0 : start;
-	snprintf(c->title, sizeof(c->title), "%s", title ? title : "");
-}
-
-// Nero's list, the one most conversion tools write.
-static void parse_chpl(mp4_file_t *m, const box_t *box) {
-	size_t len = 0;
-	unsigned char *b = load_box(m, box, &len);
-	if (!b) {
-		return;
-	}
-	size_t pos = 0;
-	if (len < 5) {
-		free(b);
-		return;
-	}
-	unsigned char version = b[0];
-	pos = 4;
-	if (version) {
-		pos += 4; // a word nobody has ever documented
-	}
-	if (pos >= len) {
-		free(b);
-		return;
-	}
-	unsigned int count = b[pos++];
-
-	for (unsigned int i = 0; i < count; i++) {
-		if (pos + 9 > len) {
-			break;
-		}
-		uint64_t start = be64(b + pos);
-		pos += 8;
-		unsigned int name_len = b[pos++];
-		if (pos + name_len > len) {
-			break;
-		}
-		char title[192];
-		copy_text(title, sizeof(title), b + pos, name_len);
-		pos += name_len;
-		add_chapter(m, (double)start / 10000000.0, title); // 100-nanosecond units
-	}
-	free(b);
-}
-
-static bool frame_location(mp4_file_t *m, int track_index, uint32_t index, uint64_t *offset, uint32_t *size);
-
-// QuickTime's way: a text track the audio track points at, one sample per
-// chapter, each holding its own title.
-static void parse_chapter_track(mp4_file_t *m, const track_t *text) {
-	int index = (int)(text - m->tracks);
-	uint32_t count = text->sample_count;
-	if (count > MAX_CHAPTERS) {
-		count = MAX_CHAPTERS;
-	}
-
-	uint64_t ticks = 0;
-	uint32_t run = 0, in_run = 0;
-
-	for (uint32_t i = 0; i < count; i++) {
-		uint64_t offset = 0;
-		uint32_t size = 0;
-		if (!frame_location(m, index, i, &offset, &size)) {
-			break;
-		}
-
-		char title[192] = "";
-		if (size >= 2) {
-			unsigned char head[2];
-			if (read_at(m, offset, head, 2)) {
-				uint32_t text_len = be16(head);
-				if (text_len > size - 2) {
-					text_len = size - 2;
-				}
-				if (text_len > sizeof(title) - 1) {
-					text_len = sizeof(title) - 1;
-				}
-				unsigned char buf[192];
-				if (text_len && read_at(m, offset + 2, buf, text_len)) {
-					// A byte-order mark means UTF-16, which is not carried
-					// into the interface; leaving the title empty is better
-					// than showing mojibake.
-					if (!(text_len >= 2 && ((buf[0] == 0xFE && buf[1] == 0xFF) || (buf[0] == 0xFF && buf[1] == 0xFE)))) {
-						copy_text(title, sizeof(title), buf, text_len);
-					}
-				}
-			}
-		}
-
-		// An unnamed chapter is handed over unnamed. Naming it is the job of
-		// whoever shows it, which is the only place that knows the language.
-		double when = text->timescale ? (double)ticks / (double)text->timescale : 0;
-		add_chapter(m, when, title);
-
-		// advance the clock by this sample's duration
-		while (run < text->stts_count && in_run >= text->stts[run].count) {
-			run++;
-			in_run = 0;
-		}
-		if (run < text->stts_count) {
-			ticks += text->stts[run].delta;
-			in_run++;
-		}
-	}
-}
-
-static int chapter_compare(const void *a, const void *b) {
-	const mp4_chapter_t *x = a, *y = b;
-	if (x->start < y->start) {
-		return -1;
-	}
-	if (x->start > y->start) {
-		return 1;
-	}
-	return 0;
-}
-
-// ---------------------------------------------------------------------------
 // the recursive parse
 // ---------------------------------------------------------------------------
 
@@ -973,15 +830,6 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 			}
 			break;
 
-		case FOURCC('c', 'h', 'a', 'p'):
-			if (current && box.body_size >= 4) {
-				unsigned char b[4];
-				if (read_at(m, box.content, b, 4)) {
-					current->chap_id = be32(b);
-				}
-			}
-			break;
-
 		case FOURCC('s', 't', 's', 'd'):
 			if (current) {
 				parse_stsd(m, current, &box);
@@ -1077,10 +925,6 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 
 		case FOURCC('i', 'l', 's', 't'):
 			parse_ilst(m, &box);
-			break;
-
-		case FOURCC('c', 'h', 'p', 'l'):
-			parse_chpl(m, &box);
 			break;
 
 		default:
@@ -1332,34 +1176,6 @@ mp4_file_t *mp4_open(const char *path) {
 		return NULL;
 	}
 
-	// Chapters: the audio track's own text track if it names one, otherwise
-	// whatever `chpl` already put in the list.
-	uint32_t chap = m->tracks[m->audio].chap_id;
-	if (chap && m->chapter_count == 0) {
-		for (int i = 0; i < m->track_count; i++) {
-			if (m->tracks[i].id == chap && m->tracks[i].sample_count > 0) {
-				parse_chapter_track(m, &m->tracks[i]);
-				break;
-			}
-		}
-	}
-	if (m->chapter_count > 1) {
-		qsort(m->chapters, (size_t)m->chapter_count, sizeof(*m->chapters), chapter_compare);
-	}
-	// A mark past the end of the audio is not a chapter anybody can reach --
-	// it happens when a chapter file was written for a longer edit of the same
-	// book -- and leaving it in the list gives a row that seeks into silence.
-	double length = mp4_duration_seconds(m);
-	if (length > 0) {
-		while (m->chapter_count > 0 && m->chapters[m->chapter_count - 1].start >= length) {
-			m->chapter_count--;
-		}
-	}
-	// A single mark at zero is not a chapter list, it is the whole book.
-	if (m->chapter_count == 1 && m->chapters[0].start <= 0.001) {
-		m->chapter_count = 0;
-	}
-
 	return m;
 }
 
@@ -1371,7 +1187,6 @@ void mp4_close(mp4_file_t *m) {
 		free(m->tracks[i].stsc);
 		free(m->tracks[i].stts);
 	}
-	free(m->chapters);
 	free(m->lyrics);
 	free(m->description);
 	free(m->size_cache);
@@ -1571,30 +1386,6 @@ uint32_t mp4_frame_at_time(const mp4_file_t *m, double secs) {
 		seen += count;
 	}
 	return t->sample_count ? t->sample_count - 1 : 0;
-}
-
-int mp4_chapter_count(const mp4_file_t *m) { return m ? m->chapter_count : 0; }
-
-const mp4_chapter_t *mp4_chapter(const mp4_file_t *m, int index) {
-	if (!m || index < 0 || index >= m->chapter_count) {
-		return NULL;
-	}
-	return &m->chapters[index];
-}
-
-int mp4_chapter_at_time(const mp4_file_t *m, double secs) {
-	if (!m || m->chapter_count == 0) {
-		return -1;
-	}
-	int found = 0;
-	for (int i = 0; i < m->chapter_count; i++) {
-		if (m->chapters[i].start <= secs + 0.001) {
-			found = i;
-		} else {
-			break;
-		}
-	}
-	return found;
 }
 
 const char *mp4_tag_title(const mp4_file_t *m) { return m ? m->title : ""; }

@@ -8,7 +8,7 @@
 //
 // HiBy OS did this through sys_server, a daemon that took text commands on a
 // socket and ran them through system(). The player now runs them itself:
-// wifi_on.sh and wifi_off.sh, dmrd, shairport_on.sh and shairport_off.sh.
+// wifi_on.sh and wifi_off.sh among them.
 // Arguments go to the program as they are, with no shell in between, so a
 // name with a space, a '#' or a quote arrives whole.
 //

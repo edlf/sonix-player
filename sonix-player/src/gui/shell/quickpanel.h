@@ -12,7 +12,7 @@
 void quickpanel_init(gui_config_t *cfg);
 void quickpanel_open(void);
 
-// True while something else owns the device (USB DAC mode, Wi-Fi transfer) and
+// True while something else owns the device (USB DAC mode, Bluetooth receiver) and
 // the control centre must stay shut.
 bool quickpanel_blocked(void);
 void quickpanel_close(void);
@@ -49,23 +49,12 @@ void quickpanel_drag_end(void);
 typedef enum {
 	QP_BTN_WIFI = 0,
 	QP_BTN_BLUETOOTH,
-	QP_BTN_AIRPLAY,
-	QP_BTN_MSEB,
 	QP_BTN_EQ,
 	QP_BTN_FADE,
 	QP_BTN_GAIN,
 	QP_BTN_LINEOUT,
-	QP_BTN_SONIXLINK,
 	QP_BTN_PEQ,
-	QP_BTN_DLNA,
-	// One per sleep timer, because there are three of them and switching off
-	// "the sleep timer" from here must not switch off somebody else's: a book
-	// counting down in the evening has nothing to do with the album that was
-	// playing at lunchtime.
 	QP_BTN_SLEEP_MUSIC,
-	QP_BTN_SLEEP_AUDIOBOOK,
-	QP_BTN_SLEEP_PODCAST,
-	QP_BTN_WIFI_TRANSFER,
 	QP_BTN_GAPLESS,
 	QP_BTN_COUNT,
 	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid

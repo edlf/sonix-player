@@ -6,21 +6,12 @@
 #include "src/system/audio/replaygain.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
-#include "src/system/decode/growfile.h"
 #include "src/system/device/system.h"
 #include "src/system/device/chargescale.h"
 #include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
-#include "src/system/playback/audiobook.h"
 #include "src/system/playback/playhistory.h"
 #include "src/system/playback/playlist.h"
-#include "src/system/remote/dlna.h"
-#include "src/system/streaming/podcast.h"
-#include "src/system/streaming/podcastcache.h"
-#include "src/system/streaming/podcaststate.h"
-#include "src/system/streaming/qobuzcache.h"
-#include "src/system/streaming/radio.h"
-#include "src/system/streaming/tidalcache.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -140,12 +131,8 @@ static uint32_t remember_now_ms(void) {
 
 static bool remember_enabled(void) { return config_get_int("player", "remember_track", 0) != 0; }
 
-// A track this player must not offer to come back to: a live stream has no
-// position, and a streaming cache file will not exist at the next boot.
-static bool remember_worth_saving(const device_state_t *state) {
-	return !state->live && state->current_file[0] && !qobuzcache_owns(state->current_file) &&
-		   !tidalcache_owns(state->current_file);
-}
+// A track this player can offer to come back to.
+static bool remember_worth_saving(const device_state_t *state) { return state->current_file[0] != '\0'; }
 
 void device_state_remember_restored(const char *path, double position) {
 	snprintf(remember.file, sizeof(remember.file), "%s", path ? path : "");
@@ -172,26 +159,12 @@ void device_state_remember_note(void) {
 	}
 }
 
-// Where a book got to, written through on the way out: the power going off or
-// the card going away. Not subject to "remember track", as the player's own
-// saves are not. Nothing under a second, which is a book whose resume seek
-// the engine has not reached yet rather than a place anyone stopped at.
-static void flush_book_position(const device_state_t *state) {
-	// And the podcast episode's, which is kept the same way.
-	podcaststate_flush();
-	if (state->live || !audiobook_is_playing() || state->progress_current_secs <= 1.0) {
-		return;
-	}
-	audiobook_note_position(state->progress_current_secs, state->progress_total_secs, true);
-}
-
 void device_state_remember_flush(void) {
-	device_state_t state;
-	device_state_get(&state);
-	flush_book_position(&state);
 	if (!remember_enabled()) {
 		return;
 	}
+	device_state_t state;
+	device_state_get(&state);
 	if (!remember_worth_saving(&state)) {
 		return;
 	}
@@ -214,48 +187,7 @@ void device_state_get(device_state_t *out) {
 	if (!out)
 		return;
 
-	// A radio has the DAC through audio_external_*, which audio.c's own
-	// status does not know about -- so the live source is asked first and
-	// answers for the whole now-playing picture when it is on.
-	out->live = false;
-	out->live_cover[0] = '\0';
-
-	if (radio_is_active()) {
-		radio_now_t now;
-		radio_get_now(&now);
-
-		out->live = true;
-		// Connecting counts as playing: it is on, and the button that would
-		// stop it should say so. A station that has been stopped reads as
-		// stopped, and its button goes back to play.
-		out->status = (now.playing || now.connecting) ? AUDIO_STATUS_PLAYING : AUDIO_STATUS_STOPPED;
-		out->current_file[0] = '\0';
-		out->progress_current_secs = 0;
-		out->progress_total_secs = 0;
-		out->stream_sample_rate = now.sample_rate;
-		out->stream_channels = now.channels;
-		snprintf(out->live_cover, sizeof(out->live_cover), "%s", now.cover_path);
-
-		memset(&out->metadata, 0, sizeof(out->metadata));
-		snprintf(out->metadata.title, sizeof(out->metadata.title), "%s", now.station);
-
-		// The second line: what the stream says is on air, or -- before the
-		// first frame has come out of it -- what the player is busy doing.
-		// Opening a connection to a radio server takes a moment, and a blank
-		// line for that moment reads as a station that does not work.
-		if (now.error[0]) {
-			// Whatever went wrong goes where the on-air title would be: it is
-			// the line the user is already reading, and a station that simply
-			// sits there silent is the worst way to say "this one does not
-			// work here".
-			snprintf(out->metadata.artist, sizeof(out->metadata.artist), "%s", now.error);
-		} else if (now.title[0]) {
-			snprintf(out->metadata.artist, sizeof(out->metadata.artist), "%s", now.title);
-		} else if (now.connecting) {
-			snprintf(out->metadata.artist, sizeof(out->metadata.artist), "%s", tr("connecting"));
-		}
-		out->metadata.has_tags = true;
-	} else {
+	{
 		out->status = audio_get_status();
 		audio_get_current_file(out->current_file, sizeof(out->current_file));
 		audio_get_progress(&out->progress_current_secs, &out->progress_total_secs);
@@ -269,12 +201,8 @@ void device_state_get(device_state_t *out) {
 		}
 		audio_get_stream_info(&out->stream_sample_rate, &out->stream_channels);
 
-		// Starting a radio stops local playback, which leaves audio.c with no
-		// file at all -- so when the radio is switched off the player would
-		// come back to a blank screen instead of to the track it was on.
-		// The loaded track is still known here; report it, stopped. Pressing
-		// play then restarts it, which is what the button already does from a
-		// stopped state.
+		// A stopped engine has no file at all, while the loaded track is still
+		// known here; report it, stopped. Pressing play then restarts it.
 		if (!out->current_file[0] && current_metadata_file[0]) {
 			snprintf(out->current_file, sizeof(out->current_file), "%s", current_metadata_file);
 		}
@@ -291,13 +219,6 @@ void device_state_get(device_state_t *out) {
 	out->battery_charging = read_battery_charging();
 
 	out->volume = get_volume_percent();
-}
-
-const song_metadata_t *device_state_loaded_metadata(const char **file_out) {
-	if (file_out) {
-		*file_out = current_metadata_file;
-	}
-	return &current_metadata;
 }
 
 static void playlist_resync_to_current(void);
@@ -394,19 +315,10 @@ static void queue_persist(void) {
 	}
 
 	int filled = 0;
-	bool from_stream = false;
 	for (int i = 0; i < count; i++) {
 		char path[512];
 		if (!playlist_path_at(i, path, sizeof(path))) {
 			continue;
-		}
-		// A streaming queue is not saved: the files are transient (the caches
-		// empty themselves) and the next boot would restore a queue of paths
-		// that no longer exist, mixed in with the user's own tracks. Both
-		// services, for the same reason.
-		if (qobuzcache_owns(path) || tidalcache_owns(path)) {
-			from_stream = true;
-			break;
 		}
 		list[filled] = strdup(path);
 		if (!list[filled]) {
@@ -415,7 +327,7 @@ static void queue_persist(void) {
 		filled++;
 	}
 
-	if (filled > 0 && !from_stream) {
+	if (filled > 0) {
 		library_queue_save((const char *const *)list, filled, current, playlist_is_custom());
 		saved_queue_revision = revision;
 		queue_ever_saved = true;
@@ -428,26 +340,6 @@ static void queue_persist(void) {
 }
 
 void device_state_queue_changed(void) { queue_persist(); }
-
-// One per streaming service plus headroom: four is already twice as many as
-// exist.
-#define PREPARE_CB_MAX 4
-static device_state_prepare_cb prepare_cbs[PREPARE_CB_MAX];
-static int prepare_cb_count;
-
-void device_state_add_prepare_cb(device_state_prepare_cb cb) {
-	if (!cb || prepare_cb_count >= PREPARE_CB_MAX) {
-		return;
-	}
-	// Registering twice would mean preparing the same track twice. The cost is
-	// one walk over four entries, once at start-up.
-	for (int i = 0; i < prepare_cb_count; i++) {
-		if (prepare_cbs[i] == cb) {
-			return;
-		}
-	}
-	prepare_cbs[prepare_cb_count++] = cb;
-}
 
 // Defined with the rest of the scrub state further down.
 static void scrub_cancel(void);
@@ -465,36 +357,14 @@ void device_state_note_storage_gone(void) {
 
 	device_state_t state;
 	device_state_get(&state);
-	// The databases on the card close right after this.
-	flush_book_position(&state);
-	// A second in is not a position worth coming back to, and a live stream has
-	// none at all.
-	if (state.live || !state.current_file[0] || state.progress_current_secs <= 1.0) {
+	// A second in is not a position worth coming back to.
+	if (!state.current_file[0] || state.progress_current_secs <= 1.0) {
 		return;
 	}
 
 	snprintf(interrupted_file, sizeof(interrupted_file), "%s", state.current_file);
 	interrupted_pos = state.progress_current_secs;
 }
-
-// A book plays at the audiobook speed, an episode at the podcast speed, and
-// anything else at 1.0. Set at every track change and not only from the
-// pop-over, so a song that follows a book at 1.5x is not also played at 1.5x.
-static void apply_track_speed(void) {
-	if (audiobook_is_playing()) {
-		audio_set_speed(audiobook_speed());
-	} else if (podcastcache_is_episode(current_metadata_file)) {
-		audio_set_speed(podcast_speed());
-	} else {
-		audio_set_speed(1.0);
-	}
-}
-
-// The file the engine was last started on. A podcast episode picks up where it
-// was left only when it is started afresh: the same file started again by the
-// player itself -- repeat-one, a seek after the end -- goes back to its
-// beginning. A tap in a list clears this first.
-static char started_file[512];
 
 // The history (playhistory.h) is told about every track that starts, and about
 // the one it replaces. A track started again where it already is -- the same
@@ -513,25 +383,7 @@ static void history_leave_for(const char *next, double position) {
 // `restored`: put back by a reboot, paused, and not played again until play is
 // pressed.
 static void note_started(bool restored) {
-	snprintf(started_file, sizeof(started_file), "%s", current_metadata_file);
-	bool kept_out = audiobook_is_playing() || podcastcache_is_episode(current_metadata_file) || dlna_owns_path(current_metadata_file);
-	playhistory_started(current_metadata_file, current_metadata.title, metadata_shown_artist(&current_metadata), kept_out, restored);
-}
-
-// Where a podcast episode should start when nobody said: where it was left.
-// Not on a file still coming down -- the point may not have arrived, and a seek
-// past what has arrived is refused rather than waited for; the podcast page
-// waits for it itself before starting one (podcastpage.c).
-static double podcast_resume(const char *filepath) {
-	if (!podcastcache_is_episode(filepath) || strcmp(started_file, filepath) == 0 || growfile_is_growing(filepath)) {
-		return -1.0;
-	}
-	double at = podcaststate_resume_point(filepath);
-	if (at > 0) {
-		fprintf(stderr, "podcast: '%s' picks up at %.0f s\n", filepath, at);
-		return at;
-	}
-	return -1.0;
+	playhistory_started(current_metadata_file, current_metadata.title, metadata_shown_artist(&current_metadata), false, restored);
 }
 
 // Loads metadata for `filepath` and starts playback, without touching the
@@ -546,11 +398,6 @@ static void load_and_play_at(const char *filepath, double position) {
 	scrub_cancel();
 	history_leave_for(filepath, position);
 
-	// A file and a stream cannot both have the output. Starting a track ends
-	// the radio outright -- not merely stops it -- because from here on the
-	// player belongs to the track.
-	radio_clear();
-
 	// Callers may replay the already-loaded track by passing current_metadata_file
 	// itself, so guard against copying a buffer onto itself.
 	if (filepath != current_metadata_file) {
@@ -559,29 +406,9 @@ static void load_and_play_at(const char *filepath, double position) {
 	}
 
 	metadata_read(current_metadata_file, &current_metadata);
-	// Whether the loaded file is an audiobook is decided here, once per track
-	// change, and everything that dresses the player for one reads the answer
-	// from it. Every route by which the track can change passes through one of
-	// these calls.
-	audiobook_track_changed(current_metadata_file);
 	// The ReplayGain the tags asked for, worked out once per track.
 	replaygain_load(&current_metadata);
-	apply_track_speed();
 
-	// The file may not be there yet: with Qobuz and Tidal the queue holds the
-	// whole album and playback can reach a track before its download does. The
-	// registered callback takes over and restarts this once the file is ready;
-	// stop here rather than hand the decoder a path to nothing.
-	for (int i = 0; i < prepare_cb_count; i++) {
-		if (!prepare_cbs[i](current_metadata_file)) {
-			queue_persist();
-			return;
-		}
-	}
-
-	if (position <= 0) {
-		position = podcast_resume(current_metadata_file);
-	}
 	if (position > 0) {
 		audio_play_at(current_metadata_file, position);
 	} else {
@@ -598,31 +425,6 @@ static void load_and_play_at(const char *filepath, double position) {
 }
 
 static void load_and_play(const char *filepath) { load_and_play_at(filepath, -1.0); }
-
-// The same without starting: the track comes up paused at its beginning, and
-// play starts it. The queue is left as it is.
-static void load_paused(const char *filepath) {
-	scrub_cancel();
-	history_leave_for(filepath, -1.0);
-	radio_clear();
-
-	if (filepath != current_metadata_file) {
-		snprintf(current_metadata_file, sizeof(current_metadata_file), "%s", filepath);
-	}
-	metadata_read(current_metadata_file, &current_metadata);
-	audiobook_track_changed(current_metadata_file);
-	replaygain_load(&current_metadata);
-	apply_track_speed();
-
-	audio_play_paused(current_metadata_file, 0);
-	note_started(false);
-	audiobook_suppress_rewind_once();
-
-	interrupted_file[0] = '\0';
-	interrupted_pos = -1.0;
-
-	queue_persist();
-}
 
 // The boot-time "remember track" restore: the same folder queue and metadata a
 // tap on the file would build, but the track comes up paused at `position`
@@ -647,14 +449,8 @@ void device_state_restore_file(const char *filepath, double position) {
 	strncpy(current_metadata_file, filepath, sizeof(current_metadata_file) - 1);
 	current_metadata_file[sizeof(current_metadata_file) - 1] = '\0';
 	metadata_read(current_metadata_file, &current_metadata);
-	// Whether the loaded file is an audiobook is decided here, once per track
-	// change, and everything that dresses the player for one reads the answer
-	// from it. Every route by which the track can change passes through one of
-	// these calls.
-	audiobook_track_changed(current_metadata_file);
 	// The ReplayGain the tags asked for, worked out once per track.
 	replaygain_load(&current_metadata);
-	apply_track_speed();
 
 	audio_play_paused(current_metadata_file, position);
 	note_started(true);
@@ -730,9 +526,7 @@ void device_state_restore_index(library_index_t *ix, int start_index, const char
 	strncpy(current_metadata_file, path, sizeof(current_metadata_file) - 1);
 	current_metadata_file[sizeof(current_metadata_file) - 1] = '\0';
 	metadata_read(current_metadata_file, &current_metadata);
-	audiobook_track_changed(current_metadata_file);
 	replaygain_load(&current_metadata);
-	apply_track_speed();
 
 	// The queue just loaded is the saved one: do not write it straight back.
 	saved_queue_revision = playlist_revision();
@@ -776,14 +570,8 @@ void device_state_restore_list(const char *const *list, int count, int start_ind
 	strncpy(current_metadata_file, path, sizeof(current_metadata_file) - 1);
 	current_metadata_file[sizeof(current_metadata_file) - 1] = '\0';
 	metadata_read(current_metadata_file, &current_metadata);
-	// Whether the loaded file is an audiobook is decided here, once per track
-	// change, and everything that dresses the player for one reads the answer
-	// from it. Every route by which the track can change passes through one of
-	// these calls.
-	audiobook_track_changed(current_metadata_file);
 	// The ReplayGain the tags asked for, worked out once per track.
 	replaygain_load(&current_metadata);
-	apply_track_speed();
 
 	// The queue just loaded is the saved one: do not write it straight back.
 	saved_queue_revision = playlist_revision();
@@ -793,45 +581,6 @@ void device_state_restore_list(const char *const *list, int count, int start_ind
 	audio_play_paused(current_metadata_file, position);
 	note_started(true);
 	device_state_remember_restored(current_metadata_file, position);
-}
-
-// The same, but starting somewhere other than the beginning: an audiobook
-// resumed where it was left. Split out rather than folded into a flag on
-// load_and_play() because only a book has a position to come back to, and the
-// difference should be visible at the call site.
-void device_state_play_file_at(const char *filepath, double position) {
-	// Same reason as load_and_play: this changes the track too.
-	scrub_cancel();
-
-	char folder[512];
-	strncpy(folder, filepath, sizeof(folder) - 1);
-	folder[sizeof(folder) - 1] = '\0';
-
-	const char *filename = filepath;
-	char *slash = strrchr(folder, '/');
-	if (slash) {
-		*slash = '\0';
-		filename = slash + 1;
-	}
-
-	playlist_load_folder(folder, filename);
-
-	history_leave_for(filepath, position);
-	radio_clear();
-	if (filepath != current_metadata_file) {
-		strncpy(current_metadata_file, filepath, sizeof(current_metadata_file) - 1);
-		current_metadata_file[sizeof(current_metadata_file) - 1] = '\0';
-	}
-	metadata_read(current_metadata_file, &current_metadata);
-	audiobook_track_changed(current_metadata_file);
-	// The ReplayGain the tags asked for, worked out once per track.
-	replaygain_load(&current_metadata);
-	apply_track_speed();
-
-	audio_play_at(current_metadata_file, position);
-	note_started(false);
-
-	queue_persist();
 }
 
 void device_state_play_file(const char *filepath) {
@@ -880,31 +629,11 @@ void device_state_play_list(const char *const *list, int count, int start_index)
 	}
 }
 
-// The same for a queue that already carries its own order: a podcast's
-// episodes. See playlist_load_paths_ordered().
-void device_state_play_list_ordered(const char *const *list, int count, int start_index) { device_state_play_list_ordered_at(list, count, start_index, -1.0); }
-
-void device_state_play_list_ordered_at(const char *const *list, int count, int start_index, double position) {
-	if (!list || count <= 0) {
-		return;
-	}
-	playlist_load_paths_ordered(list, count, start_index);
-
-	// Chosen from a list: an episode picks up where it was left even when it is
-	// the one already loaded.
-	started_file[0] = '\0';
-	char path[512];
-	if (playlist_current_path(path, sizeof(path))) {
-		load_and_play_at(path, position);
-	}
-}
-
 // Jumps to a specific entry of the current queue: the queue page's tap.
 bool device_state_play_queue_index(int index) {
 	if (!playlist_set_current(index)) {
 		return false;
 	}
-	started_file[0] = '\0';
 	char path[512];
 	if (!playlist_current_path(path, sizeof(path))) {
 		return false;
@@ -1283,38 +1012,6 @@ static bool chain_beside(bool forward) {
 }
 
 bool device_state_advance_auto(char *out_path, size_t out_size) {
-	if (radio_is_active()) {
-		return false; // a stream never finishes, so there is nothing to advance to
-	}
-
-	// A book ends where it ends. The queue behind a book in one file is its
-	// folder, and on a card that folder is a shelf of other books -- rolling
-	// straight into somebody else's novel at the end of this one is not what
-	// finishing a book should do. (The position was already cleared by then,
-	// so opening it again starts it over.)
-	//
-	// A folder book goes on into its next file: its queue is its parts. With
-	// "stop at end of chapter" on, that file is loaded paused at its start,
-	// since for a book of this shape a file is a chapter.
-	if (audiobook_is_playing()) {
-		if (!audiobook_has_next_part()) {
-			return false;
-		}
-		char next[512];
-		if (!playlist_advance_auto(next, sizeof(next))) {
-			return false;
-		}
-		if (audiobook_stop_at_chapter_end()) {
-			load_paused(next);
-		} else {
-			load_and_play(next);
-		}
-		if (out_path && out_size > 0) {
-			snprintf(out_path, out_size, "%s", next);
-		}
-		return true;
-	}
-
 	char path[512];
 	playlist_resync_to_current();
 
@@ -1358,16 +1055,13 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 void device_state_read_ahead(double position, double total) {
 	// Only where gapless can use it: what it buys is the next track opening
 	// before the queue held at the end of this one runs out.
-	if (!audio_get_gapless() || radio_is_active() || total <= 0.0 || position < READAHEAD_SETTLE_SECS ||
+	if (!audio_get_gapless() || total <= 0.0 || position < READAHEAD_SETTLE_SECS ||
 		total - position > READAHEAD_LEAD_SECS) {
 		return;
 	}
 	// The same ends device_state_advance_auto() stops at. At the end of the
 	// queue, which record or folder follows (if any) is decided when the track
 	// ends, so there is nothing to read ahead of.
-	if (audiobook_is_playing() && !audiobook_has_next_part()) {
-		return;
-	}
 	if (playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) {
 		return;
 	}
@@ -1480,42 +1174,11 @@ bool device_state_prev(char *out_path, size_t out_size) {
 bool device_state_take_completion(void) { return audio_take_completion(); }
 
 audio_status_t device_state_toggle_play_pause(void) {
-	// A live stream cannot be paused: there is no position to come back to,
-	// and starting again means reconnecting. Whoever pressed play/pause --
-	// the player's button, the control centre, the physical key -- means
-	// "stop this". Without this, the paused track underneath would resume on
-	// top of the stream and both would be writing to one output.
-	if (radio_is_active()) {
-		// While it is still connecting the key does nothing: stopping a
-		// connection halfway only makes the wait for the next one longer.
-		if (radio_is_connecting()) {
-			return AUDIO_STATUS_PLAYING;
-		}
-		if (radio_is_playing()) {
-			radio_stop();
-			return AUDIO_STATUS_STOPPED;
-		}
-		// Stopped on a station: play means reconnect to it, not go back to
-		// whatever track was loaded before.
-		radio_resume();
-		return AUDIO_STATUS_PLAYING;
-	}
-
 	switch (audio_get_status()) {
 	case AUDIO_STATUS_PLAYING:
 		audio_pause();
 		return AUDIO_STATUS_PAUSED;
 	case AUDIO_STATUS_PAUSED:
-		// Rewind after pause: on a book, resuming winds back a few seconds,
-		// because whatever was being said when the pause landed was almost
-		// certainly mid-sentence. Done here rather than in the player, so the
-		// side key and the control centre get it too.
-		if (audiobook_is_playing() && audiobook_rewind_enabled() && !audiobook_take_rewind_suppression()) {
-			double current = 0, total = 0;
-			audio_get_progress(&current, &total);
-			double back = current - (double)audiobook_rewind_seconds();
-			audio_seek(back > 0 ? back : 0);
-		}
 		playhistory_resumed();
 		audio_resume();
 		return AUDIO_STATUS_PLAYING;
@@ -1588,7 +1251,7 @@ void device_state_scrub_by(double delta) {
 	double total = 0;
 	audio_get_progress(&current, &total);
 	if (total <= 0) {
-		return; // nothing with a length to run through: a live stream
+		return; // nothing with a length to run through
 	}
 
 	pthread_mutex_lock(&scrub_lock);
@@ -1644,8 +1307,6 @@ void device_state_seek(double seconds) {
 	}
 	audio_seek(seconds);
 }
-
-void device_state_stop(void) { audio_stop(); }
 
 void device_state_set_volume(long volume) { set_volume(volume); }
 

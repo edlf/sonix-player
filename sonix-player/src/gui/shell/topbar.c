@@ -15,7 +15,6 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/theme.h"
-#include "src/system/remote/airplay.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/usbaudio.h"
@@ -25,13 +24,10 @@
 #include "src/system/playback/device_state.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/device/led.h"
-#include "src/system/streaming/podcastcache.h"
 #include "src/system/device/power.h"
-#include "src/system/remote/sonixlink.h"
 #include "src/system/device/usb.h"
 #include "src/system/audio/usbdac.h"
 #include "src/system/net/wifi.h"
-#include "src/system/net/wifitransfer.h"
 
 // The battery bitmaps are rendered from 24x24 SVGs at this size. The shell is
 // drawn by the icon; the charge level is a plain rectangle behind it, showing
@@ -100,9 +96,7 @@ static lv_obj_t *hp_icon; // headphone jack indicator: hidden / theme / gold
 static lv_obj_t *play_icon;		 // play/pause indicator: hidden when nothing is loaded
 static lv_obj_t *library_icon;	 // Detect changes at work, or just done
 static lv_timer_t *library_timer; // takes the check glyph away
-static lv_obj_t *sonixlink_icon; // shown while a phone is driving the player
 static void refresh_play_icon(const device_state_t *state);
-static void refresh_sonixlink_icon(void);
 static lv_obj_t *clock_label;
 static lv_obj_t *bt_icon;   // bluetooth, leftmost of the right-hand group
 static lv_obj_t *wifi_icon; // wifi, between bluetooth and the charge percentage
@@ -474,25 +468,6 @@ void topbar_refresh_radios(void) {
 			}
 		}
 	}
-
-	// The phone rides the same poll: it is a radio too, and two seconds is soon
-	// enough for something that only changes when someone opens the app.
-	refresh_sonixlink_icon();
-}
-
-// The SonixLink logo: there while a phone has asked for something recently, gone
-// when nothing has. Tied to the traffic and not to the switch, which says only
-// that the player is listening -- the bar reports what is happening, not what is
-// possible.
-static void refresh_sonixlink_icon(void) {
-	if (!sonixlink_icon) {
-		return;
-	}
-	if (sonixlink_is_connected()) {
-		lv_obj_set_hidden(sonixlink_icon, false);
-	} else {
-		lv_obj_set_hidden(sonixlink_icon, true);
-	}
 }
 
 // How long the check glyph stays once a Detect changes run is over.
@@ -546,24 +521,6 @@ void topbar_refresh_playback(void) {
 
 static void refresh_play_icon(const device_state_t *state) {
 	if (!play_icon) {
-		return;
-	}
-
-	// The AirPlay glyph replaces play/pause rather than sitting beside it. Only
-	// one thing comes out of the DAC, so showing both would claim two, and the
-	// play triangle would be wrong anyway: the local track is stopped while the
-	// phone is the one playing.
-	//
-	// The swap happens only while audio is actually arriving, not as soon as the
-	// receiver is switched on: AirPlay stays enabled on its own (see
-	// quickpanel.c), so enabled and playing are different states and the bar has
-	// to report the second.
-	airplay_state_t ap;
-	airplay_get_state(&ap);
-	if (ap.playing) {
-		lv_image_set_src(play_icon, &icon_airplay_status);
-		lv_obj_remove_local_style_prop(play_icon, LV_STYLE_IMAGE_RECOLOR, 0);
-		lv_obj_set_hidden(play_icon, false);
 		return;
 	}
 
@@ -691,21 +648,13 @@ static void timer_update_cb(lv_timer_t *timer) {
 
 	// The battery and the charge LED ride jack_timer instead, which runs often
 	// enough for plugging the charger in to show at once. What is on this poll
-	// is what nobody is standing over -- the playback colour, Wi-Fi transfer,
+	// is what nobody is standing over -- the playback colour, receiver mode,
 	// DAC mode.
 	led_update_playback(state.status == AUDIO_STATUS_PLAYING, state.stream_sample_rate,
-						!state.live && podcastcache_is_episode(state.current_file),
-						!state.live && audio_get_dsd_multiple() > 0);
-	// Wi-Fi transfer takes the same route: its pattern stays lit, screen off
-	// included, for as long as the transfer is on. The switch rather than the
-	// process, because this poll is five seconds apart and the server takes a
-	// moment to come up and to die -- the light would lag the toggle by most of
-	// a poll in both directions.
-	led_set_wifi_transfer(wifitransfer_get_enabled());
-
-	// And Bluetooth receiver mode, which like the transfer is a thing the
-	// player is doing rather than something it is playing: the blue stays on
-	// for as long as the mode is, screen off included.
+						audio_get_dsd_multiple() > 0);
+	// Bluetooth receiver mode is a thing the player is doing rather than
+	// something it is playing: the blue stays on for as long as the mode is,
+	// screen off included.
 	led_set_bt_receiver(btreceiver_is_active());
 
 	// And DAC mode, which plays nothing through audio.c and so reads as a
@@ -922,15 +871,6 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(library_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(library_icon, true);
 
-	// And right of that, the SonixLink logo while a phone is on the other end.
-	// Alongside play/pause rather than in place of it: the phone is driving this
-	// player, not taking the sound away from it, so what the DAC is doing stays
-	// true and this only adds who is asking.
-	sonixlink_icon = lv_image_create(container_left);
-	lv_image_set_src(sonixlink_icon, &icon_sonixlink_status);
-	lv_obj_add_style(sonixlink_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(sonixlink_icon, true);
-
 	// The right-hand group: radios, charge percentage and battery, packed to the
 	// right edge.
 	container_right = lv_obj_create(top_bar);
@@ -1018,7 +958,7 @@ void topbar_init(gui_config_t *cfg) {
 	// until a tinted page is shown (topbar_tint_on_screen).
 	lv_style_init(&tint_text_style);
 	lv_style_init(&tint_icon_style);
-	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, library_icon, sonixlink_icon, bt_icon, wifi_icon};
+	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, library_icon, bt_icon, wifi_icon};
 	for (size_t i = 0; i < sizeof(tinted_icons) / sizeof(tinted_icons[0]); i++) {
 		lv_obj_add_style(tinted_icons[i], &tint_icon_style, 0);
 	}

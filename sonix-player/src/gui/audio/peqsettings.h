@@ -5,8 +5,8 @@
 
 #include "lvgl/lvgl.h"
 
-// The page behind the PEQ's gear icon, the same one the graphic equaliser and
-// MSEB have in their corner: saving the parametric chain under a name and
+// The page behind the PEQ's gear icon, the same one the graphic equaliser has
+// in its corner: saving the parametric chain under a name and
 // loading it back.
 //
 // Presets are one file per name in <card>/.local/peq, so they can be taken off

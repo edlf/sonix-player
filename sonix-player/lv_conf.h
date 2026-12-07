@@ -59,7 +59,7 @@
 #define LV_FREETYPE_USE_LVGL_PORT 0
 #define LV_FREETYPE_CACHE_FT_GLYPH_CNT 256
 
-/* Song titles, tags and station names in Arabic. The text is kept in the
+/* Song titles and tags in Arabic. The text is kept in the
  * order it is written in and LVGL draws each line right to left where the
  * letters ask for it. A label takes its direction from its first letter that
  * has one: in a box wider than the text an Arabic line sits on the right, a
@@ -96,9 +96,8 @@
 #define LV_THEME_DEFAULT_GROW 0
 #define LV_THEME_DEFAULT_TRANSITION_TIME 0
 
-/* The QR code on the Tidal sign-in page, which carries a phone straight to
- * link.tidal.com with the code already filled in. */
-#define LV_USE_QRCODE 1
+/* No QR codes are drawn. */
+#define LV_USE_QRCODE 0
 
 /* The widgets that are never built. LVGL turns most of them on by default and
  * the Makefile links every source in the library, so without --gc-sections an
@@ -122,8 +121,7 @@
 #define LV_USE_MSGBOX 0
 #define LV_USE_SCALE 0
 /* Runs of different faces flowing as one wrapped paragraph, which a label
- * cannot do. The ebook reader paginates against the height lv_spangroup
- * reports before drawing (lv_spangroup_get_expand_height). */
+ * cannot do: the firmware update notes, bold headings inside running text. */
 #define LV_USE_SPAN 1
 #define LV_USE_SPINBOX 0
 /* The spinner on screen is this player's own: src/gui/shell/spinner.c turns

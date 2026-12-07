@@ -8,6 +8,7 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/nowplaying/coverflow.h"
+#include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -37,14 +38,13 @@ static void open_years(void) { medialist_open(tr("music_year"), LIBRARY_LIST_YEA
 static void open_favourites(void) {
 	medialist_open(tr("favourites"), LIBRARY_LIST_FAVOURITES, LIBRARY_FILTER_NONE, NULL);
 }
-static void open_most_played(void) {
-	medialist_open(tr("music_most_played"), LIBRARY_LIST_MOST_PLAYED, LIBRARY_FILTER_NONE, NULL);
-}
 static void open_browse(void) { switch_screen(browser_screen); }
 static void open_playlists(void) { playlistpage_open(); }
 
-static lv_obj_t *tile_grid;
-static gui_config_t *grid_cfg;
+// The page is a list: one row per entry, built once, and put in the saved order
+// with the ones left out hidden.
+static lv_obj_t *tile_list;
+static lv_obj_t *tile_rows[MUSIC_TILE_COUNT];
 
 // ---------------------------------------------------------------------------
 // Which tiles, in which order
@@ -69,8 +69,6 @@ static const struct {
 	[MUSIC_TILE_GENRES] = {"genres", {"music_genres", &icon_menu_genre, NULL, open_genres}},
 	[MUSIC_TILE_YEARS] = {"years", {"music_year", &icon_menu_year, NULL, open_years}},
 	[MUSIC_TILE_FAVOURITES] = {"favourites", {"favourites", &icon_menu_favourites, NULL, open_favourites}},
-	[MUSIC_TILE_MOST_PLAYED] = {"most_played",
-								{"music_most_played", &icon_menu_most_played, NULL, open_most_played}},
 	[MUSIC_TILE_PLAYLISTS] = {"playlists", {"playlists", &icon_menu_playlist, NULL, open_playlists}},
 	[MUSIC_TILE_BROWSE] = {"browse", {"music_browse", &icon_menu_explorer, NULL, open_browse}},
 };
@@ -240,18 +238,41 @@ const lv_image_dsc_t *music_tile_icon(music_tile_t tile) {
 }
 
 void music_rebuild_tiles(void) {
-	if (!tile_grid || !grid_cfg) {
+	if (!tile_list) {
 		return;
 	}
 	order_load();
-	grid_entry_t entries[MUSIC_TILE_COUNT];
-	for (int i = 0; i < in_use_n; i++) {
-		entries[i] = TILES[in_use[i]].entry;
+	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
+		if (tile_rows[i]) {
+			lv_obj_set_hidden(tile_rows[i], true);
+		}
 	}
-	// Tiles at the size of the other sections' six: past the third row the
-	// page scrolls.
-	gridpage_set_entries(tile_grid, grid_cfg, entries, in_use_n, 2, 3, true);
-	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
+	for (int i = 0; i < in_use_n; i++) {
+		lv_obj_t *row = tile_rows[in_use[i]];
+		if (row) {
+			lv_obj_move_to_index(row, i);
+			lv_obj_set_hidden(row, false);
+		}
+	}
+	lv_obj_scroll_to_y(tile_list, 0, LV_ANIM_OFF);
+}
+
+// A row's tap: the same thing its tile did. Not while a drag that started on
+// the row is pulling the player or the carousel in.
+static void row_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
+		return;
+	}
+	music_tile_t tile = (music_tile_t)(intptr_t)lv_event_get_user_data(e);
+	if (tile < 0 || tile >= MUSIC_TILE_COUNT) {
+		return;
+	}
+	const grid_entry_t *entry = &TILES[tile].entry;
+	if (entry->target && *entry->target) {
+		switch_screen(*entry->target);
+	} else if (entry->action) {
+		entry->action();
+	}
 }
 
 static void search_cb(lv_event_t *e) {
@@ -312,17 +333,17 @@ static void more_hint_play(void) {
 // the index lives on it -- or the scan panel while nothing is indexed.
 static void show_tiles_or_panel(void) {
 	if (!gui_card_available()) {
-		gridpage_show_no_card(tile_grid, empty_panel, show_tiles_or_panel);
+		gridpage_show_no_card(tile_list, empty_panel, show_tiles_or_panel);
 		return;
 	}
 	bool empty = !library_scan_running() && library_track_count() == 0;
-	gridpage_show_empty(tile_grid, empty_panel, empty);
-	// More tiles than the screen holds: the scrollbar shows for a moment, and
+	gridpage_show_empty(tile_list, empty_panel, empty);
+	// More rows than the screen holds: the scrollbar shows for a moment, and
 	// the chevron, while there is more below where the page stands.
 	if (!empty) {
-		gridpage_hint_scroll(tile_grid);
-		lv_obj_update_layout(tile_grid);
-		if (lv_obj_get_scroll_bottom(tile_grid) > 0) {
+		gridpage_hint_scroll(tile_list);
+		lv_obj_update_layout(tile_list);
+		if (lv_obj_get_scroll_bottom(tile_list) > 0) {
 			more_hint_play();
 		}
 	}
@@ -352,20 +373,22 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 }
 
 void music_init(gui_config_t *cfg) {
-	// Built empty and filled from the saved order. With more tiles than the
-	// three rows other sections have, the page scrolls to the rest.
-	grid_cfg = cfg;
-	lv_obj_t *grid = gridpage_build(music_screen, cfg, NULL, 0, 2, 3, true);
-	tile_grid = grid;
-	gridpage_set_scrolling(grid);
+	// A list like the settings pages, one row per entry, put in the saved
+	// order.
+	tile_list = settingsrow_page(music_screen, cfg, "music");
+	// No give past the ends: the pull from the bottom edge is the carousel's.
+	gridpage_set_scrolling(tile_list);
+	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
+		tile_rows[i] = settingsrow_add(tile_list, TILES[i].entry.label, NULL, row_cb, (void *)(intptr_t)i);
+	}
 	music_rebuild_tiles();
 
 	// The pull from the bottom edge that opens the album carousel. It goes on
-	// the grid because that is where a tile's press stops bubbling.
-	coverflow_attach_edge(grid, cfg);
+	// the list because that is where a row's press stops bubbling.
+	coverflow_attach_edge(tile_list, cfg);
 
 	// Two buttons in the corner, so the heading has to be told to clear them.
-	settingsrow_title_corner_slots(settingsrow_title(music_screen, cfg, "music"), cfg, 2);
+	settingsrow_title_corner_slots(settingsrow_page_title(music_screen), cfg, 2);
 
 	lv_obj_t *settings_btn = corner_button(cfg, 0, &icon_music_settings);
 	lv_obj_add_event_cb(settings_btn, switch_screen_cb, LV_EVENT_CLICKED, musicsettings_screen);

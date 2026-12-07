@@ -2308,75 +2308,6 @@ static void read_ape_metadata(const char *filepath, song_metadata_t *out) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Sidecar files
-//
-// A track downloaded from a streaming service can arrive with no tags at all:
-// Qobuz FLACs are often bare. What the file does not say the API does, and the
-// downloader writes it alongside, in "<file>.tags":
-//
-//     title=...
-//     artist=...
-//     album=...
-//     track=3
-//
-// It is read after the real tags and overrides whatever they said (see the
-// note in read_sidecar_tags). The same function then serves the player, the
-// details page, the favourites and the library scan without any of them
-// knowing that streaming exists.
-// ---------------------------------------------------------------------------
-
-static void read_sidecar_tags(const char *filepath, song_metadata_t *out) {
-	char path[600];
-	if ((size_t)snprintf(path, sizeof(path), "%.560s.tags", filepath) >= sizeof(path)) {
-		return;
-	}
-
-	FILE *f = fopen(path, "r");
-	if (!f) {
-		return;
-	}
-
-	char line[512];
-	while (fgets(line, sizeof(line), f)) {
-		line[strcspn(line, "\r\n")] = '\0';
-		char *equals = strchr(line, '=');
-		if (!equals) {
-			continue;
-		}
-		*equals = '\0';
-		const char *key = line;
-		const char *value = equals + 1;
-		if (!value[0]) {
-			continue;
-		}
-
-		// The sidecar wins over the file's own tags. It exists only beside a
-		// cached track (Qobuz, Tidal, a podcast episode) and was written from
-		// what the service says, while the file's tags are whatever someone else
-		// published -- a podcast episode's MP3 very often carries the tags of the
-		// show, or of the most recent episode, or none at all.
-		//
-		// Music on the card is unaffected: no .tags file is there.
-		if (strcmp(key, "title") == 0) {
-			snprintf(out->title, sizeof(out->title), "%s", value);
-		} else if (strcmp(key, "artist") == 0) {
-			snprintf(out->artist, sizeof(out->artist), "%s", value);
-		} else if (strcmp(key, "album") == 0) {
-			snprintf(out->album, sizeof(out->album), "%s", value);
-		} else if (strcmp(key, "album_artist") == 0) {
-			snprintf(out->album_artist, sizeof(out->album_artist), "%s", value);
-		} else if (strcmp(key, "track") == 0) {
-			out->track_number = atoi(value);
-		} else if (strcmp(key, "disc") == 0) {
-			out->disc_number = atoi(value);
-		} else if (strcmp(key, "year") == 0) {
-			out->year = atoi(value);
-		}
-	}
-	fclose(f);
-}
-
 // One track of a CUE sheet: the tags are in the sheet, not in the audio file.
 // Reading the file would give the whole disc's tags for every track.
 static bool read_cue_metadata(const char *filepath, song_metadata_t *out) {
@@ -2545,7 +2476,6 @@ void metadata_read(const char *filepath, song_metadata_t *out) {
 	}
 	}
 
-	read_sidecar_tags(filepath, out);
 	clean_fields(out);
 }
 

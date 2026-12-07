@@ -1,8 +1,6 @@
 #include "library.h"
 
-#include "src/system/library/audiobookdb.h"
 #include "src/system/playback/playlist.h"
-#include "src/system/streaming/podcastdl.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -89,10 +87,8 @@ static const char *const SCHEMA[] = {
 	// and can point at files the index has never seen.
 	"CREATE TABLE IF NOT EXISTS FAVOURITES(path TEXT PRIMARY KEY, name TEXT, artist TEXT, added_at INT)",
 
-	// Also local: how many times each track has been played through, by the
-	// rule Last.fm counts a play by, and when last. Keyed by path and kept apart
-	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
-	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
+	// Play counts are not kept: an older build's table goes with its counts.
+	"DROP TABLE IF EXISTS PLAY_COUNTS",
 
 	// Also local: every track the queue has played, one row each time, in the
 	// order it happened (the queue page's History). The title and artist are
@@ -187,7 +183,7 @@ static const char *const SCHEMA_COLUMNS[] = {
 	"ALTER TABLE MEDIA_TABLE ADD COLUMN disc INT",
 	// Whose album the track is on (album_key(), or the key album_join() gave
 	// it), written down with the track. Every query that tells albums apart
-	// reads this column, and so does the SonixLink app on the phone.
+	// reads this column.
 	"ALTER TABLE MEDIA_TABLE ADD COLUMN album_key TEXT",
 	"ALTER TABLE MEDIA_TABLE ADD COLUMN duration INT",
 	"ALTER TABLE ALBUM_TABLE ADD COLUMN sortkey TEXT",
@@ -330,14 +326,6 @@ static pthread_mutex_t db_lock = PTHREAD_MUTEX_INITIALIZER;
 	"COALESCE(NULLIF((SELECT m.artist FROM MEDIA_TABLE m WHERE m.path = FAVOURITES.path LIMIT 1), ''), artist)"
 // The title the same way: the library's, then the one written down at starring.
 #define FAV_NAME "COALESCE(NULLIF((SELECT m.name FROM MEDIA_TABLE m WHERE m.path = FAVOURITES.path LIMIT 1), ''), name)"
-
-// The most played tracks: the ones still in the index, most plays first and,
-// between equals, the one played last. The title and the artist are the
-// index's, which is the only place they are kept.
-#define PLAYS_IN_INDEX "EXISTS(SELECT 1 FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path)"
-#define PLAYS_ORDER "plays DESC, last_played DESC, rowid"
-#define PLAYS_NAME "(SELECT m.name FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
-#define PLAYS_ARTIST "(SELECT m.artist FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
 
 typedef enum {
 	GEN_MEDIA = 0, // MEDIA_TABLE and the four lookup tables the scan fills
@@ -661,8 +649,7 @@ static uint32_t fold_case(uint32_t code) {
 // turning it off only changes what is on screen after the next scan -- and that
 // is the honest behaviour to promise, because the alternative is a strip of
 // letters that no longer matches the order of the rows beside it. The
-// comparison itself follows the switch straight away, which is what the
-// audiobook index (no stored key, see audiobookdb.c) needs.
+// comparison itself follows the switch straight away.
 static bool skip_articles = true;
 
 void library_set_skip_articles(bool on) { skip_articles = on; }
@@ -688,9 +675,6 @@ static int skip_article(const char *text, int length) {
 
 // The collation the schema names. Compares group first, then folded code
 // points, then length -- so the result is a total order and SQLite is happy.
-// Non-static: the audiobook database registers the very same ordering (see
-// library.h), so "The Hobbit" files under H there just as "The Beatles" files
-// under B here.
 int library_collate_listorder(void *unused, int len_a, const void *a, int len_b, const void *b) {
 	(void)unused;
 
@@ -1296,8 +1280,7 @@ static void backfill_stop_and_wait(void) {
 static bool list_uses_sortkey(library_list_t kind) {
 	// Favourites run by when they were starred and a playlist by the order it
 	// was built, so neither has a sort key to read.
-	return sortkeys_ready && kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST &&
-		   kind != LIBRARY_LIST_MOST_PLAYED;
+	return sortkeys_ready && kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST;
 }
 
 static void next_mount_serial(void);
@@ -1466,7 +1449,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 // are found by name.
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
-	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
+	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",
 	"PLAY_HISTORY",
 };
 
@@ -2116,8 +2099,6 @@ static bool track_album(const char *path, bool with_key, char *out, size_t out_s
 	return found;
 }
 
-bool library_track_album(const char *path, char *out, size_t out_size) { return track_album(path, false, out, out_size); }
-
 bool library_track_album_value(const char *path, char *out, size_t out_size) {
 	return track_album(path, true, out, out_size);
 }
@@ -2203,38 +2184,6 @@ bool library_fav_toggle(const char *path, const char *name, const char *artist) 
 	}
 	pthread_mutex_unlock(&db_lock);
 	return now_favourite;
-}
-
-void library_note_play(const char *path) {
-	if (!path || !path[0]) {
-		return;
-	}
-	pthread_mutex_lock(&db_lock);
-	sqlite3_stmt *stmt = NULL;
-	// An upsert and not INSERT OR REPLACE: the row keeps its row id, so an open
-	// list of the most played -- and a queue built on one -- is not left
-	// holding ids that no longer exist. Neither is told: the list takes the
-	// new order the next time it is opened, and a queue playing it goes on in
-	// the order it started with.
-	//
-	// Only a track the index has: a station, a stream's cache file or a file
-	// played from the browser that was never scanned would only fill the table
-	// with rows the list never shows.
-	if (db && sqlite3_prepare_v2(db,
-								 "INSERT INTO PLAY_COUNTS(path, plays, last_played)"
-								 " SELECT ?1, 1, strftime('%s','now') WHERE EXISTS"
-								 " (SELECT 1 FROM MEDIA_TABLE m WHERE m.path = ?1)"
-								 " ON CONFLICT(path) DO UPDATE SET plays = plays + 1, last_played = excluded.last_played",
-								 -1, &stmt, NULL) == SQLITE_OK) {
-		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
-		if (sqlite3_step(stmt) != SQLITE_DONE) {
-			fprintf(stderr, "library: play of '%s' not counted: %s\n", path, sqlite3_errmsg(db));
-		} else if (sqlite3_changes(db) > 0) {
-			printf("library: play of '%s' counted\n", path);
-		}
-		sqlite3_finalize(stmt);
-	}
-	pthread_mutex_unlock(&db_lock);
 }
 
 void library_history_add(const char *path, const char *name, const char *artist, long long played_at) {
@@ -2400,39 +2349,6 @@ int library_fav_remove_many(const char *const *paths, int count) {
 	return removed;
 }
 
-int library_forget_under(const char *prefix) {
-	if (!prefix || !prefix[0]) {
-		return 0;
-	}
-
-	char pattern[600];
-	snprintf(pattern, sizeof(pattern), "%.500s%%", prefix);
-
-	pthread_mutex_lock(&db_lock);
-	int removed = 0;
-	sqlite3_stmt *stmt = NULL;
-	if (db && sqlite3_prepare_v2(db, "DELETE FROM FAVOURITES WHERE path LIKE ?", -1, &stmt, NULL) == SQLITE_OK) {
-		sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_TRANSIENT);
-		if (sqlite3_step(stmt) == SQLITE_DONE) {
-			removed = sqlite3_changes(db);
-		}
-		sqlite3_finalize(stmt);
-	}
-	// And the remembered playback position, if it pointed at a cache file.
-	if (db && sqlite3_prepare_v2(db, "DELETE FROM PLAYBACK_STATE WHERE path LIKE ?", -1, &stmt, NULL) == SQLITE_OK) {
-		sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_TRANSIENT);
-		sqlite3_step(stmt);
-		sqlite3_finalize(stmt);
-	}
-	bump_generation(GEN_FAVOURITES);
-	pthread_mutex_unlock(&db_lock);
-
-	if (removed > 0) {
-		printf("library: removed %d favourites that pointed at the Qobuz cache\n", removed);
-	}
-	return removed;
-}
-
 int library_for_each(library_list_t kind, library_filter_t filter, const char *value, library_row_cb cb, void *user) {
 	return library_for_each_ordered(kind, filter, value, LIBRARY_ORDER_DEFAULT, cb, user);
 }
@@ -2478,9 +2394,6 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 
 	if (kind == LIBRARY_LIST_FAVOURITES) {
 		snprintf(sql, sizeof(sql), "SELECT name, path, %s FROM FAVOURITES ORDER BY added_at, rowid", FAV_ARTIST);
-	} else if (kind == LIBRARY_LIST_MOST_PLAYED) {
-		snprintf(sql, sizeof(sql), "SELECT " PLAYS_NAME ", path, " PLAYS_ARTIST " FROM PLAY_COUNTS WHERE " PLAYS_IN_INDEX
-								   " ORDER BY " PLAYS_ORDER);
 	} else if (kind == LIBRARY_LIST_TRACKS) {
 		char order_sql[256];
 		track_order_sql(order_sql, sizeof(order_sql), order, col && value && filter == LIBRARY_FILTER_ALBUM, by_name);
@@ -2697,11 +2610,6 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 		return;
 	}
 
-	if (kind == LIBRARY_LIST_MOST_PLAYED) {
-		snprintf(sql, size, "SELECT %s FROM PLAY_COUNTS WHERE " PLAYS_IN_INDEX " ORDER BY " PLAYS_ORDER, select);
-		return;
-	}
-
 	// A playlist is a table of its own, so the name of the table is the value
 	// the caller passed. It runs in the order it was built -- `idx` -- and
 	// shows what PLAYLIST_SHOWN lets through.
@@ -2883,8 +2791,6 @@ static const char *row_by_id_sql(library_list_t kind, const char *value, char *o
 		return "SELECT " ALBUM_GROUP_YEAR ", NULL, NULL FROM ALBUM_GROUP_TABLE g WHERE rowid=?";
 	case LIBRARY_LIST_FAVOURITES:
 		return "SELECT " FAV_NAME ", path, " FAV_ARTIST " FROM FAVOURITES WHERE rowid=?";
-	case LIBRARY_LIST_MOST_PLAYED:
-		return "SELECT " PLAYS_NAME ", path, " PLAYS_ARTIST " FROM PLAY_COUNTS WHERE rowid=?";
 	default:
 		return NULL;
 	}
@@ -2903,10 +2809,6 @@ static const char *name_column(library_list_t kind) {
 		return "album_artist";
 	case LIBRARY_LIST_GENRES:
 		return "genre";
-	case LIBRARY_LIST_MOST_PLAYED:
-		// No name of its own: the table holds the path, and the list is not
-		// filed by letter anyway.
-		return "path";
 	default:
 		return "name";
 	}
@@ -3047,7 +2949,6 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 		// album by disc position, an artist's records by album -- three lists
 		// whose order has nothing to do with the alphabet.
 		bool by_name = kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
-					   kind != LIBRARY_LIST_MOST_PLAYED &&
 					   order != LIBRARY_ORDER_ALBUM && order != LIBRARY_ORDER_ADDED && order != LIBRARY_ORDER_YEAR &&
 					   order != LIBRARY_ORDER_YEAR_DESC &&
 					   !(kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM);
@@ -3237,9 +3138,7 @@ int library_index_find_path(const library_index_t *ix, const char *path) {
 			return -1;
 		}
 	} else {
-		const char *table = ix->kind == LIBRARY_LIST_FAVOURITES	 ? "FAVOURITES"
-							: ix->kind == LIBRARY_LIST_MOST_PLAYED ? "PLAY_COUNTS"
-																   : "MEDIA_TABLE";
+		const char *table = ix->kind == LIBRARY_LIST_FAVOURITES ? "FAVOURITES" : "MEDIA_TABLE";
 		snprintf(sql, sizeof(sql), "SELECT rowid FROM %s WHERE path = ?", table);
 	}
 
@@ -3398,10 +3297,6 @@ static void namelist_free(namelist_t *l) {
 // that exists in Explore and not in Albums, Artists, Genres or search -- which
 // is exactly what happened to AAC and ALAC, both inside a .m4a.
 //
-// .m4b is excluded: it is an audiobook and has its own scanner in
-// audiobookdb.c, feeding the Audiobooks page. Indexing it here too would put
-// ten hours of novel in among the tracks.
-//
 // .mp4 is excluded as well. The decoder can read it -- same container as a
 // .m4a -- but a file named .mp4 is a film, and the exceptions are not worth the
 // certainty of finding an episode among the albums. Music in this container is
@@ -3410,7 +3305,7 @@ static void namelist_free(namelist_t *l) {
 static bool is_playable(const char *name) {
 	static const char *const EXTENSIONS[] = {".wav",  ".mp3", ".flac", ".ogg",  ".dsf",  ".dff",
 											 ".aif",  ".aiff", ".aifc", ".caf", ".opus", ".wv",
-											 ".m4a",  ".alac", ".aac",  ".ape",  ".cue"};
+											 ".m4a",  ".m4b", ".alac", ".aac",  ".ape",  ".cue"};
 
 	for (size_t i = 0; i < sizeof(EXTENSIONS) / sizeof(EXTENSIONS[0]); i++) {
 		if (has_extension(name, EXTENSIONS[i])) {
@@ -4952,9 +4847,6 @@ static bool walked_subdir(const char *path, const struct dirent *de, int depth, 
 	if (!is_dir) {
 		return false;
 	}
-	if (depth == 0 && (strcasecmp(name, AUDIOBOOKDB_FOLDER) == 0 || strcasecmp(name, PODCASTDL_FOLDER) == 0)) {
-		return false;
-	}
 	return !(depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(name));
 }
 
@@ -5053,12 +4945,6 @@ static void scan_directory(const char *path, int depth) {
 
 		if (S_ISDIR(st.st_mode)) {
 			folder_sig_add(&sig, de->d_name, true);
-			// The audiobooks have an index of their own (audiobookdb.h), and the
-			// downloaded podcasts a page of their own (podcastdl.h).
-			if (depth == 0 && (strcasecmp(de->d_name, AUDIOBOOKDB_FOLDER) == 0 ||
-							   strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0)) {
-				continue;
-			}
 			if (depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(de->d_name)) {
 				continue;
 			}
@@ -5722,10 +5608,6 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 			if (dirs_listed && !namelist_add(&dirs, de->d_name)) {
 				dirs_listed = false;
 			}
-			if (depth == 0 && (strcasecmp(de->d_name, AUDIOBOOKDB_FOLDER) == 0 ||
-							   strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0)) {
-				continue;
-			}
 			if (depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(de->d_name)) {
 				continue;
 			}
@@ -6038,11 +5920,10 @@ int library_forget_deleted(const char *const *paths, int count) {
 		" OR (path >= ?1 || '/' AND path < ?1 || '0')";
 	int removed = 0, unfavoured = 0;
 	bool in_transaction = exec("BEGIN");
-	sqlite3_stmt *select = NULL, *del = NULL, *fav = NULL, *plays = NULL;
+	sqlite3_stmt *select = NULL, *del = NULL, *fav = NULL;
 	sqlite3_prepare_v2(db, SELECT_SQL, -1, &select, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE rowid = ?1", -1, &del, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM FAVOURITES WHERE path = ?1", -1, &fav, NULL);
-	sqlite3_prepare_v2(db, "DELETE FROM PLAY_COUNTS WHERE path = ?1", -1, &plays, NULL);
 	for (int i = 0; select && del && i < count; i++) {
 		if (!paths[i] || !paths[i][0]) {
 			continue;
@@ -6062,26 +5943,19 @@ int library_forget_deleted(const char *const *paths, int count) {
 			sqlite3_bind_int64(del, 1, rowid);
 			sqlite3_step(del);
 			removed += sqlite3_changes(db);
-			// A favourite or a count of plays of a file deleted on purpose has
-			// nothing left to point at.
-			sqlite3_stmt *const owned[] = {fav, plays};
-			for (size_t k = 0; k < sizeof(owned) / sizeof(owned[0]); k++) {
-				if (!owned[k]) {
-					continue;
-				}
-				sqlite3_reset(owned[k]);
-				sqlite3_bind_text(owned[k], 1, path, -1, SQLITE_TRANSIENT);
-				sqlite3_step(owned[k]);
-				if (owned[k] == fav) {
-					unfavoured += sqlite3_changes(db);
-				}
+			// A favourite of a file deleted on purpose has nothing left to
+			// point at.
+			if (fav) {
+				sqlite3_reset(fav);
+				sqlite3_bind_text(fav, 1, path, -1, SQLITE_TRANSIENT);
+				sqlite3_step(fav);
+				unfavoured += sqlite3_changes(db);
 			}
 		}
 	}
 	sqlite3_finalize(select);
 	sqlite3_finalize(del);
 	sqlite3_finalize(fav);
-	sqlite3_finalize(plays);
 
 	// A folder that is gone takes what the walk wrote down about it too, so the
 	// next look for changes does not go looking for it.

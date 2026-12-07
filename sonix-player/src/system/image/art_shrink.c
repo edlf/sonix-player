@@ -99,56 +99,6 @@ static uint8_t *shrink_rgb(const uint8_t *src, int sw, int sh, int dw, int dh) {
 	return dst;
 }
 
-uint8_t *art_shrink_to_jpeg(const uint8_t *data, size_t size, int max_side, int quality, size_t *out_len) {
-	if (!data || size < 4 || max_side < 16 || !out_len || size <= SMALL_ENOUGH_BYTES) {
-		return NULL;
-	}
-
-	int w = 0, h = 0;
-	uint8_t *rgb = NULL;
-	if (data[0] == 0xFF && data[1] == 0xD8) {
-		// TJpgDec keeps the short side at twice its argument where it can: half
-		// the wanted side leaves the shrink below one reduction's worth to do,
-		// and a 3000-pixel cover comes out at 750 rather than 1500.
-		rgb = jpeg_scaled_decode(data, size, max_side / 2, &w, &h, NULL, NULL);
-		if (!rgb) {
-			rgb = jpeg_planes_decode(data, size, max_side, PLANES_BUDGET_BYTES, &w, &h, NULL);
-		}
-	} else if (data[0] == 0x89 && data[1] == 'P') {
-		rgb = png_scaled_decode(data, size, max_side, &w, &h);
-	}
-	if (!rgb || w <= 0 || h <= 0) {
-		free(rgb);
-		return NULL;
-	}
-
-	int longest = w > h ? w : h;
-	if (longest > max_side) {
-		int dw = (int)((int64_t)w * max_side / longest);
-		int dh = (int)((int64_t)h * max_side / longest);
-		dw = dw < 1 ? 1 : dw;
-		dh = dh < 1 ? 1 : dh;
-		uint8_t *small = shrink_rgb(rgb, w, h, dw, dh);
-		free(rgb);
-		if (!small) {
-			return NULL;
-		}
-		rgb = small;
-		w = dw;
-		h = dh;
-	}
-
-	sink_t sink = {0};
-	int ok = stbi_write_jpg_to_func(sink_write, &sink, w, h, 3, rgb, quality);
-	free(rgb);
-	if (!ok || sink.failed || sink.len == 0 || sink.len >= size) {
-		free(sink.data);
-		return NULL;
-	}
-	*out_len = sink.len;
-	return sink.data;
-}
-
 uint8_t *art_encode_jpeg(const uint8_t *rgb, int w, int h, int quality, size_t *out_len) {
 	if (!rgb || w <= 0 || h <= 0 || !out_len) {
 		return NULL;

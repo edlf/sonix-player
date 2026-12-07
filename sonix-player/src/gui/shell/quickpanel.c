@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "src/gui/wireless/airplay.h"
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
@@ -11,26 +10,15 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/audio/peqpage.h"
-#include "src/gui/library/audiobooks.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/scrolltext.h"
-#include "src/gui/streaming/podcastpage.h"
-#include "src/gui/wireless/dlna.h"
-#include "src/gui/wireless/sonixlink.h"
-#include "src/gui/wireless/wifitransfer.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
-#include "src/system/playback/audiobook.h"
-#include "src/system/streaming/podcast.h"
-#include "src/system/streaming/podcastcache.h"
-#include "src/system/streaming/podcastsubs.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/audio/usbdac.h"
-#include "src/system/net/wifitransfer.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/wireless/wifisettings.h"
-#include "src/system/remote/airplay.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -42,13 +30,6 @@
 #include "src/system/playback/playlist.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/device/power.h"
-#include "src/system/streaming/qobuzcache.h"
-#include "src/system/streaming/qobuzsync.h"
-#include "src/system/streaming/tidalcache.h"
-#include "src/system/streaming/tidalsync.h"
-#include "src/system/streaming/radio.h"
-#include "src/system/remote/dlna.h"
-#include "src/system/remote/sonixlink.h"
 #include "src/system/net/wifi.h"
 
 #define PANEL_ANIM_MS 180
@@ -85,18 +66,12 @@
 static lv_obj_t *veil;	// dims the page still showing while the sheet is part-way in
 static lv_obj_t *panel; // the full-screen sheet, parked above the top edge
 static lv_obj_t *brightness_slider;
-static lv_obj_t *mseb_btn, *eq_btn;
+static lv_obj_t *eq_btn;
 static lv_obj_t *wifi_btn, *bt_btn;
 static lv_obj_t *fade_btn, *gain_btn;
-static lv_obj_t *airplay_btn;
 static lv_obj_t *lineout_btn;
-static lv_obj_t *sonixlink_btn;
 static lv_obj_t *peq_btn;
-static lv_obj_t *dlna_btn;
 static lv_obj_t *sleep_music_btn;
-static lv_obj_t *sleep_audiobook_btn;
-static lv_obj_t *sleep_podcast_btn;
-static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
 
 // ---------------------------------------------------------------------------
@@ -118,38 +93,24 @@ static lv_obj_t *gapless_btn;
 static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_WIFI] = "wifi",
 	[QP_BTN_BLUETOOTH] = "bluetooth",
-	[QP_BTN_AIRPLAY] = "airplay",
-	[QP_BTN_MSEB] = "mseb",
 	[QP_BTN_EQ] = "eq",
 	[QP_BTN_FADE] = "fade",
 	[QP_BTN_GAIN] = "gain",
 	[QP_BTN_LINEOUT] = "lineout",
-	[QP_BTN_SONIXLINK] = "sonixlink",
 	[QP_BTN_PEQ] = "peq",
-	[QP_BTN_DLNA] = "dlna",
 	[QP_BTN_SLEEP_MUSIC] = "sleep_music",
-	[QP_BTN_SLEEP_AUDIOBOOK] = "sleep_audiobook",
-	[QP_BTN_SLEEP_PODCAST] = "sleep_podcast",
-	[QP_BTN_WIFI_TRANSFER] = "wifi_transfer",
 	[QP_BTN_GAPLESS] = "gapless",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_WIFI] = "wi_fi",
 	[QP_BTN_BLUETOOTH] = "bluetooth",
-	[QP_BTN_AIRPLAY] = "airplay",
-	[QP_BTN_MSEB] = "mseb",
 	[QP_BTN_EQ] = "equaliser",
 	[QP_BTN_FADE] = "fade",
 	[QP_BTN_GAIN] = "gain",
 	[QP_BTN_LINEOUT] = "quickpanel_line_out",
-	[QP_BTN_SONIXLINK] = "sonixlink",
 	[QP_BTN_PEQ] = "peq",
-	[QP_BTN_DLNA] = "dlna",
 	[QP_BTN_SLEEP_MUSIC] = "quickpanel_sleep_music",
-	[QP_BTN_SLEEP_AUDIOBOOK] = "quickpanel_sleep_audiobook",
-	[QP_BTN_SLEEP_PODCAST] = "quickpanel_sleep_podcast",
-	[QP_BTN_WIFI_TRANSFER] = "wifitransfer_title",
 	[QP_BTN_GAPLESS] = "musicsettings_gapless_playback",
 };
 
@@ -227,10 +188,7 @@ static lv_obj_t *np_play_btn;
 static lv_obj_t *np_play_icon;
 static lv_obj_t *np_repeat_icon;
 
-// Transport widgets. Prev, next and repeat are hidden on a live stream, as the
-// player hides them: they would not do nothing, they would quietly swap the
-// station for a track out of the queue. Prev and next stay for a station from
-// radio.txt, where they move along that list.
+// Transport widgets.
 static lv_obj_t *np_prev_btn;
 static lv_obj_t *np_next_btn;
 static lv_obj_t *np_prev_icon;
@@ -283,13 +241,7 @@ static void refresh_now_playing_card(void) {
 	device_state_t state;
 	device_state_get(&state);
 
-	if (state.live) {
-		// A radio: the station on the first line, what it reports on air on the
-		// second. A live stream has no file, so without this branch the card
-		// shows the no-track text while a station is playing.
-		scrolltext_set(np_title, state.metadata.title);
-		scrolltext_set(np_artist, state.metadata.artist);
-	} else if (state.current_file[0]) {
+	if (state.current_file[0]) {
 		const char *slash = strrchr(state.current_file, '/');
 		scrolltext_set(np_title, state.metadata.title[0] ? state.metadata.title
 														 : (slash ? slash + 1 : state.current_file));
@@ -301,91 +253,7 @@ static void refresh_now_playing_card(void) {
 		scrolltext_set(np_artist, "");
 	}
 
-	// A live stream cannot be paused, so on a radio the button becomes the stop
-	// the player also shows.
-	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &icon_pause_large : &icon_play_large;
-	if (state.live && state.status == AUDIO_STATUS_PLAYING) {
-		glyph = &icon_stop;
-	}
-	lv_image_set_src(np_play_icon, glyph);
-
-	bool station_steps = state.live && radio_can_step();
-
-	// Greyed out and inert while a station connects, as on the player.
-	bool connecting = state.live && radio_is_connecting();
-	lv_obj_t *const transport[] = {np_prev_btn, np_play_btn, np_next_btn};
-	for (size_t i = 0; i < sizeof(transport) / sizeof(transport[0]); i++) {
-		if (!transport[i]) {
-			continue;
-		}
-		if (connecting) {
-			lv_obj_add_state(transport[i], LV_STATE_DISABLED);
-		} else {
-			lv_obj_remove_state(transport[i], LV_STATE_DISABLED);
-		}
-	}
-	lv_obj_t *const only_for_tracks[] = {np_prev_btn, np_next_btn, np_repeat_btn};
-	for (size_t i = 0; i < sizeof(only_for_tracks) / sizeof(only_for_tracks[0]); i++) {
-		if (!only_for_tracks[i]) {
-			continue;
-		}
-		bool steps = station_steps && only_for_tracks[i] != np_repeat_btn;
-		if (state.live && !steps) {
-			lv_obj_set_hidden(only_for_tracks[i], true);
-		} else {
-			lv_obj_set_hidden(only_for_tracks[i], false);
-		}
-	}
-
-	// Must come after the loop above: that loop unhides the repeat button for
-	// everything that is not a stream, books included, so hiding it earlier
-	// would be undone in the same pass.
-	//
-	// On a book the transport is a pair of timed jumps, mirroring the player so
-	// the two places do not disagree about what the same buttons do. prev_cb and
-	// next_cb already route through the player, which knows about books, so only
-	// the glyphs change here.
-	bool book = !state.live && audiobook_is_playing();
-	// A podcast is driven like an audiobook -- timed jumps instead of prev/next
-	// track -- but with its own intervals (podcast_skip_*), no repeat mode, and a
-	// star that follows the feed rather than the track. Same dressing as the
-	// player.
-	long long podcast_feed_id = 0;
-	player_current_podcast_feed(&podcast_feed_id, NULL);
-	bool podcast = !state.live && !book && podcastcache_is_episode(state.current_file);
-	bool skips = book || podcast;
-	int back = book ? audiobook_skip_back() : podcast ? podcast_skip_back() : 0;
-	int forward = book ? audiobook_skip_forward() : podcast ? podcast_skip_forward() : 0;
-	if (np_prev_icon) {
-		lv_image_set_src(np_prev_icon, !skips                       ? &icon_skip_back_large
-									   : back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
-									   : back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
-																	 : &icon_prev_10);
-	}
-	if (np_next_icon) {
-		lv_image_set_src(np_next_icon, !skips                          ? &icon_skip_forward_large
-									   : forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
-									   : forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
-																		: &icon_next_10);
-	}
-
-	// Repeat/shuffle goes away on both books and podcasts: a queue of episodes is
-	// not an album. The star goes away only on books; on a podcast it stays and
-	// follows the feed (see star_cb).
-	if (np_repeat_btn) {
-		if (book || podcast) {
-			lv_obj_set_hidden(np_repeat_btn, true);
-		} else {
-			lv_obj_set_hidden(np_repeat_btn, false);
-		}
-	}
-	if (np_star_btn) {
-		if (book) {
-			lv_obj_set_hidden(np_star_btn, true);
-		} else {
-			lv_obj_set_hidden(np_star_btn, false);
-		}
-	}
+	lv_image_set_src(np_play_icon, state.status == AUDIO_STATUS_PLAYING ? &icon_pause_large : &icon_play_large);
 
 	// Accent glyph on a disc that is white under the dark theme and the quiet
 	// dark circle under the light one, where white would vanish into the card.
@@ -395,37 +263,7 @@ static void refresh_now_playing_card(void) {
 		lv_obj_set_style_bg_color(np_play_btn, theme()->dark ? lv_color_white() : theme()->surface_pressed, 0);
 	}
 
-	// On a radio the star is about the station and lives in the radio database:
-	// there is no file to look up in the music library.
-	radio_station_t station;
-	bool fav;
-	long qobuz_id = 0;
-	long tidal_id = 0;
-	if (radio_current_station(&station)) {
-		fav = radio_fav_contains(station.uuid);
-	} else if (podcast) {
-		// On a podcast the star reports whether the feed is followed, exactly as
-		// the player's star does.
-		fav = podcastsubs_is_followed(podcast_feed_id);
-	} else if (state.current_file[0] && (tidal_id = tidalcache_track_id(state.current_file)) > 0) {
-		// Same reasoning as the Qobuz case below: the star must report what is on
-		// the account, not what is in the local database.
-		//
-		// The local mirror is also refreshed, because it may not be populated
-		// yet: the control centre can be opened on a Tidal track without the
-		// player ever having been visited, and an empty star on a track that is
-		// a favourite turns the next tap into an "add" for something already
-		// added.
-		fav = tidalsync_is_favorite(tidal_id);
-		tidalsync_favorites_refresh(NULL);
-	} else if (state.current_file[0] && (qobuz_id = qobuzcache_track_id(state.current_file)) > 0) {
-		// A Qobuz track: the star reports the account state, like the player's.
-		// Reading the local database here would draw a star that disagrees with
-		// the one a tap fills.
-		fav = qobuzsync_is_favorite(qobuz_id);
-	} else {
-		fav = state.current_file[0] && library_fav_contains(state.current_file);
-	}
+	bool fav = state.current_file[0] && library_fav_contains(state.current_file);
 	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
 	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
@@ -648,11 +486,7 @@ static void panel_prepare(void) {
 // stay in front, so the control centre would show transport buttons for a
 // transport that is not running. It refuses to open instead.
 bool quickpanel_blocked(void) {
-	// The transfer answers with the switch rather than with the server: killing
-	// thttpd takes a moment and the answer about the process is cached on top of
-	// that, so asking the process left the control centre refusing to open for
-	// seconds after the page said the transfer was off.
-	return usbdac_is_active() || wifitransfer_get_enabled() || btreceiver_is_active();
+	return usbdac_is_active() || btreceiver_is_active();
 }
 
 void quickpanel_open(void) {
@@ -834,8 +668,7 @@ static void play_cb(lv_event_t *e) {
 }
 
 // The control centre is an on-screen control, so its prev/next do what the
-// player's on-screen buttons do: on a podcast they seek by seconds rather than
-// changing episode, which stays with the physical side keys.
+// player's on-screen buttons do.
 static void next_cb(lv_event_t *e) {
 	(void)e;
 	player_screen_next();
@@ -854,89 +687,12 @@ static void repeat_cb(lv_event_t *e) {
 	refresh_repeat_icon();
 }
 
-// Result of a Qobuz star, delivered by the qobuzsync worker. Same contract as
-// the player's star: success needs no message, since the filled star already
-// says it, but failure does, because the star filled on touch and now empties
-// again. Reported on the GUI thread via gui_post, never from the worker.
-static char qp_fav_error[192];
-
-static void qp_fav_error_async(void *user) {
-	(void)user;
-	if (qp_fav_error[0]) {
-		gui_notify_popup(qp_fav_error);
-	}
-	refresh_now_playing_card();
-	player_refresh_now_playing();
-}
-
-static void qp_fav_done(bool ok, const char *error, void *user) {
-	(void)user;
-	snprintf(qp_fav_error, sizeof(qp_fav_error), "%s",
-			 ok ? "" : (error && error[0] ? error : tr("qobuz_favourites_failed")));
-	gui_post(qp_fav_error_async, NULL);
-}
-
-static void qp_tidal_fav_done(bool ok, const char *error, void *user) {
-	(void)user;
-	snprintf(qp_fav_error, sizeof(qp_fav_error), "%s",
-			 ok ? "" : (error && error[0] ? error : tr("tidal_favourites_failed")));
-	gui_post(qp_fav_error_async, NULL);
-}
-
 static void star_cb(lv_event_t *e) {
 	(void)e;
-
-	radio_station_t station;
-	if (radio_current_station(&station)) {
-		if (radio_fav_contains(station.uuid)) {
-			radio_fav_remove(station.uuid);
-		} else {
-			radio_fav_add(&station);
-		}
-		refresh_now_playing_card();
-		player_refresh_now_playing();
-		return;
-	}
-
-	// A podcast: the star follows or unfollows the feed, like the player's, and
-	// reads the same source so the two stars cannot disagree.
-	long long feed_id = 0;
-	podcast_feed_t feed;
-	if (player_current_podcast_feed(&feed_id, &feed)) {
-		if (podcastsubs_is_followed(feed_id)) {
-			podcastsubs_unfollow(feed_id);
-		} else {
-			podcastsubs_follow(&feed);
-		}
-		refresh_now_playing_card();
-		player_refresh_now_playing();
-		return;
-	}
 
 	device_state_t state;
 	device_state_get(&state);
 	if (!state.current_file[0]) {
-		return;
-	}
-
-	// A Qobuz track: the star goes to the account favourites, like the player's,
-	// and not to the local database, which would store the path of a cache file
-	// that is gone twenty tracks later.
-	long qobuz_id = qobuzcache_track_id(state.current_file);
-	if (qobuz_id > 0) {
-		bool want = !qobuzsync_is_favorite(qobuz_id);
-		qobuzsync_favorite_toggle(qobuz_id, want, qp_fav_done, NULL);
-		refresh_now_playing_card(); // the local mirror already flipped, so redraw at once
-		player_refresh_now_playing();
-		return;
-	}
-
-	long tidal_id = tidalcache_track_id(state.current_file);
-	if (tidal_id > 0) {
-		bool want = !tidalsync_is_favorite(tidal_id);
-		tidalsync_favorite_toggle(tidal_id, want, qp_tidal_fav_done, NULL);
-		refresh_now_playing_card();
-		player_refresh_now_playing();
 		return;
 	}
 
@@ -1000,13 +756,13 @@ static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *pl
 // The layout the config file is written in.
 //
 //   1  no grid and no list of the ones left out; every button was in the panel
-//   2  a visible list and a hidden list, crossfade out and SonixLink in its place
+//   2  a visible list and a hidden list, crossfade out
 //   3  a grid of eight places that can be empty
 //   4  a grid of sixteen places, written without the empty ones at its end and
 //      split over two keys each (see QP_LIST_SPLIT)
 //
 // A file older than the current version is brought forward on the way in: at 1
-// crossfade leaves the panel and SonixLink takes the place it had, and below 4
+// crossfade leaves the panel, and below 4
 // the list is poured into the first eight places, anything past the eighth
 // going out with the rest. The other eight start empty: the panel a file of
 // that age describes is the panel it keeps.
@@ -1048,12 +804,11 @@ static void order_load(void) {
 			continue;
 		}
 		// Crossfade, which the migration below is taking out on purpose, and the
-		// buttons that arrive into a panel already holding eight: DLNA, the three
-		// sleep timers, Wi-Fi transfer and gapless. Appending them would change a
+		// buttons that arrive into a panel already holding eight: the two
+		// sleep timers and gapless. Appending them would change a
 		// panel nobody asked to change, so they wait among the unused ones, where
 		// the settings page shows them.
-		bool waits = i == QP_BTN_DLNA || i == QP_BTN_SLEEP_MUSIC || i == QP_BTN_SLEEP_AUDIOBOOK ||
-					 i == QP_BTN_SLEEP_PODCAST || i == QP_BTN_WIFI_TRANSFER || i == QP_BTN_GAPLESS;
+		bool waits = i == QP_BTN_SLEEP_MUSIC || i == QP_BTN_GAPLESS;
 		if ((saved_version < 2 && i == QP_BTN_FADE) || waits) {
 			hidden[hidden_n++] = (uint8_t)i;
 		} else {
@@ -1062,24 +817,15 @@ static void order_load(void) {
 	}
 
 	if (saved_version < 2) {
-		// Crossfade out, SonixLink into the place it held. By name and not by
-		// index, because the saved order is the user's and not the built-in one.
+		// Crossfade out. By name and not by index, because the saved order is
+		// the user's and not the built-in one.
 		for (int i = 0; i < line_n; i++) {
 			if (line[i] != QP_BTN_FADE) {
 				continue;
 			}
-			line[i] = QP_BTN_SONIXLINK;
+			memmove(&line[i], &line[i + 1], (size_t)(line_n - i - 1));
+			line_n--;
 			hidden[hidden_n++] = QP_BTN_FADE;
-
-			// SonixLink was appended a moment ago as an unmentioned button; now
-			// that it has a place of its own, that copy has to go.
-			for (int j = i + 1; j < line_n; j++) {
-				if (line[j] == QP_BTN_SONIXLINK) {
-					memmove(&line[j], &line[j + 1], (size_t)(line_n - j - 1));
-					line_n--;
-					break;
-				}
-			}
 			break;
 		}
 	}
@@ -1144,10 +890,6 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return wifi_btn;
 	case QP_BTN_BLUETOOTH:
 		return bt_btn;
-	case QP_BTN_AIRPLAY:
-		return airplay_btn;
-	case QP_BTN_MSEB:
-		return mseb_btn;
 	case QP_BTN_EQ:
 		return eq_btn;
 	case QP_BTN_FADE:
@@ -1156,20 +898,10 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return gain_btn;
 	case QP_BTN_LINEOUT:
 		return lineout_btn;
-	case QP_BTN_SONIXLINK:
-		return sonixlink_btn;
 	case QP_BTN_PEQ:
 		return peq_btn;
-	case QP_BTN_DLNA:
-		return dlna_btn;
 	case QP_BTN_SLEEP_MUSIC:
 		return sleep_music_btn;
-	case QP_BTN_SLEEP_AUDIOBOOK:
-		return sleep_audiobook_btn;
-	case QP_BTN_SLEEP_PODCAST:
-		return sleep_podcast_btn;
-	case QP_BTN_WIFI_TRANSFER:
-		return wifi_transfer_btn;
 	case QP_BTN_GAPLESS:
 		return gapless_btn;
 	default:
@@ -1358,10 +1090,6 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_wifi;
 	case QP_BTN_BLUETOOTH:
 		return &icon_bluetooth;
-	case QP_BTN_AIRPLAY:
-		return &icon_airplay_quick;
-	case QP_BTN_MSEB:
-		return &icon_mseb;
 	case QP_BTN_EQ:
 		return &icon_equalizer;
 	case QP_BTN_FADE:
@@ -1370,20 +1098,10 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_low_gain;
 	case QP_BTN_LINEOUT:
 		return &icon_lineout;
-	case QP_BTN_SONIXLINK:
-		return &icon_sonixlink_quick;
 	case QP_BTN_PEQ:
 		return &icon_peq_quick;
-	case QP_BTN_DLNA:
-		return &icon_dlna_quick;
 	case QP_BTN_SLEEP_MUSIC:
 		return &icon_sleep_music_quick;
-	case QP_BTN_SLEEP_AUDIOBOOK:
-		return &icon_sleep_audiobook_quick;
-	case QP_BTN_SLEEP_PODCAST:
-		return &icon_sleep_podcast_quick;
-	case QP_BTN_WIFI_TRANSFER:
-		return &icon_wifi_transfer_quick;
 	case QP_BTN_GAPLESS:
 		return &icon_gapless_on_quick;
 	default:
@@ -1461,23 +1179,16 @@ static bool sleep_timer_armed(sleeptimer_kind_t kind);
 // the truth even when the setting was changed somewhere else.
 static void refresh_audio_buttons(void) {
 	circle_button_set_on(eq_btn, eq_get_enabled());
-	circle_button_set_on(mseb_btn, mseb_get_enabled());
 	circle_button_set_on(wifi_btn, wifi_get_enabled());
 	circle_button_set_on(bt_btn, bluetooth_get_enabled());
 	circle_button_set_on(fade_btn, musicsettings_fade_enabled());
-	circle_button_set_on(airplay_btn, airplay_get_enabled());
-	circle_button_set_on(sonixlink_btn, sonixlink_get_enabled());
-	circle_button_set_on(dlna_btn, dlna_get_enabled());
 	circle_button_set_on(peq_btn, peq_get_enabled());
 	circle_button_set_on(sleep_music_btn, sleep_timer_armed(SLEEPTIMER_MUSIC));
-	circle_button_set_on(sleep_audiobook_btn, sleep_timer_armed(SLEEPTIMER_AUDIOBOOK));
-	circle_button_set_on(sleep_podcast_btn, sleep_timer_armed(SLEEPTIMER_PODCAST));
-	circle_button_set_on(wifi_transfer_btn, wifitransfer_get_enabled());
 
 	// Bit-perfect holds the effects off (musicsettings.c): their buttons are
 	// greyed out and take no touch, the press that opens their page included.
 	bool pure = audio_get_bit_perfect();
-	lv_obj_t *effects[] = {eq_btn, mseb_btn, peq_btn, fade_btn};
+	lv_obj_t *effects[] = {eq_btn, peq_btn, fade_btn};
 	for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); i++) {
 		if (effects[i]) {
 			lv_obj_set_state(effects[i], LV_STATE_DISABLED, pure);
@@ -1590,57 +1301,6 @@ static void bt_clicked_cb(lv_event_t *e) {
 	topbar_refresh_radios();
 }
 
-// Whether there is a network to be reachable on. The same question the pages of
-// these three services ask, so the circle and the page never disagree.
-static bool wifi_is_connected(void) {
-	wifi_status_t status;
-	wifi_get_status(&status);
-	return status.state == WIFI_STATE_CONNECTED && status.ip[0] != '\0';
-}
-
-// Switching one of the network services on with no network. Says so and
-// refuses, rather than lighting a circle for something nothing can reach.
-//
-// Switching OFF is never gated: if it is on it goes off, whatever has happened
-// to the network meanwhile.
-static bool network_needed(const char *why) {
-	if (wifi_is_connected()) {
-		return false;
-	}
-	gui_notify_popup(why);
-	return true;
-}
-
-// The AirPlay circle switches the receiver on: from then on the player is
-// merely discoverable by phones. It does not stop playback, prompt, or open
-// anything. Local music stops only when a phone actually starts sending audio,
-// and it is the receiving thread that stops it (play_worker in
-// system/airplay.c), not this tap. Reachable is not the same as in use, and
-// this matches the Wi-Fi and Bluetooth circles beside it, which also switch on
-// without switching anything off.
-static void airplay_clicked_cb(lv_event_t *e) {
-	(void)e;
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return;
-	}
-
-	bool want = !airplay_get_enabled();
-
-	if (want) {
-		if (!airplay_available()) {
-			gui_notify_popup("airplay_unavailable");
-			return;
-		}
-		if (network_needed("quickpanel_airplay_only_works_over_wi_fi")) {
-			return;
-		}
-	}
-
-	airplay_set_enabled(want);
-	toggled();
-}
-
 // Bit-perfect holds the effects off (musicsettings.c) and their buttons are
 // disabled: a click that still reaches one changes nothing and says why.
 static bool held_by_bit_perfect(void) {
@@ -1649,19 +1309,6 @@ static bool held_by_bit_perfect(void) {
 	}
 	toast_plain("bit_perfect_holds_off");
 	return true;
-}
-
-static void mseb_clicked_cb(lv_event_t *e) {
-	(void)e;
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return; // the long press that opened the page must not also toggle
-	}
-	if (held_by_bit_perfect()) {
-		return;
-	}
-	musicsettings_set_mseb_enabled(!mseb_get_enabled());
-	toggled();
 }
 
 static void eq_clicked_cb(lv_event_t *e) {
@@ -1687,28 +1334,6 @@ static void fade_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	musicsettings_set_fade_enabled(!musicsettings_fade_enabled());
-	toggled();
-}
-
-// SonixLink, same contract as the radios: a tap switches the server on or off,
-// a hold opens its page, which is where the address and the port are. And the
-// same gate as AirPlay beside it -- a server with no network to listen on is a
-// lit circle that means nothing.
-static void sonixlink_clicked_cb(lv_event_t *e) {
-	(void)e;
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return;
-	}
-
-	bool want = !sonixlink_get_enabled();
-	// Bluetooth carries it too, for a paired phone: Wi-Fi is needed only when
-	// Bluetooth is off.
-	if (want && !bluetooth_get_enabled() && network_needed("sonixlink_needs_wifi_or_bluetooth")) {
-		return;
-	}
-
-	sonixlink_set_enabled(want);
 	toggled();
 }
 
@@ -1752,88 +1377,14 @@ static void sleep_music_clicked_cb(lv_event_t *e) {
 	sleep_timer_clicked(SLEEPTIMER_MUSIC);
 }
 
-static void sleep_audiobook_clicked_cb(lv_event_t *e) {
-	(void)e;
-	sleep_timer_clicked(SLEEPTIMER_AUDIOBOOK);
-}
-
-static void sleep_podcast_clicked_cb(lv_event_t *e) {
-	(void)e;
-	sleep_timer_clicked(SLEEPTIMER_PODCAST);
-}
-
 static void open_page(lv_obj_t *screen);
 
-// A hold opens the page that sets the length: the playback options for music,
-// the audiobook options, the podcast settings. Looked up at the press rather
-// than when the buttons are made, since not every one of those pages exists
-// by then.
+// A hold opens the page that sets the length: the playback options. Looked up
+// at the press rather than when the button is made, since that page does not
+// exist by then.
 static void sleep_page_cb(lv_event_t *e) {
-	sleeptimer_kind_t kind = (sleeptimer_kind_t)(intptr_t)lv_event_get_user_data(e);
-	lv_obj_t *screen = kind == SLEEPTIMER_MUSIC		 ? musicsettings_playback_screen()
-					   : kind == SLEEPTIMER_AUDIOBOOK ? audiobooksettings_screen
-													  : podcastpage_settings_screen();
-	open_page(screen);
-}
-
-// DLNA, the third of the same family: a phone pushes music at the player over
-// the network, so without one there is nothing to push it from.
-static void dlna_clicked_cb(lv_event_t *e) {
 	(void)e;
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return;
-	}
-
-	bool want = !dlna_get_enabled();
-
-	if (want) {
-		if (!dlna_available()) {
-			gui_notify_popup("dlna_unavailable");
-			return;
-		}
-		if (network_needed("quickpanel_dlna_only_works_over_wi_fi")) {
-			return;
-		}
-	}
-
-	dlna_set_enabled(want);
-	toggled();
-}
-
-// Wi-Fi transfer. The server lives only as long as its page is open (see
-// gui/wireless/wifitransfer.h), so switching it on opens the page with the
-// server starting; switching it off stops it where it is. Same network gate as
-// the three above.
-static void wifi_transfer_clicked_cb(lv_event_t *e) {
-	(void)e;
-	if (long_press_consumed) {
-		long_press_consumed = false;
-		return;
-	}
-
-	if (wifitransfer_get_enabled()) {
-		wifitransfer_page_stop();
-		toggled();
-		return;
-	}
-	if (!wifitransfer_available()) {
-		gui_notify_popup("wifitransfer_unavailable");
-		return;
-	}
-	if (network_needed("quickpanel_wifitransfer_only_works_over_wi_fi")) {
-		return;
-	}
-
-	quickpanel_close();
-	bool from_player = player_sheet_is_open();
-	if (from_player) {
-		player_sheet_close(false);
-	}
-	wifitransfer_page_open_started();
-	if (from_player) {
-		switcher_set_player_return(wifitransfer_screen);
-	}
+	open_page(musicsettings_playback_screen());
 }
 
 // The parametric equaliser, same contract as the graphic one beside it: a tap
@@ -1942,7 +1493,7 @@ static void np_card_clicked_cb(lv_event_t *e) {
 
 	device_state_t state;
 	device_state_get(&state);
-	if (!state.live && !state.current_file[0]) {
+	if (!state.current_file[0]) {
 		return; // nothing playing, and no player to show
 	}
 
@@ -2051,7 +1602,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	// The radios: a tap switches them, a hold opens their page, the same contract
-	// MSEB and the equalizer use.
+	// the equalizer uses.
 	wifi_btn = make_circle_button(row, &icon_wifi);
 	lv_obj_add_event_cb(wifi_btn, wifi_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(wifi_btn, open_page_cb, LV_EVENT_LONG_PRESSED, wifisettings_screen);
@@ -2060,19 +1611,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(bt_btn, bt_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(bt_btn, open_page_cb, LV_EVENT_LONG_PRESSED, btsettings_screen);
 
-	// AirPlay sits beside the other two radios because it is a switch to reach
-	// while doing something else, not a page to enter. Same contract as Wi-Fi and
-	// Bluetooth: tap switches it, long press opens the page, which remains where
-	// the incoming stream is shown.
-	airplay_btn = make_circle_button(row, &icon_airplay_quick);
-	lv_obj_add_event_cb(airplay_btn, airplay_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(airplay_btn, open_page_cb, LV_EVENT_LONG_PRESSED, airplay_screen);
-
-	// MSEB and the equalizer: tap to switch on or off, hold to open the page.
-	mseb_btn = make_circle_button(row, &icon_mseb);
-	lv_obj_add_event_cb(mseb_btn, mseb_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(mseb_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_mseb_screen());
-
+	// The equalizer: tap to switch on or off, hold to open the page.
 	eq_btn = make_circle_button(row, &icon_equalizer);
 	lv_obj_add_event_cb(eq_btn, eq_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(eq_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_eq_screen());
@@ -2097,38 +1636,14 @@ void quickpanel_init(gui_config_t *cfg) {
 	lineout_btn = make_circle_button(row, &icon_lineout);
 	lv_obj_add_event_cb(lineout_btn, lineout_clicked_cb, LV_EVENT_CLICKED, NULL);
 
-	sonixlink_btn = make_circle_button(row, &icon_sonixlink_quick);
-	lv_obj_add_event_cb(sonixlink_btn, sonixlink_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(sonixlink_btn, open_page_cb, LV_EVENT_LONG_PRESSED, sonixlink_screen);
-
 	peq_btn = make_circle_button(row, &icon_peq_quick);
 	lv_obj_add_event_cb(peq_btn, peq_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(peq_btn, open_page_cb, LV_EVENT_LONG_PRESSED, peqpage_screen());
 
-	dlna_btn = make_circle_button(row, &icon_dlna_quick);
-	lv_obj_add_event_cb(dlna_btn, dlna_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(dlna_btn, open_page_cb, LV_EVENT_LONG_PRESSED, dlna_screen);
-
-	// Each of the three opens, on a long press, the page of its own kind of
-	// listening, where its length is chosen.
+	// A long press opens the page where its length is chosen.
 	sleep_music_btn = make_circle_button(row, &icon_sleep_music_quick);
 	lv_obj_add_event_cb(sleep_music_btn, sleep_music_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(sleep_music_btn, sleep_page_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)SLEEPTIMER_MUSIC);
-
-	sleep_audiobook_btn = make_circle_button(row, &icon_sleep_audiobook_quick);
-	lv_obj_add_event_cb(sleep_audiobook_btn, sleep_audiobook_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(sleep_audiobook_btn, sleep_page_cb, LV_EVENT_LONG_PRESSED,
-						(void *)(intptr_t)SLEEPTIMER_AUDIOBOOK);
-
-	sleep_podcast_btn = make_circle_button(row, &icon_sleep_podcast_quick);
-	lv_obj_add_event_cb(sleep_podcast_btn, sleep_podcast_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(sleep_podcast_btn, sleep_page_cb, LV_EVENT_LONG_PRESSED,
-						(void *)(intptr_t)SLEEPTIMER_PODCAST);
-
-	// A tap opens the page with the server starting; a hold opens it as it is.
-	wifi_transfer_btn = make_circle_button(row, &icon_wifi_transfer_quick);
-	lv_obj_add_event_cb(wifi_transfer_btn, wifi_transfer_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(wifi_transfer_btn, open_page_cb, LV_EVENT_LONG_PRESSED, wifitransfer_screen);
 
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
@@ -2305,10 +1820,6 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_t *next_btn = make_flat_button(transport, 76, next_cb);
 	np_next_btn = next_btn;
 	lv_obj_t *next_icon = lv_image_create(next_btn);
-	// The look of the three while a station connects; see the refresh.
-	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED);
-	lv_obj_set_style_opa(play_btn, LV_OPA_40, LV_STATE_DISABLED);
-	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
 	np_next_icon = next_icon;
 	lv_image_set_src(next_icon, &icon_skip_forward_large);
 	lv_obj_add_style(next_icon, &theme_style_icon, 0);

@@ -5,12 +5,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// An MP4/M4A/M4B reader: the container an audiobook comes in.
+// An MP4/M4A/M4B reader.
 //
-// Written here rather than pulled in, because the two things a book needs from
-// the container -- the AAC frames and the chapter marks -- are a small part of
-// what a general MP4 library does, and none of the small public-domain ones
-// carry chapters at all.
+// Written here rather than pulled in, because what playback needs from the
+// container -- the AAC or ALAC frames and the tags -- is a small part of what a
+// general MP4 library does.
 //
 // Memory is the reason this is not the usual "read the whole moov into RAM"
 // parser. A ten-hour book is about a million and a half AAC frames, and its
@@ -18,7 +17,7 @@
 // has, holding that for the duration of a book is not on. So the big tables
 // (sample sizes, chunk offsets) are left in the file and read a slice at a
 // time through pread(), while only the small ones (the chunk map, the time
-// map, the chapter list, the tags) are loaded. What that costs is one short
+// map, the tags) are loaded. What that costs is one short
 // read per chunk of audio -- a few hundred bytes every second or so.
 
 typedef struct mp4_file mp4_file_t;
@@ -31,11 +30,6 @@ typedef enum {
 	MP4_CODEC_AAC,	// sample entry `mp4a`, config in the esds
 	MP4_CODEC_ALAC, // sample entry `alac`, config in the `alac` box
 } mp4_codec_t;
-
-typedef struct {
-	double start; // seconds from the start of the book
-	char title[192];
-} mp4_chapter_t;
 
 // Opens the file and reads its structure. NULL when it is not an MP4 at all,
 // when it has no audio track, or when that track is neither AAC nor ALAC.
@@ -89,14 +83,6 @@ uint32_t mp4_max_frame_size(const mp4_file_t *m);
 
 double mp4_frame_time(const mp4_file_t *m, uint32_t index);	  // when frame N starts
 uint32_t mp4_frame_at_time(const mp4_file_t *m, double secs); // which frame covers it
-
-// Chapters, from either of the two ways an audiobook carries them: the Nero
-// `chpl` list, or the QuickTime text track the audio track points at. Sorted,
-// deduplicated, and empty when the file has none.
-int mp4_chapter_count(const mp4_file_t *m);
-const mp4_chapter_t *mp4_chapter(const mp4_file_t *m, int index);
-// Which chapter contains `secs`, or -1 when there are no chapters.
-int mp4_chapter_at_time(const mp4_file_t *m, double secs);
 
 // iTunes-style tags. Empty strings when absent, never NULL.
 const char *mp4_tag_title(const mp4_file_t *m);

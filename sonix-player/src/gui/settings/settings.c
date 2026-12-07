@@ -476,7 +476,7 @@ static void build_keyboard_page(gui_config_t *cfg) {
 	// three to a key.
 	settingsrow_add(container, "keyboard_layout", NULL, switch_screen_cb, kblayoutpage_screen);
 
-	// Keyboard type: the two pills on a card, like the MSEB radius control.
+	// Keyboard type: the two pills on a card, like the equaliser width control.
 	lv_obj_t *kb_card = lv_obj_create(container);
 	lv_obj_set_width(kb_card, lv_pct(100));
 	lv_obj_set_height(kb_card, LV_SIZE_CONTENT);

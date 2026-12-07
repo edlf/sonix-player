@@ -10,10 +10,7 @@
 // config cannot arm something that never expires.
 #define SLEEP_MAX_MINUTES (23 * 60 + 59)
 
-// Where each one is written down. The audiobook pair are the keys the audiobook
-// timer has always used, so an existing config keeps its switch and its length.
-// A length of nought there means no time chosen: "at the end of the chapter" is
-// a switch of its own on the audiobook page, not a timer length.
+// Where each one is written down.
 static const struct {
 	const char *section;
 	const char *key_on;
@@ -21,8 +18,6 @@ static const struct {
 	const char *name;
 } PROFILES[SLEEPTIMER_COUNT] = {
 	[SLEEPTIMER_MUSIC] = {"player", "sleep_timer", "sleep_minutes", "music"},
-	[SLEEPTIMER_AUDIOBOOK] = {"audiobook", "sleep_timer", "sleep_minutes", "audiobook"},
-	[SLEEPTIMER_PODCAST] = {"podcast", "sleep_timer", "sleep_minutes", "podcast"},
 };
 
 typedef struct {
@@ -122,8 +117,7 @@ void sleeptimer_note_playing(sleeptimer_kind_t kind) {
 	}
 	playing_kind = kind;
 	// All of them, not only the one named: whatever stopped playing has a
-	// countdown to put away, and going from an album to a podcast is both at
-	// once.
+	// countdown to put away.
 	for (int i = 0; i < SLEEPTIMER_COUNT; i++) {
 		restart((sleeptimer_kind_t)i);
 		if (timers[i].counting) {

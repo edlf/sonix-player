@@ -19,18 +19,6 @@ typedef struct {
 
 	song_metadata_t metadata; // metadata of current_file; has_tags=false if none loaded
 
-	// A live stream (internet radio) rather than a file. Everything about it
-	// comes from radio.c: `metadata.title` is the station, `metadata.artist`
-	// is whatever the stream says is on air, `current_file` is empty (there is
-	// no file), and the two progress figures are zero because a live stream
-	// has neither a position nor a length. `live_cover` is the station icon on
-	// disk when one was downloaded.
-	//
-	// Anything that draws now-playing has to look at this: without it a radio
-	// reads as a track that has lost its file.
-	bool live;
-	char live_cover[256];
-
 	char battery_percent[8];
 	bool battery_charging;
 	long volume;
@@ -39,19 +27,11 @@ typedef struct {
 // Fills out with a fresh snapshot of the current device state.
 void device_state_get(device_state_t *out);
 
-// The tags of the loaded track, and in *file_out the file they were read from,
-// which can differ from audio.c's for a moment while a track changes. No copy
-// and no sysfs: cheap enough to call every second. GUI thread only.
-const song_metadata_t *device_state_loaded_metadata(const char **file_out);
-
 // Loads and starts playing a new file: reads its metadata (cached for
 // subsequent device_state_get() calls) and starts playback. Also (re)builds
 // the folder playback queue from the file's directory, so playback can
 // continue to the following tracks when this one finishes.
 void device_state_play_file(const char *filepath);
-// The same, but from `position` seconds in rather than from the start: an
-// audiobook picked up where it was left.
-void device_state_play_file_at(const char *filepath, double position);
 void device_state_restore_file(const char *filepath, double position); // paused, at position
 
 // Writes the queue down now, because something other than a track change moved
@@ -87,41 +67,10 @@ void device_state_restore_list(const char *const *list, int count, int start_ind
 // started, and then nothing has changed.
 bool device_state_play_index(library_index_t *ix, int start_index);
 
-// Play from an explicit list of full paths: a playlist file, a streaming album,
+// Play from an explicit list of full paths: a playlist file,
 // anything with no query behind it. The queue is the list itself, so next/prev
 // follow it instead of the file's folder.
 void device_state_play_list(const char *const *list, int count, int start_index);
-
-// For a queue whose order is its content (a podcast's episodes): neither
-// shuffle nor repeat touch it. See playlist_load_paths_ordered().
-void device_state_play_list_ordered(const char *const *list, int count, int start_index);
-// The same, starting `position` seconds into the first track: a folder book
-// resumed where it was left. Below zero means its beginning.
-void device_state_play_list_ordered_at(const char *const *list, int count, int start_index, double position);
-
-// Before a file starts, someone can say "not yet".
-//
-// This exists for the streaming services. Since the queue holds the whole album
-// rather than only the tracks already downloaded, playback can reach a file
-// that is not there yet. A registered callback receives the path and:
-//
-//   * returns true if it can be played (the file exists, or it is not theirs);
-//   * returns false after taking responsibility for preparing it and restarting
-//     playback once it is ready.
-//
-// Called on the GUI thread and must not block.
-//
-// Several can be registered, which is why this adds rather than sets. With a
-// single slot the second registration would silently displace the first, and a
-// queue would stop waiting for its downloads and skip tracks that have not
-// arrived.
-//
-// All of them are called, in registration order, and the track starts only if
-// all say yes. The first to say no takes charge and the walk stops there: the
-// others have nothing to say about a file that is not theirs, and asking anyway
-// would mean two preparations in flight on the same path.
-typedef bool (*device_state_prepare_cb)(const char *path);
-void device_state_add_prepare_cb(device_state_prepare_cb cb);
 
 // Jump to entry `index` of the current queue.
 bool device_state_play_queue_index(int index);
@@ -197,7 +146,6 @@ void device_state_read_ahead(double position, double total);
 void device_state_scrub_by(double delta);
 void device_state_scrub_commit(void);
 bool device_state_scrub_active(double *position_out);
-void device_state_stop(void);
 
 // Call just before stopping playback because the storage it is reading from is
 // being taken away -- the card removed, or exported to a computer. It notes

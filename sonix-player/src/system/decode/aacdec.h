@@ -13,7 +13,7 @@ typedef struct aacdec aacdec_t;
 aacdec_t *aacdec_open(const unsigned char *asc, int asc_len);
 
 // Opens a decoder for raw ADTS AAC -- the continuous stream with a sync header
-// in front of every frame, which is how AAC arrives inside a radio's HLS.
+// in front of every frame, which is what a .aac file holds.
 //
 // No AudioSpecificConfig to pass: in ADTS the rate, channels and profile sit in
 // every header, and the decoder configures itself from the first frame. That

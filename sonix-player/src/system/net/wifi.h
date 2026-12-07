@@ -122,16 +122,6 @@ void wifi_get_status(wifi_status_t *out);
 const char *wifi_security_name(unsigned security);
 const char *wifi_link_security_name(const char *key_mgmt);
 
-// The address wlan0 actually has, asked of the kernel rather than of the
-// supplicant: an ioctl, no fork, and no flapping. True when there is one.
-// This is the right question for "can a server still serve" -- see wifi.c.
-bool wifi_interface_address(char *out, size_t size);
-
-// Slows the status poll while something is moving bulk data over the radio.
-// Each poll is a fork of the whole player; on one core they come out of the
-// transfer's throughput. Costs a few seconds of lag on the signal bars.
-void wifi_set_status_poll_slow(bool slow);
-
 // Kicks a scan. Results land in the list a few seconds later; the page watches
 // wifi_networks_serial() to know when to redraw.
 void wifi_scan_start(void);

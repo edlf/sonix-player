@@ -24,8 +24,7 @@
 //
 // Wi-Fi parking in standby has no switch: a minute after the screen goes dark
 // with nothing wanting the radio it powers itself down, and wifi_in_use() in
-// power.c keeps it up while something is using it -- Qobuz, Tidal, podcasts,
-// radio, AirPlay, DLNA, file transfer. The wait is [power] radio_park_seconds.
+// power.c keeps it up while something is using it -- an update. The wait is [power] radio_park_seconds.
 //
 // Every knob here is driven at runtime from the settings pages, so the config is
 // copied into the module and exposed through setters and getters.
@@ -88,7 +87,7 @@ void display_set_rotated(bool rotated);
 // The buffer belongs to the module, not the caller, and must not be freed:
 // there is one, kept aside and reused for every shot, valid until the next
 // call. That is deliberate -- it is 700 kB contiguous, and reallocating it per
-// shot is how it returns NULL exactly when memory is tight (Qobuz downloading,
+// shot is how it returns NULL exactly when memory is tight (a download running,
 // a decoder open, a cover just decoded). Shots are taken one at a time, so
 // reuse is safe.
 uint16_t *display_capture_frame(int *out_w, int *out_h);
@@ -194,7 +193,7 @@ bool power_charging_held(void);
 void power_charging_release(void);
 
 // Switches the device off the whole way: the playing position and the clock
-// saved, the streaming caches emptied, the card's databases closed and the
+// saved, the card's databases closed and the
 // card unmounted, then `poweroff` through init. Does not return. The power
 // menu and the automatic shutdown both end here.
 void power_shutdown(void);
@@ -226,10 +225,6 @@ void power_set_standby_after(uint32_t seconds);
 // Bluetooth switch off that is pure drain.
 // Called once at startup, and only when the config says Bluetooth is off.
 void power_bluetooth_off(void);
-
-// Whether this module has switched a radio off for idleness (it switches it
-// back on itself): a radio off for that reason is not the user's choice.
-bool power_radios_parked(void);
 
 // Snapshot the live configuration (reflects any runtime changes).
 void power_get_config(power_config_t *out);

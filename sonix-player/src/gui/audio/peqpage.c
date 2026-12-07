@@ -731,7 +731,7 @@ static lv_obj_t *make_pill(lv_obj_t *parent, const char *text, int value) {
 	return btn;
 }
 
-// The round top-right buttons shared with the Music, graphic EQ and MSEB
+// The round top-right buttons shared with the Music and graphic EQ
 // screens. Slot 0 is the corner itself, slot 1 sits to its left.
 static lv_obj_t *corner_button(lv_obj_t *screen, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph,
 							   lv_event_cb_t cb) {
@@ -898,10 +898,8 @@ static void refresh_preamp(void) {
 	gain_text(tenths, text, sizeof(text));
 	lv_label_set_text(preamp_value, text);
 
-	// What the engine does to the level on its own, which is not always a cut:
-	// MSEB hands level back when its curve takes more away than it adds, so
-	// this can read either way. Shown only when non-zero, since a "0,0 dB" line
-	// is noise.
+	// What the engine takes off the level on its own. Shown only when
+	// non-zero, since a "0,0 dB" line is noise.
 	if (headroom_label) {
 		int headroom = eq_auto_headroom_tenths();
 		if (headroom == 0) {
@@ -917,7 +915,7 @@ static void refresh_preamp(void) {
 
 // Everything on the page except the switch itself follows the switch: the
 // reset, the preamp and the band rows go dead and half-lit while the
-// parametric is off, the way the graphic equaliser and MSEB do it.
+// parametric is off, the way the graphic equaliser does it.
 static void apply_enabled(bool on) {
 	if (reset_btn) {
 		if (on) {
@@ -1103,8 +1101,8 @@ void peqpage_init(gui_config_t *cfg) {
 
 	settingsrow_slider(container, "peq_preamp", PREAMP_STEPS, &preamp_value, &preamp_slider, preamp_cb);
 
-	// A dead slider looks dead, the same half opacity the graphic equaliser and
-	// MSEB use for theirs.
+	// A dead slider looks dead, the same half opacity the graphic equaliser
+	// uses for its own.
 	lv_obj_set_style_opa(preamp_slider, LV_OPA_40, LV_STATE_DISABLED);
 
 	// The automatic anti-clipping cut, placed under the preamp because it is

@@ -89,7 +89,7 @@ static bool load_ca(SSL_CTX *ctx) {
 
 // Everything one-time: the context and its trust
 // store. Building the context per connection would re-parse the whole PEM
-// bundle for every station.
+// bundle for every request.
 static bool ensure_loaded(void) {
 	pthread_mutex_lock(&load_lock);
 	if (load_state != LOAD_UNTRIED) {
@@ -287,7 +287,7 @@ int tls_read(tls_conn_t *c, void *buf, int len) {
 	// A clean close and a torn one are both "the stream ended" to the caller;
 	// only a genuine error deserves -1. SSL_ERROR_SYSCALL with no errno is
 	// what a server that just drops the connection produces, and treating that
-	// as an error rather than an end of stream would turn every station that
+	// as an error rather than an end of stream would turn every server that
 	// closes normally into a reported failure.
 	int code = SSL_get_error(c->ssl, n);
 	if (code == SSL_ERROR_ZERO_RETURN) {
@@ -319,7 +319,7 @@ void tls_free(tls_conn_t *c) {
 	}
 	if (c->ssl) {
 		// One try, no waiting for the peer's answer. The socket is about to be
-		// closed anyway, and a station that has stopped talking must not be
+		// closed anyway, and a server that has stopped talking must not be
 		// able to hold the thread here.
 		SSL_shutdown(c->ssl);
 		SSL_free(c->ssl);

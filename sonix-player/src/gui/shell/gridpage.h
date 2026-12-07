@@ -43,8 +43,8 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
 						  int rows, bool clear_corner_buttons);
 
-// Lets a grid built with more entries than `columns` x `rows` scroll to the
-// rest, the tiles keeping the size that grid gives them.
+// Makes a page body scroll vertically with no give past either end, so a pull
+// from the bottom edge is left to the album carousel (the Music list).
 void gridpage_set_scrolling(lv_obj_t *grid);
 
 // Shows the scrollbar of a grid that scrolls for a moment, so a page whose

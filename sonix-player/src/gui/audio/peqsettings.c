@@ -17,7 +17,7 @@
 #include "src/system/core/lang.h"
 
 // The page behind the PEQ gear: save the parametric chain under a name and
-// load it back. Same shape as the MSEB and graphic equalizer settings pages;
+// load it back. Same shape as the graphic equalizer settings page;
 // only the contents of a preset differ -- here an Equalizer APO file in the
 // card's PEQ folder, which is also where AutoEq's ParametricEQ.txt files go.
 

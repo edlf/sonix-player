@@ -49,7 +49,7 @@ enum { KB_JP_HIRAGANA = 0, KB_JP_KATAKANA, KB_JP_LATIN, KB_JP_MODE_COUNT };
 // keyboard, living inside the instance.
 //
 // They must belong to the instance and not to a shared table: several keyboards
-// exist at once (Wi-Fi password, MSEB preset name, EQ preset name, search,
+// exist at once (Wi-Fi password, EQ preset name, search,
 // playlist name), and a shared slot would let one keyboard's keys type into
 // another's field.
 typedef struct {
@@ -2019,18 +2019,6 @@ void keyboard_style_password(lv_obj_t *field, uint32_t show_ms) {
 	// the letter spacing has to be switched on or off.
 	lv_obj_add_event_cb(field, kb_password_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	keyboard_refresh_password(field);
-}
-
-void keyboard_show_caret(lv_obj_t *field, bool on) {
-	if (!field) {
-		return;
-	}
-	// The cursor is the CURSOR part's left border (see keyboard_style_caret),
-	// so turning it off means taking that border's opacity to zero.
-	const lv_style_selector_t parts[] = {LV_PART_CURSOR, LV_PART_CURSOR | LV_STATE_FOCUSED};
-	for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-		lv_obj_set_style_border_opa(field, on ? LV_OPA_COVER : LV_OPA_TRANSP, parts[i]);
-	}
 }
 
 void keyboard_reset(keyboard_t *kb) {

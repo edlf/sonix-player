@@ -39,7 +39,7 @@
 
 // A queue is one of two things.
 //
-// A list of paths: a folder, a playlist file, a streaming album -- entries that
+// A list of paths: a folder, a playlist file -- entries that
 // exist nowhere else and have to be held.
 //
 // Or a library list, in which case the queue holds the same handle the list
@@ -132,22 +132,10 @@ static size_t pos = 0;	// where playback is, as an index into `order`
 static bool custom_queue = false;
 static playback_mode_t mode = PLAYBACK_MODE_NORMAL;
 
-// A queue whose order is part of its content: podcast episodes.
-//
-// Other queues are a set of tracks an order can be applied to -- alphabetical,
-// random, looping -- and which one is a preference. A queue of episodes is a
-// sequence, newest going back in time, and shuffling it is not another order
-// but a broken one.
-//
-// Hence this flag: the queue carries its own order, and neither shuffle nor
-// repeat touch it. It clears itself with every new queue (playlist_clear).
-static bool ordered_queue = false;
-
-// Shuffle only applies to a queue that does not carry an order of its own. Both
-// shuffled modes are shuffling here: they are dealt the same, and differ only
+// Both shuffled modes are shuffling here: they are dealt the same, and differ only
 // in what happens when the deal runs out.
 static bool shuffling(void) {
-	return (mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT) && !ordered_queue;
+	return (mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT);
 }
 
 // Bumped by everything that changes the entries or the order. The on-disk
@@ -319,7 +307,6 @@ void playlist_clear(void) {
 	capacity = 0;
 	pos = 0;
 	custom_queue = false;
-	ordered_queue = false;
 	chain_valid = false;
 	queue_album[0] = '\0'; // a new queue is not an album until somebody says so
 	persist_album();
@@ -612,15 +599,6 @@ void playlist_load_paths(const char *const *list, int count, int start_index) {
 	}
 }
 
-void playlist_load_paths_ordered(const char *const *list, int count, int start_index) {
-	playlist_load_paths(list, count, start_index);
-	ordered_queue = true;
-	// The list order is already the right one. playlist_load_paths left the
-	// identity unless shuffle was on, in which case it has to be restored.
-	size_t start = (start_index >= 0 && (size_t)start_index < entry_count) ? (size_t)start_index : 0;
-	order_identity(start);
-}
-
 bool playlist_insert_next(const char *path) {
 	if (!path || !path[0]) {
 		return false;
@@ -821,7 +799,6 @@ static bool rebuild_as_paths(uint8_t *gone) {
 		return false;
 	}
 
-	bool was_ordered = ordered_queue;
 	char album[sizeof(queue_album)];
 	snprintf(album, sizeof(album), "%s", queue_album);
 
@@ -838,7 +815,6 @@ static bool rebuild_as_paths(uint8_t *gone) {
 		}
 	}
 	custom_queue = true;
-	ordered_queue = was_ordered;
 	order_identity(0);
 	if (order && kept == entry_count) {
 		// The order the queue was in, without what was taken out of it.
@@ -987,8 +963,6 @@ bool playlist_load_index(library_index_t *ix, int start) {
 	revision++;
 	return true;
 }
-
-bool playlist_is_library_backed(void) { return source_ix != NULL; }
 
 size_t playlist_current_entry(void) { return (order && entry_count) ? order[pos] : 0; }
 
@@ -1204,18 +1178,6 @@ bool playlist_advance_auto(char *out, size_t out_size) {
 	if (entry_count == 0)
 		return false;
 
-	// A queue that carries its own order is played straight through: one step
-	// forward, then stop. Shuffle and repeat mean nothing on a sequence of
-	// episodes, which is also why the player hides that button during a
-	// podcast.
-	if (ordered_queue) {
-		if (pos + 1 >= entry_count) {
-			return false;
-		}
-		pos++;
-		return playlist_current_path(out, out_size);
-	}
-
 	switch (mode) {
 	case PLAYBACK_MODE_REPEAT_ONE:
 		break; // replay the same track
@@ -1257,31 +1219,24 @@ bool playlist_peek_auto(char *out, size_t out_size) {
 		return false;
 	}
 	size_t next;
-	if (ordered_queue) {
+	switch (mode) {
+	case PLAYBACK_MODE_REPEAT_ONE:
+		next = pos;
+		break;
+	case PLAYBACK_MODE_REPEAT_ALL:
+		next = (pos + 1) % entry_count;
+		break;
+	case PLAYBACK_MODE_SHUFFLE:
+	case PLAYBACK_MODE_SHUFFLE_REPEAT:
+	case PLAYBACK_MODE_NORMAL:
+	default:
+		// Past the end of a shuffle-repeat deal comes a new deal, which is not
+		// dealt yet: nothing to say about it.
 		if (pos + 1 >= entry_count) {
 			return false;
 		}
 		next = pos + 1;
-	} else {
-		switch (mode) {
-		case PLAYBACK_MODE_REPEAT_ONE:
-			next = pos;
-			break;
-		case PLAYBACK_MODE_REPEAT_ALL:
-			next = (pos + 1) % entry_count;
-			break;
-		case PLAYBACK_MODE_SHUFFLE:
-		case PLAYBACK_MODE_SHUFFLE_REPEAT:
-		case PLAYBACK_MODE_NORMAL:
-		default:
-			// Past the end of a shuffle-repeat deal comes a new deal, which
-			// is not dealt yet: nothing to say about it.
-			if (pos + 1 >= entry_count) {
-				return false;
-			}
-			next = pos + 1;
-			break;
-		}
+		break;
 	}
 	return playlist_path_at((int)next, out, out_size);
 }
@@ -1316,10 +1271,6 @@ bool playlist_prev(char *out, size_t out_size) {
 static void apply_mode_change(playback_mode_t old_mode) {
 	if (entry_count == 0 || mode == old_mode) {
 		return;
-	}
-
-	if (ordered_queue) {
-		return; // the queue carries its own order; a mode change cannot touch it
 	}
 
 	bool shuffling = mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT;
