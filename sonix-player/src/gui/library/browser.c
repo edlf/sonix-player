@@ -55,9 +55,8 @@
 // Row geometry. The pitch is what the windowing maths is built on, so it has
 // to be exact: the row height plus the gap underneath it.
 #define ROW_HEIGHT 100
-#define LIST_ROW_GAP 8
+#define LIST_ROW_GAP 0 // rows touch, so the line between two sits midway
 #define ROW_PITCH (ROW_HEIGHT + LIST_ROW_GAP)
-#define LIST_ROW_RADIUS 12 // Adwaita boxed-list corner radius
 #define LIST_ROW_PAD 14
 
 // The now-playing mark, the same one the library lists carry: a rounded
@@ -1503,10 +1502,9 @@ static void init_list_styles(void) {
 	lv_style_set_text_color(&style_list_error, lv_color_make(212, 94, 76));
 
 	// Row geometry. The colours live in the shared theme styles, so switching
-	// palette repaints the list without touching a single row.
+	// palette repaints the list without touching a single row; the line under
+	// each row and its square corners are theme_style_menu_item's.
 	lv_style_init(&style_list_btn);
-	lv_style_set_border_width(&style_list_btn, 0);
-	lv_style_set_radius(&style_list_btn, LIST_ROW_RADIUS);
 	lv_style_set_shadow_width(&style_list_btn, 0);
 	lv_style_set_pad_all(&style_list_btn, LIST_ROW_PAD);
 	lv_style_set_pad_column(&style_list_btn, 14);
@@ -1521,7 +1519,7 @@ static void build_rows(int width) {
 		row->button = lv_btn_create(list_body);
 		lv_obj_set_size(row->button, width, ROW_HEIGHT);
 		lv_obj_set_x(row->button, 0);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
+		theme_menu_item(row->button);
 		lv_obj_add_style(row->button, &style_list_btn, 0);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
 		lv_obj_set_hidden(row->button, true);

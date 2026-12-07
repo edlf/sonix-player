@@ -71,6 +71,19 @@ static void host_shot_poll_cb(lv_timer_t *timer) {
 		screenshot_request();
 	}
 }
+#else
+// Screenshot over adb (adb_screenshot.sh in sonix-tree). The framebuffer
+// cannot simply be read from outside: the Ingenic driver lets read() reach the
+// first page only, and the player shows the second half of the time. So the
+// script asks: it creates /tmp/sonix/adbshot, and the frame on screen is
+// written to /tmp/sonix/adbshot.png for it to pull.
+static void adb_shot_poll_cb(lv_timer_t *timer) {
+	(void)timer;
+	if (access("/tmp/sonix/adbshot", F_OK) == 0) {
+		remove("/tmp/sonix/adbshot");
+		screenshot_request_to("/tmp/sonix/adbshot.png");
+	}
+}
 #endif
 
 // "Remember track", deferred: restoring the remembered track kicks off a cover
@@ -752,6 +765,8 @@ int main(void) {
 
 #ifdef HOST_BUILD
 	lv_timer_create(host_shot_poll_cb, 200, NULL); // see host_shot_poll_cb
+#else
+	lv_timer_create(adb_shot_poll_cb, 250, NULL); // see adb_shot_poll_cb
 #endif
 
 	// The media player bluez shows to the headphones. After gui_init, because

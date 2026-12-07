@@ -152,7 +152,7 @@ static void add_row(const wifi_network_t *net) {
 	lv_obj_set_size(row, lv_pct(100), ROW_H);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
+	lv_obj_set_style_radius(row, 0, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 18, 0);
@@ -330,7 +330,7 @@ static void build_password_panel(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(pw_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(pw_field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 36);
 	lv_obj_add_style(pw_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(pw_field, 12, 0);
+	lv_obj_set_style_radius(pw_field, 0, 0);
 	lv_obj_set_style_border_width(pw_field, 0, 0);
 	lv_obj_set_style_shadow_width(pw_field, 0, 0);
 	lv_obj_set_style_pad_all(pw_field, 14, 0);
@@ -385,7 +385,7 @@ void setupwifi_init(gui_config_t *cfg) {
 	lv_obj_set_size(skip, 228, 64);
 	lv_obj_add_style(skip, &theme_style_card, 0);
 	lv_obj_add_style(skip, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(skip, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(skip, 0, 0);
 	lv_obj_set_style_border_width(skip, 0, 0);
 	lv_obj_set_style_shadow_width(skip, 0, 0);
 	lv_obj_add_event_cb(skip, skip_cb, LV_EVENT_CLICKED, NULL);

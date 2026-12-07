@@ -144,10 +144,6 @@ void player_cover_box(int *w, int *h);
 // False with no cover up, or one still on its way.
 bool player_cover_copy(int size, cover_image_t *out, uint64_t *id);
 
-// The status bar kept up over the player too (Settings > Appearance > Always
-// show the status bar). Not saved here: the settings page writes the config.
-void player_set_statusbar_always(bool on);
-bool player_statusbar_always(void);
 
 
 #endif

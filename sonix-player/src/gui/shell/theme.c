@@ -10,6 +10,7 @@ lv_style_t theme_style_screen;
 lv_style_t theme_style_panel;
 lv_style_t theme_style_card;
 lv_style_t theme_style_card_pressed;
+lv_style_t theme_style_menu_item;
 lv_style_t theme_style_text;
 lv_style_t theme_style_text_dim;
 lv_style_t theme_style_icon;
@@ -18,14 +19,14 @@ lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
 
-// GNOME Adwaita (libadwaita) colours, dark variant: window #242424, cards
-// #303030 (white at 8%% over the window), accent blue #3584e4. Secondary text
-// is white at 55%%, flattened against the card colour.
+// Black, the window and the status bar alike, with GNOME Adwaita's dark
+// cards (#303030) and accent blue #3584e4 on it. Secondary text is white at
+// 55%%, flattened against the card colour.
 static theme_palette_t palette_dark = {
-	.screen_bg = LV_COLOR_MAKE(36, 36, 36),
+	.screen_bg = LV_COLOR_MAKE(0, 0, 0),
 	.surface = LV_COLOR_MAKE(48, 48, 48),
 	.surface_pressed = LV_COLOR_MAKE(64, 64, 64),
-	.panel = LV_COLOR_MAKE(30, 30, 30),
+	.panel = LV_COLOR_MAKE(0, 0, 0),
 	.cover_bg = LV_COLOR_MAKE(30, 30, 30),
 	.text_primary = LV_COLOR_MAKE(255, 255, 255),
 	.text_secondary = LV_COLOR_MAKE(160, 160, 160),
@@ -176,6 +177,9 @@ static void apply_palette(void) {
 
 	lv_style_set_bg_color(&theme_style_card_pressed, active->surface_pressed);
 
+	lv_style_set_text_color(&theme_style_menu_item, active->text_primary);
+	lv_style_set_border_color(&theme_style_menu_item, active->text_primary);
+
 	lv_style_set_text_color(&theme_style_text, active->text_primary);
 	lv_style_set_text_color(&theme_style_text_dim, active->text_secondary);
 
@@ -188,6 +192,80 @@ static void apply_palette(void) {
 	lv_style_set_bg_color(&theme_style_slider_track, active->text_secondary);
 }
 
+// ---------------------------------------------------------------------------
+// The line between menu entries
+// ---------------------------------------------------------------------------
+
+// User flags (lv_obj_set_user_flag): an entry made by theme_menu_item(), a
+// container already watched, and one with a fix-up already queued.
+#define MENU_ITEM_FLAG 2
+#define MENU_LIST_FLAG 3
+#define MENU_LIST_PENDING 1
+
+// How far below an entry the next one may start and still be the same group:
+// past the row gap (8) but well short of a heading.
+#define MENU_LINE_REACH 20
+
+static bool entry_shown(lv_obj_t *obj) {
+	return lv_obj_get_user_flag(obj, MENU_ITEM_FLAG) && !lv_obj_is_hidden(obj);
+}
+
+static void menu_lines_fix_cb(void *user) {
+	lv_obj_t *list = user;
+	if (!lv_obj_is_valid(list)) {
+		return;
+	}
+	lv_obj_set_user_flag(list, MENU_LIST_PENDING, false);
+	uint32_t n = lv_obj_get_child_count(list);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *row = lv_obj_get_child(list, (int32_t)i);
+		if (!entry_shown(row)) {
+			continue;
+		}
+		lv_area_t area;
+		lv_obj_get_coords(row, &area);
+		int32_t bottom = area.y2;
+		bool followed = false;
+		for (uint32_t j = 0; j < n && !followed; j++) {
+			lv_obj_t *next = lv_obj_get_child(list, (int32_t)j);
+			if (next == row || !entry_shown(next)) {
+				continue;
+			}
+			lv_area_t next_area;
+			lv_obj_get_coords(next, &next_area);
+			int32_t top = next_area.y1;
+			followed = top > bottom - 2 && top <= bottom + MENU_LINE_REACH;
+		}
+		bool has_local = lv_obj_get_style_border_width(row, LV_PART_MAIN) == 0;
+		if (!followed && !has_local) {
+			lv_obj_set_style_border_width(row, 0, 0);
+		} else if (followed && has_local) {
+			lv_obj_remove_local_style_prop(row, LV_STYLE_BORDER_WIDTH, 0);
+		}
+	}
+}
+
+// Once per frame at most, however many rows moved.
+static void menu_list_changed_cb(lv_event_t *e) {
+	lv_obj_t *list = lv_event_get_current_target(e);
+	if (lv_obj_get_user_flag(list, MENU_LIST_PENDING)) {
+		return;
+	}
+	lv_obj_set_user_flag(list, MENU_LIST_PENDING, true);
+	lv_async_call(menu_lines_fix_cb, list);
+}
+
+void theme_menu_item(lv_obj_t *obj) {
+	lv_obj_add_style(obj, &theme_style_menu_item, 0);
+	lv_obj_set_user_flag(obj, MENU_ITEM_FLAG, true);
+	lv_obj_t *list = lv_obj_get_parent(obj);
+	if (list && !lv_obj_get_user_flag(list, MENU_LIST_FLAG)) {
+		lv_obj_set_user_flag(list, MENU_LIST_FLAG, true);
+		lv_obj_add_event_cb(list, menu_list_changed_cb, LV_EVENT_LAYOUT_CHANGED, NULL);
+		lv_obj_add_event_cb(list, menu_list_changed_cb, LV_EVENT_CHILD_CHANGED, NULL);
+	}
+}
+
 void theme_init(void) {
 	lv_style_init(&theme_style_screen);
 	lv_style_set_bg_opa(&theme_style_screen, LV_OPA_COVER);
@@ -197,6 +275,17 @@ void theme_init(void) {
 
 	lv_style_init(&theme_style_card);
 	lv_style_set_bg_opa(&theme_style_card, LV_OPA_COVER);
+
+	lv_style_init(&theme_style_menu_item);
+	lv_style_set_bg_opa(&theme_style_menu_item, LV_OPA_TRANSP);
+	lv_style_set_shadow_width(&theme_style_menu_item, 0);
+	// A line under each entry, so the flat entries still read as separate
+	// options; square, so the line runs straight to both ends.
+	lv_style_set_radius(&theme_style_menu_item, 0);
+	lv_style_set_border_side(&theme_style_menu_item, LV_BORDER_SIDE_BOTTOM);
+	lv_style_set_border_width(&theme_style_menu_item, 1);
+	// Softer than the text: a light grey over black, not full white.
+	lv_style_set_border_opa(&theme_style_menu_item, LV_OPA_70);
 
 	lv_style_init(&theme_style_card_pressed);
 	lv_style_set_bg_opa(&theme_style_card_pressed, LV_OPA_COVER);
@@ -220,7 +309,7 @@ void theme_init(void) {
 	lv_style_set_bg_opa(&theme_style_accent_bg, LV_OPA_COVER);
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
-	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
+	lv_style_set_radius(&theme_style_slider_track, 0);
 
 	// Whatever was chosen last time. Dark is the default for a first boot.
 	dark_selected = config_get_bool("ui", "dark_theme", true);

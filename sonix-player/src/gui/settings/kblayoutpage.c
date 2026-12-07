@@ -28,7 +28,7 @@ lv_obj_t *kblayoutpage_screen;
 #define ROW_HEIGHT 72
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
-#define ROW_RADIUS 12
+#define ROW_RADIUS 0
 #define HEADING_H 40
 #define GRIP_SIZE 64
 
@@ -299,9 +299,7 @@ void kblayoutpage_init(gui_config_t *cfg) {
 		lv_obj_t *row = lv_obj_create(body);
 		lv_obj_set_size(row, width, ROW_HEIGHT);
 		lv_obj_set_x(row, 0);
-		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
+		theme_menu_item(row);
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 20, 0);
 		lv_obj_set_scrollable(row, false);

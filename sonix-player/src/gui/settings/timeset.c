@@ -159,7 +159,7 @@ static lv_obj_t *make_roller(lv_obj_t *parent, const char *options, int width) {
 	lv_obj_set_style_text_line_space(roller, 14, 0);
 
 	lv_obj_set_style_bg_opa(roller, LV_OPA_COVER, LV_PART_SELECTED);
-	lv_obj_set_style_radius(roller, 10, LV_PART_SELECTED);
+	lv_obj_set_style_radius(roller, 0, LV_PART_SELECTED);
 	lv_obj_set_style_text_font(roller, &font_ui_24_bold, LV_PART_SELECTED);
 
 	paint_roller(roller);
@@ -472,9 +472,7 @@ static void tz_open_cb(lv_event_t *e) {
 static lv_obj_t *make_card(lv_obj_t *parent) {
 	lv_obj_t *card = lv_obj_create(parent);
 	lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_menu_item(card);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 14, 0);
 	lv_obj_set_style_pad_gap(card, 10, 0);
@@ -925,10 +923,8 @@ static void build_timezone_panel(gui_config_t *cfg) {
 	for (int i = 0; i < TIMEZONE_COUNT; i++) {
 		lv_obj_t *row = lv_btn_create(tz_list);
 		lv_obj_set_size(row, lv_pct(100), 74);
-		lv_obj_add_style(row, &theme_style_card, 0);
+		theme_menu_item(row);
 		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 20, 0);
 		lv_obj_set_style_pad_ver(row, 0, 0);
@@ -1121,10 +1117,8 @@ void timeset_init(gui_config_t *cfg) {
 	// tapping it opens the list.
 	tz_card = lv_obj_create(content);
 	lv_obj_set_size(tz_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(tz_card, &theme_style_card, 0);
+	theme_menu_item(tz_card);
 	lv_obj_add_style(tz_card, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(tz_card, 12, 0);
-	lv_obj_set_style_border_width(tz_card, 0, 0);
 	lv_obj_set_style_shadow_width(tz_card, 0, 0);
 	lv_obj_set_style_pad_hor(tz_card, 20, 0);
 	lv_obj_set_style_pad_ver(tz_card, 16, 0);
@@ -1152,9 +1146,7 @@ void timeset_init(gui_config_t *cfg) {
 	// identical ones.
 	dst_card = lv_obj_create(content);
 	lv_obj_set_size(dst_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(dst_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(dst_card, 12, 0);
-	lv_obj_set_style_border_width(dst_card, 0, 0);
+	theme_menu_item(dst_card);
 	lv_obj_set_style_shadow_width(dst_card, 0, 0);
 	lv_obj_set_style_pad_hor(dst_card, 20, 0);
 	lv_obj_set_style_pad_ver(dst_card, 14, 0);
@@ -1168,7 +1160,7 @@ void timeset_init(gui_config_t *cfg) {
 		lv_obj_set_size(pill, LV_SIZE_CONTENT, 52);
 		lv_obj_set_flex_grow(pill, 1);
 		lv_obj_set_style_pad_hor(pill, 14, 0);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(pill, 0, 0);
 		lv_obj_set_style_shadow_width(pill, 0, 0);
 		lv_obj_set_style_border_width(pill, 0, 0);
 		lv_obj_add_event_cb(pill, dst_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -1185,9 +1177,7 @@ void timeset_init(gui_config_t *cfg) {
 	// is decided while looking at the time being entered, not on another page.
 	lv_obj_t *h24_card = lv_obj_create(content);
 	lv_obj_set_size(h24_card, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_add_style(h24_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(h24_card, 12, 0);
-	lv_obj_set_style_border_width(h24_card, 0, 0);
+	theme_menu_item(h24_card);
 	lv_obj_set_style_shadow_width(h24_card, 0, 0);
 	lv_obj_set_style_pad_hor(h24_card, 20, 0);
 	lv_obj_set_style_pad_ver(h24_card, 16, 0);
@@ -1211,7 +1201,7 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_add_style(confirm, &theme_style_card, 0);
 	lv_obj_add_style(confirm, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(confirm, theme()->accent, 0);
-	lv_obj_set_style_radius(confirm, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(confirm, 0, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(confirm, 0, 0);
 	lv_obj_add_event_cb(confirm, confirm_cb, LV_EVENT_CLICKED, NULL);
 

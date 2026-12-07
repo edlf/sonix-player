@@ -66,6 +66,7 @@ static void update_repeat_button(void);
 // the shape of the track -- and a blue play button in the middle of it was the
 // one thing that still belonged to some other page.
 static lv_color_t chrome_accent(void);
+static void play_disc_paint(void);
 static lv_obj_t *progress_slider;
 static lv_obj_t *elapsed_label; // start of the track, under the left end of the bar
 static lv_obj_t *remaining_label; // end of the track, under the right end
@@ -150,9 +151,10 @@ static void smooth_timer_sync(void) {
 static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 
 // Height the controls block needs for its two lines of text, the bar, the
-// clocks and the buttons. Only used as a floor on screens too short to fit a
-// full-width square cover on top of it.
-#define PLAYER_MENU_MIN_HEIGHT 210
+// clocks and the buttons. A floor on screens too short to fit the status bar
+// and a full-width square cover above it (the R3 Pro II's 720): the cover
+// gives up the difference, not the controls.
+#define PLAYER_MENU_MIN_HEIGHT 240
 
 // The controls block as the R3 Pro II has it, 720 - 480. A taller panel (the
 // R1's 800) spreads what it has over the rows rather than leaving it empty
@@ -205,13 +207,11 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 // each would be a second place for that behaviour to be wrong.
 // ---------------------------------------------------------------------------
 
-// The progress bar: a thin track, and a knob that is a white ring around a
-// smaller circle of the accent colour. The ring is a wide white border over an
-// accent-coloured body rather than a second object, so it costs nothing and
-// follows the knob on its own.
-#define PROGRESS_TRACK_HEIGHT 10 // as thick as every other slider
-#define PROGRESS_KNOB_GROW 9	 // how far the knob grows past the track
-#define PROGRESS_KNOB_RING 5
+// The progress bar: flat and square, the played part in the accent colour and
+// no knob. Thin to look at, with a touch area well past the line so it is
+// still easy to catch and drag.
+#define PROGRESS_TRACK_HEIGHT 6
+#define PROGRESS_TOUCH_EXTRA 16
 
 // How the shape of the track is drawn, and how much room it gets. The bars are
 // wide and well apart with rounded ends rather than a comb of hairlines: at
@@ -331,13 +331,9 @@ static sleeptimer_kind_t sleeptimer_kind_playing(void) {
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 
-	// The glyph is the accent colour, always: play and pause are the same
-	// control in two states. Only the disc under it changes (see
-	// set_over_cover): white over artwork and in the dark theme, dark in the
-	// light theme when there is no cover to stand out against.
+	// Play and pause are the same control in two states, on the same disc.
 	lv_image_set_src(play_btn_icon, playing ? &icon_pause : &icon_play);
-	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
-	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+	play_disc_paint();
 
 	// Keep polling either way, just less often when nothing is playing. The
 	// timer must never be paused here: a track change is briefly reported as
@@ -510,6 +506,11 @@ static void cover_show(bool have_cover) {
 
 static void set_over_cover(bool on) {
 	chrome_over_cover = on;
+	// The chevron parks over the artwork whenever there is some; the words and
+	// controls are light only in Studio, where they sit on the blurred
+	// picture. Elsewhere they are on the page's colour and follow the theme.
+	bool chevron_over = on;
+	on = on && layout_studio_now;
 
 	lv_obj_t *const text_objs[] = {song_title_label, elapsed_label, remaining_label};
 	lv_obj_t *const dim_objs[] = {song_artist_label, format_label, queue_position_label};
@@ -548,22 +549,10 @@ static void set_over_cover(bool on) {
 		}
 	}
 
-	// The disc: white over artwork and in the dark theme, where white reads
-	// as the brightest thing on screen. The one case it has to go dark is the
-	// light theme with no cover -- a white disc on a near-white panel is
-	// invisible.
-	if (play_btn) {
-		bool white_disc = on || theme()->dark;
-		lv_obj_set_style_bg_color(play_btn, white_disc ? lv_color_white() : theme()->surface_pressed, 0);
-		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
-	}
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
+	play_disc_paint();
 
 	// The floating chevron parks over the artwork's top-left corner.
-	back_btn_over_cover(on);
+	back_btn_over_cover(chevron_over);
 }
 
 // Told before the loaded track's artwork is freed. The screensaver borrows
@@ -662,6 +651,19 @@ static lv_color_t chrome_accent(void) {
 	return theme()->accent;
 }
 
+// The play/pause disc: filled with the accent of the moment, the glyph cut
+// out of it in the page's own background colour.
+static void play_disc_paint(void) {
+	if (play_btn) {
+		lv_obj_set_style_bg_color(play_btn, chrome_accent(), 0);
+		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
+	}
+	if (play_btn_icon) {
+		lv_obj_set_style_image_recolor(play_btn_icon, theme()->screen_bg, 0);
+		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+	}
+}
+
 // The type on that surface. Worked out rather than fixed so that a change to
 // ALT_SURFACE_LUMA cannot quietly leave the title unreadable.
 static lv_color_t alt_ink(void) {
@@ -674,17 +676,14 @@ static void lyrics_repaint_lit(void);
 // The two glyphs that wear the accent, repainted whenever the accent of the
 // moment can have moved: the play/pause disc and the repeat/shuffle mode.
 static void paint_transport_tint(void) {
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
+	play_disc_paint();
 	if (repeat_btn_icon) {
 		update_repeat_button();
 	}
 	// The progress bar, which Waveform hides under the shape of the track.
 	if (progress_slider) {
 		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
+		lv_obj_set_style_bg_color(progress_slider, theme()->text_secondary, LV_PART_MAIN);
 	}
 	lyrics_repaint_lit(); // the sung line wears it too
 }
@@ -803,7 +802,6 @@ static void slider_over_waveform(bool over) {
 	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_BG_OPA, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(progress_slider, LV_OPA_30, LV_PART_MAIN);
 	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_BG_OPA, LV_PART_INDICATOR);
-	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_OPA, LV_PART_KNOB);
 }
 
 // ---------------------------------------------------------------------------
@@ -2895,13 +2893,13 @@ static void apply_cover_result(void) {
 
 		cover_show(true);
 
+		// The blurred copy is kept for Studio and the words, which draw it
+		// behind the whole screen; the controls sit on the page's own colour.
 		if (new_backdrop.pixels) {
 			current_backdrop = new_backdrop;
 			current_backdrop.dsc.data = current_backdrop.pixels;
-			lv_obj_set_style_bg_image_src(player_menu, &current_backdrop.dsc, 0);
 		}
 
-		// The dark backdrop is up: light chrome, in both themes.
 		set_over_cover(true);
 
 		// And the sleeve's own colour, which is what the alternative layout is
@@ -3650,25 +3648,17 @@ bool player_sheet_is_open(void) { return sheet_open; }
 
 bool player_sheet_drag_active(void) { return drag_committed; }
 
-// The status bar over the open player, when it stays up there: blurring the
-// cover under it, on nothing in Studio -- the blurred picture behind
-// everything is already there -- and in the page's own colours while there is
-// no picture at all, where white would be lost on a light theme.
+// The status bar over the open player: in the page's own colours, above the
+// artwork rather than over it.
 static void bar_over_player_update(void) {
 	if (!sheet_open || !bar_always) {
 		return;
 	}
 	topbar_set_hidden(false);
-	if (!current_cover.pixels) {
-		topbar_set_over_artwork(false, false);
-		return;
-	}
-	topbar_set_over_artwork(true, !layout_studio_now);
+	topbar_set_over_artwork(false, false);
 }
 
-bool player_statusbar_always(void) { return bar_always; }
-
-void player_set_statusbar_always(bool on) {
+static void player_set_statusbar_always(bool on) {
 	if (on == bar_always) {
 		return;
 	}
@@ -3967,15 +3957,16 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_hidden(player_screen, true);
 
 
-	// Geometry first, because everything else hangs off it: the artwork is a
-	// square as wide as the screen, sitting flush at the top (this page hides
-	// the status bar), and the controls get whatever height is left. On a panel
+	// Geometry first, because everything else hangs off it: the status bar
+	// stays up across the top, the artwork is a square as wide as the screen
+	// right under it, and the controls get whatever height is left. On a panel
 	// too short for that, the artwork gives up height rather than the controls.
+	int cover_top = (int)cfg->top_bar_height;
 	int cover_size = (int)cfg->screen_width;
-	int menu_height = (int)cfg->screen_height - cover_size;
+	int menu_height = (int)cfg->screen_height - cover_top - cover_size;
 	if (menu_height < PLAYER_MENU_MIN_HEIGHT) {
 		menu_height = PLAYER_MENU_MIN_HEIGHT;
-		cover_size = (int)cfg->screen_height - menu_height;
+		cover_size = (int)cfg->screen_height - cover_top - menu_height;
 		if (cover_size < 64)
 			cover_size = 64;
 	}
@@ -4115,23 +4106,17 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_height(progress_slider, PROGRESS_TRACK_HEIGHT);
 	lv_slider_set_range(progress_slider, 0, 1000);
 
-	lv_obj_set_style_radius(progress_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(progress_slider, lv_color_make(255, 255, 255), LV_PART_MAIN);
+	lv_obj_set_style_radius(progress_slider, 0, LV_PART_MAIN);
+	lv_obj_set_style_bg_color(progress_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(progress_slider, LV_OPA_30, LV_PART_MAIN);
 
-	lv_obj_set_style_radius(progress_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(progress_slider, 0, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, theme()->accent, LV_PART_INDICATOR);
 
-	lv_obj_set_style_radius(progress_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-	lv_obj_set_style_bg_color(progress_slider, theme()->accent, LV_PART_KNOB);
-	lv_obj_set_style_border_color(progress_slider, lv_color_white(), LV_PART_KNOB);
-	lv_obj_set_style_border_opa(progress_slider, LV_OPA_COVER, LV_PART_KNOB);
-	lv_obj_set_style_border_width(progress_slider, PROGRESS_KNOB_RING, LV_PART_KNOB);
-	lv_obj_set_style_pad_all(progress_slider, PROGRESS_KNOB_GROW, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(progress_slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_opa(progress_slider, LV_OPA_40, LV_PART_KNOB);
-	lv_obj_set_style_shadow_color(progress_slider, lv_color_black(), LV_PART_KNOB);
-	lv_obj_set_style_shadow_offset_y(progress_slider, 1, LV_PART_KNOB);
+	// No knob to draw; the slider still takes the drag along the whole line.
+	lv_obj_set_style_opa(progress_slider, LV_OPA_TRANSP, LV_PART_KNOB);
+	lv_obj_set_style_pad_all(progress_slider, 0, LV_PART_KNOB);
+	lv_obj_set_ext_click_area(progress_slider, PROGRESS_TOUCH_EXTRA);
 
 	lv_obj_add_event_cb(progress_slider, progress_slider_event_cb, LV_EVENT_ALL, NULL);
 
@@ -4287,8 +4272,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(next_btn, next_btn_event_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
 
-	// Album art: a square as wide as the screen, flush against the top edge
-	// (this page hides the status bar, see switch_screen). The picture is
+	// Album art: a square as wide as the screen, under the status bar. The picture is
 	// centre-cropped to fill it rather than letterboxed. Sizes were worked out
 	// at the top of this function, before the controls were laid out.
 	cover_panel = lv_obj_create(player_screen);
@@ -4299,7 +4283,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_adv_hittest(cover_panel, true);
 	lv_obj_add_event_cb(cover_panel, cover_panel_hit_test_cb, LV_EVENT_HIT_TEST, NULL);
 	lv_obj_set_size(cover_panel, cover_size, cover_size);
-	lv_obj_align(cover_panel, LV_ALIGN_TOP_MID, 0, 0);
+	lv_obj_align(cover_panel, LV_ALIGN_TOP_MID, 0, cover_top);
 	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
 	lv_obj_set_style_border_width(cover_panel, 0, 0);
 	lv_obj_set_style_radius(cover_panel, 0, 0);
@@ -4340,7 +4324,7 @@ void player_init(gui_config_t *cfg) {
 	for (int i = 0; i < 2; i++) {
 		lv_obj_t *pill = lv_obj_create(alt_text_col);
 		lv_obj_remove_style_all(pill);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(pill, 0, 0);
 		lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
 		lv_obj_set_style_pad_hor(pill, ALT_PILL_PAD_H, 0);
 		lv_obj_set_style_pad_ver(pill, ALT_PILL_PAD_V, 0);
@@ -4362,7 +4346,7 @@ void player_init(gui_config_t *cfg) {
 	alt_fav_circle = lv_obj_create(cover_panel);
 	lv_obj_remove_style_all(alt_fav_circle);
 	lv_obj_set_size(alt_fav_circle, ALT_FAV_SIZE, ALT_FAV_SIZE);
-	lv_obj_set_style_radius(alt_fav_circle, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(alt_fav_circle, 0, 0);
 	lv_obj_set_style_bg_opa(alt_fav_circle, LV_OPA_COVER, 0);
 	lv_obj_align(alt_fav_circle, LV_ALIGN_BOTTOM_RIGHT, -ALT_PAD, -ALT_PAD);
 	lv_obj_set_scrollable(alt_fav_circle, false);
@@ -4399,7 +4383,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_move_background(studio_bg);
 
 	studio_box_w = cover_size;
-	studio_box_h = (int)cfg->screen_height - STUDIO_CONTROLS_H - 2 * (menu_gap - PLAYER_MENU_GAP);
+	studio_box_h = (int)cfg->screen_height - cover_top - STUDIO_CONTROLS_H - 2 * (menu_gap - PLAYER_MENU_GAP);
 	if (studio_box_h < cover_size) {
 		studio_box_h = cover_size;
 	}
@@ -4447,7 +4431,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_ignore_layout(studio_empty, true);
 	lv_obj_add_style(studio_empty, &theme_style_panel, 0);
 	lv_obj_set_style_border_width(studio_empty, 0, 0);
-	lv_obj_set_style_radius(studio_empty, 8, 0);
+	lv_obj_set_style_radius(studio_empty, 0, 0);
 	lv_obj_set_scrollable(studio_empty, false);
 	lv_obj_set_clickable(studio_empty, false);
 	lv_obj_set_hidden(studio_empty, true);
@@ -4490,9 +4474,9 @@ void player_init(gui_config_t *cfg) {
 	// look in both themes; only the no-cover panel follows the theme.
 	cover_set_backdrop_light(false);
 
-	// The status bar over the player, as it was left.
+	// The status bar stays up over the player, above the artwork.
 	bar_height = (int)cfg->top_bar_height;
-	player_set_statusbar_always(config_get_int("screen", "statusbar_always", 0) != 0);
+	player_set_statusbar_always(true);
 
 	// Whichever arrangement was left selected, now that every widget it moves
 	// exists.

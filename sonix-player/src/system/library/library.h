@@ -255,7 +255,8 @@ typedef enum {
 	LIBRARY_FILTER_ARTIST,
 	LIBRARY_FILTER_ALBUM_ARTIST,
 	LIBRARY_FILTER_GENRE,
-	// The tracks, albums or artists whose name contains the value, matched the
+	// The tracks, albums, artists or album artists whose name contains the
+	// value, matched the
 	// way library_search() matches. For the handles below only.
 	LIBRARY_FILTER_SEARCH,
 	// The albums of one year, the value being the year, and the tracks of

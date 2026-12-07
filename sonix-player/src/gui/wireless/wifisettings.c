@@ -378,10 +378,8 @@ static void add_row(lv_obj_t *parent, const wifi_network_t *net, bool with_menu)
 	lv_obj_t *row = lv_btn_create(parent);
 	lv_obj_set_width(row, lv_pct(100));
 	lv_obj_set_height(row, WIFI_ROW_H);
-	lv_obj_add_style(row, &theme_style_card, 0);
+	theme_menu_item(row);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 18, 0);
 	// The button default carries vertical padding of its own, which cuts the
@@ -765,7 +763,7 @@ static void build_password_page(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(password_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(password_field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 36);
 	lv_obj_add_style(password_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(password_field, 12, 0);
+	lv_obj_set_style_radius(password_field, 0, 0);
 	lv_obj_set_style_border_width(password_field, 0, 0);
 	lv_obj_set_style_shadow_width(password_field, 0, 0);
 	lv_obj_set_style_pad_all(password_field, 14, 0);

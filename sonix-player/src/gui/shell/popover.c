@@ -10,7 +10,7 @@
 #define POPOVER_MAX_ITEMS 7
 #define POPOVER_WIDTH 284
 #define POPOVER_ROW_HEIGHT 62
-#define POPOVER_RADIUS 16
+#define POPOVER_RADIUS 0
 #define POPOVER_MARGIN 10 // gap between the anchor and the card, and to screen edges
 
 static lv_obj_t *veil; // full-screen, catches the tap that dismisses
@@ -106,7 +106,7 @@ void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {
 							  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 		lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
 		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 10, 0);
+		lv_obj_set_style_radius(row, 0, 0);
 		lv_obj_set_style_border_width(row, 0, 0);
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 14, 0);

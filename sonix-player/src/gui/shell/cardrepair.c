@@ -63,7 +63,7 @@ static void add_button(lv_obj_t *parent, const char *key, bool accent, bool repa
 	lv_obj_t *btn = lv_button_create(parent);
 	lv_obj_set_height(btn, BUTTON_H);
 	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, 12, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, accent ? ACCENT : NEUTRAL, 0);

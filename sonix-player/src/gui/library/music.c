@@ -7,6 +7,7 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
+#include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/gridpage.h"
@@ -250,7 +251,7 @@ void music_rebuild_tiles(void) {
 	for (int i = 0; i < in_use_n; i++) {
 		lv_obj_t *row = tile_rows[in_use[i]];
 		if (row) {
-			lv_obj_move_to_index(row, i);
+			lv_obj_move_to_index(row, i + 1); // after the search bar
 			lv_obj_set_hidden(row, false);
 		}
 	}
@@ -277,7 +278,46 @@ static void row_cb(lv_event_t *e) {
 
 static void search_cb(lv_event_t *e) {
 	(void)e;
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
+		return;
+	}
 	search_open();
+}
+
+// The search bar over the rows: the search page's field as it looks before
+// anything is typed. A tap opens that page, keyboard up, for tracks, albums,
+// artists and album artists. It scrolls with the rows, first among them.
+#define SEARCH_BAR_H 62
+
+static lv_obj_t *search_bar_create(lv_obj_t *parent) {
+	lv_obj_t *bar = lv_btn_create(parent);
+	lv_obj_set_size(bar, lv_pct(100), SEARCH_BAR_H);
+	lv_obj_add_style(bar, &theme_style_card, 0);
+	lv_obj_add_style(bar, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_radius(bar, 0, 0);
+	lv_obj_set_style_border_width(bar, 0, 0);
+	lv_obj_set_style_shadow_width(bar, 0, 0);
+	lv_obj_set_style_pad_hor(bar, 16, 0);
+	lv_obj_set_style_pad_ver(bar, 0, 0);
+	lv_obj_set_style_pad_column(bar, 12, 0);
+	lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_event_bubble(bar, true);
+	lv_obj_add_event_cb(bar, search_cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *icon = lv_image_create(bar);
+	lv_image_set_src(icon, &icon_search);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	lv_obj_set_style_image_opa(icon, LV_OPA_70, 0);
+
+	lv_obj_t *hint = lv_label_create(bar);
+	lv_label_set_text(hint, tr("search"));
+	lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
+	lv_obj_set_flex_grow(hint, 1);
+	lv_obj_add_style(hint, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(hint, &font_ui_24, 0);
+	return bar;
 }
 
 // With no tracks indexed the tiles would all open empty lists: the page says
@@ -372,14 +412,36 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 	return button;
 }
 
+// The glyph sits in the row's left padding, widened to hold it, so the
+// name's fitting (from the content width) leaves it its room.
+#define ROW_ICON_SIZE 40
+#define ROW_ICON_GAP 20
+
+static void add_row_icon(lv_obj_t *row, const lv_image_dsc_t *src) {
+	if (!src) {
+		return;
+	}
+	int32_t pad = lv_obj_get_style_pad_left(row, LV_PART_MAIN);
+	lv_obj_set_style_pad_left(row, pad + ROW_ICON_SIZE + ROW_ICON_GAP, 0);
+	lv_obj_t *icon = lv_image_create(row);
+	lv_image_set_src(icon, src);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+	lv_obj_set_ignore_layout(icon, true);
+	lv_obj_set_clickable(icon, false);
+	lv_obj_align(icon, LV_ALIGN_LEFT_MID, -(ROW_ICON_SIZE + ROW_ICON_GAP), 0);
+}
+
 void music_init(gui_config_t *cfg) {
 	// A list like the settings pages, one row per entry, put in the saved
 	// order.
 	tile_list = settingsrow_page(music_screen, cfg, "music");
 	// No give past the ends: the pull from the bottom edge is the carousel's.
 	gridpage_set_scrolling(tile_list);
+	search_bar_create(tile_list);
 	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
 		tile_rows[i] = settingsrow_add(tile_list, TILES[i].entry.label, NULL, row_cb, (void *)(intptr_t)i);
+		add_row_icon(tile_rows[i], TILES[i].entry.icon);
 	}
 	music_rebuild_tiles();
 
@@ -387,14 +449,13 @@ void music_init(gui_config_t *cfg) {
 	// the list because that is where a row's press stops bubbling.
 	coverflow_attach_edge(tile_list, cfg);
 
-	// Two buttons in the corner, so the heading has to be told to clear them.
-	settingsrow_title_corner_slots(settingsrow_page_title(music_screen), cfg, 2);
+	// The settings button in the corner, so the heading has to be told to
+	// clear it. Search is the bar over the rows.
+	settingsrow_title_corner_slots(settingsrow_page_title(music_screen), cfg, 1);
 
 	lv_obj_t *settings_btn = corner_button(cfg, 0, &icon_music_settings);
 	lv_obj_add_event_cb(settings_btn, switch_screen_cb, LV_EVENT_CLICKED, musicsettings_screen);
 
-	lv_obj_t *search_btn = corner_button(cfg, 1, &icon_search);
-	lv_obj_add_event_cb(search_btn, search_cb, LV_EVENT_CLICKED, NULL);
 
 	empty_panel = gridpage_empty_panel(music_screen, cfg, &icon_music_note, "music_no_database", scan_cb);
 

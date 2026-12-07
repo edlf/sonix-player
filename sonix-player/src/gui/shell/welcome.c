@@ -220,7 +220,7 @@ void welcome_init(gui_config_t *cfg) {
 
 	start_btn = lv_btn_create(panel);
 	lv_obj_set_size(start_btn, 228, 64);
-	lv_obj_set_style_radius(start_btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(start_btn, 0, 0);
 	lv_obj_set_style_bg_color(start_btn, theme()->accent, 0);
 	lv_obj_set_style_shadow_width(start_btn, 0, 0);
 	lv_obj_set_style_border_width(start_btn, 0, 0);

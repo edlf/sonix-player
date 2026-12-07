@@ -2576,7 +2576,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	const char *col = filter_column(filter);
 
 	// A search: the names that contain the query, in list order, with the
-	// pattern bound as ?1. Tracks, albums and artists only.
+	// pattern bound as ?1. Tracks, albums, artists and album artists only.
 	if (filter == LIBRARY_FILTER_SEARCH) {
 		static const struct {
 			library_list_t kind;
@@ -2586,6 +2586,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 			{LIBRARY_LIST_TRACKS, "MEDIA_TABLE", "name"},
 			{LIBRARY_LIST_ALBUMS, "ALBUM_GROUP_TABLE", "album"},
 			{LIBRARY_LIST_ARTISTS, "ARTIST_TABLE", "artist"},
+			{LIBRARY_LIST_ALBUM_ARTISTS, "ALBUM_ARTIST_TABLE", "album_artist"},
 		};
 		sql[0] = '\0';
 		for (size_t i = 0; i < sizeof(SEARCHED) / sizeof(SEARCHED[0]); i++) {

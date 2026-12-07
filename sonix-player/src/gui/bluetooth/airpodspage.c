@@ -394,7 +394,7 @@ static void build_tabbar(lv_obj_t *container) {
 	lv_obj_set_width(tabbar, lv_pct(100));
 	lv_obj_set_height(tabbar, LV_SIZE_CONTENT);
 	lv_obj_add_style(tabbar, &theme_style_card, 0);
-	lv_obj_set_style_radius(tabbar, 12, 0);
+	lv_obj_set_style_radius(tabbar, 0, 0);
 	lv_obj_set_style_border_width(tabbar, 0, 0);
 	lv_obj_set_style_shadow_width(tabbar, 0, 0);
 	lv_obj_set_style_pad_all(tabbar, 10, 0);
@@ -406,7 +406,7 @@ static void build_tabbar(lv_obj_t *container) {
 	for (int i = 0; i < TAB_COUNT; i++) {
 		tabs[i] = lv_btn_create(tabbar);
 		lv_obj_set_size(tabs[i], TAB_WIDTH, TAB_HEIGHT);
-		lv_obj_set_style_radius(tabs[i], LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_radius(tabs[i], 0, 0);
 		lv_obj_set_style_shadow_width(tabs[i], 0, 0);
 		lv_obj_set_style_border_width(tabs[i], 0, 0);
 		lv_obj_add_event_cb(tabs[i], tab_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)TAB_MODES[i]);
@@ -452,7 +452,7 @@ void airpodspage_init(gui_config_t *cfg) {
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
+	lv_obj_set_style_radius(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_ver(card, 22, 0);

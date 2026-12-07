@@ -272,7 +272,7 @@ static lv_obj_t *pick_button(lv_obj_t *parent, const char *text, bool accent, lv
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_height(btn, 56);
 	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, accent ? theme()->accent : theme()->surface_pressed, 0);
@@ -305,7 +305,7 @@ static void pick_build(void) {
 	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
 	lv_obj_set_style_max_height(card, cfg->screen_height - cfg->top_bar_height - 2 * cfg->padding, 0);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
+	lv_obj_set_style_radius(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
@@ -360,7 +360,7 @@ static void pick_append(int n) {
 		lv_obj_t *row = lv_btn_create(pick_list);
 		lv_obj_set_size(row, lv_pct(100), 60);
 		lv_obj_set_style_bg_color(row, theme()->surface_pressed, 0);
-		lv_obj_set_style_radius(row, 10, 0);
+		lv_obj_set_style_radius(row, 0, 0);
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_border_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 16, 0);
@@ -429,7 +429,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t colo
 	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(button, colour, 0);
 	lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	lv_obj_set_style_radius(button, 0, 0); // Adwaita pill button
 	lv_obj_set_style_shadow_width(button, 0, 0);
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 

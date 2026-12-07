@@ -96,6 +96,8 @@ bool medialist_step_back_to_player(void);
 // Opens one artist the way their disc button was last left: the records, or
 // the tracks strung out. What the search opens an artist with.
 void medialist_open_artist(const char *name);
+// The same for an album artist.
+void medialist_open_album_artist(const char *name);
 
 // Re-reads what is playing and moves the accent mark to whichever rows now
 // carry it. Called from the player whenever the track changes; cheap enough

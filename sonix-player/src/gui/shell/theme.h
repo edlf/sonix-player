@@ -26,6 +26,18 @@ extern lv_style_t theme_style_screen;
 extern lv_style_t theme_style_panel;
 extern lv_style_t theme_style_card;
 extern lv_style_t theme_style_card_pressed;
+// A menu entry -- a row, a tile, an option card -- drawn flat, with no
+// surface of its own and a line under it (light grey in the dark theme): the page
+// shows through, and only a press (with theme_style_card_pressed) lights it
+// up.
+extern lv_style_t theme_style_menu_item;
+
+// Makes `obj` a menu entry: theme_style_menu_item, and its line kept only
+// between entries. The last entry of a group -- the one before a heading, a
+// note, or the end of the list -- has none. Decided from where the entries
+// are, whenever the list lays out or a row moves, so it also holds for lists
+// that place a pool of rows by hand.
+void theme_menu_item(lv_obj_t *obj);
 extern lv_style_t theme_style_text;
 extern lv_style_t theme_style_text_dim;
 extern lv_style_t theme_style_icon;

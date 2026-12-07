@@ -32,6 +32,12 @@ import io
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICON_DIR = os.path.join(REPO_ROOT, "assets", "icons")
+# Material Symbols Sharp versions of the glyphs (Apache 2.0, from Google's
+# fonts.gstatic.com release), saved under the same file name as the Lucide
+# drawing they replace. A glyph with one here is drawn from it; the rest (the
+# AirPods artwork, the quality badges, the battery and the custom audio
+# glyphs Material has no match for) keep the drawing in assets/icons/.
+SHARP_DIR = os.path.join(ICON_DIR, "sharp")
 OUT_C = os.path.join(REPO_ROOT, "src", "gui", "shell", "icons.c")
 OUT_H = os.path.join(REPO_ROOT, "src", "gui", "shell", "icons.h")
 
@@ -43,6 +49,11 @@ OUT_H = os.path.join(REPO_ROOT, "src", "gui", "shell", "icons.h")
 # The recurring sizes: 26-30 px for a status bar or a row, 34 px for a corner
 # button, 46 px inside the control centre's 88 px circles, 56 px for a dialog
 # glyph, 96-160 px for a placeholder standing in for missing artwork.
+# The main menu's tiles and those of the section pages: drawn at exactly this
+# size, as LVGL does not scale them.
+MAIN_MENU_ICON_SIZE = 96
+SECTION_ICON_SIZE = 80
+
 ICONS = [
     ("chevron-left.svg", "chevron_left", 36),
     ("chevron-right.svg", "chevron_right", 36),
@@ -108,6 +119,26 @@ ICONS = [
     ("artist-album.svg", "artist_album", 32),
     ("genre.svg", "genre", 32),
     ("album.svg", "album", 32),
+    # The Music page's sections: its rows and the rearrange page.
+    ("music-2.svg", "menu_all", 40),
+    ("album.svg", "menu_album", 40),
+    ("artist.svg", "menu_artist", 40),
+    ("artist-album.svg", "menu_album_artist", 40),
+    ("genre.svg", "menu_genre", 40),
+    ("calendar.svg", "menu_year", 40),
+    ("star.svg", "menu_favourites", 40),
+    ("list-music.svg", "menu_playlist", 40),
+    ("folder.svg", "menu_explorer", 40),
+    # The main menu's tiles, and those of the Wireless page: line glyphs like
+    # the rest, tinted by the theme.
+    ("music-note.svg", "menu_music", MAIN_MENU_ICON_SIZE),
+    ("wifi.svg", "menu_wireless", MAIN_MENU_ICON_SIZE),
+    ("music-settings.svg", "menu_settings", MAIN_MENU_ICON_SIZE),
+    ("equalizer.svg", "menu_audio_settings", MAIN_MENU_ICON_SIZE),
+    ("wifi.svg", "menu_wifi_settings", SECTION_ICON_SIZE),
+    ("bluetooth.svg", "menu_bluetooth", SECTION_ICON_SIZE),
+    ("headphones.svg", "menu_dac", MAIN_MENU_ICON_SIZE),
+    ("folder.svg", "menu_file_explorer", MAIN_MENU_ICON_SIZE),
     # Corner buttons on the index pages: the sort direction, and the menu of
     # ways to start an artist.
     ("list-a-z.svg", "sort_az", 34),
@@ -289,13 +320,6 @@ ICONS = [
     ("heart.svg", "heart", 160),
 ]
 
-# Main menu and section tiles, which keep their own colours and are therefore
-# listed separately from the recolourable glyphs above. Stored at exactly the
-# size they are drawn at: LVGL does not scale them, so a larger bitmap would be
-# weight in the binary and nothing else.
-MAIN_MENU_ICON_SIZE = 128
-SECTION_ICON_SIZE = 112
-
 COLOR_ICONS = [
     # The quality badges under a track's title. Here rather than above because
     # the four are one shape in four colours -- teal, olive, amber, magenta --
@@ -309,29 +333,6 @@ COLOR_ICONS = [
     ("dac-icon-page.png", "dac_page", 200),
     ("bluetooth-receiver-icon-page.png", "bluetooth_receiver_page", 200),
 
-    ("music.png", "menu_music", MAIN_MENU_ICON_SIZE),
-    # The Musica section's own grid.
-    ("all.png", "menu_all", SECTION_ICON_SIZE),
-    ("album.png", "menu_album", SECTION_ICON_SIZE),
-    ("artist.png", "menu_artist", SECTION_ICON_SIZE),
-    ("album_artist.png", "menu_album_artist", SECTION_ICON_SIZE),
-    ("genre.png", "menu_genre", SECTION_ICON_SIZE),
-    ("year.png", "menu_year", SECTION_ICON_SIZE),
-    ("favourites.png", "menu_favourites", SECTION_ICON_SIZE),
-    ("explorer.png", "menu_explorer", SECTION_ICON_SIZE),
-    ("playlist.png", "menu_playlist", SECTION_ICON_SIZE),
-    ("wireless.png", "menu_wireless", MAIN_MENU_ICON_SIZE),
-    # The Wireless section's own grid.
-    ("wifi-settings.png", "menu_wifi_settings", SECTION_ICON_SIZE),
-    ("bluetooth.png", "menu_bluetooth", SECTION_ICON_SIZE),
-    ("settings.png", "menu_settings", MAIN_MENU_ICON_SIZE),
-    # Audio settings on the main menu: the settings card in violet, opening
-    # the same page as the Music section's settings button.
-    ("audio-settings.png", "menu_audio_settings", MAIN_MENU_ICON_SIZE),
-    ("more.png", "menu_more", MAIN_MENU_ICON_SIZE),
-    # What lives inside "More", at section size.
-    ("dac.png", "menu_dac", SECTION_ICON_SIZE),
-    ("file-explorer.png", "menu_file_explorer", SECTION_ICON_SIZE),
 ]
 
 
@@ -388,6 +389,9 @@ def main():
 
     for filename, name, size, keep_colour in entries:
         path = os.path.join(ICON_DIR, filename)
+        sharp = os.path.join(SHARP_DIR, filename)
+        if not keep_colour and os.path.exists(sharp):
+            path = sharp
         if not os.path.exists(path):
             sys.exit("missing icon: %s" % path)
 

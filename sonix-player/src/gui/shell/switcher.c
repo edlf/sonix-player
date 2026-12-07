@@ -506,7 +506,7 @@ static void load_screen(lv_obj_t *target_screen) {
 	if (back_btn) {
 		// The scan pages have their own way out (cancel / OK) and must not be
 		// left halfway through by the chevron.
-		if (page_has_no_chevron(target_screen)) {
+		if (page_has_no_chevron(target_screen) || player_sheet_is_open()) {
 			lv_obj_set_hidden(back_btn, true);
 		} else {
 			lv_obj_set_hidden(back_btn, false);
@@ -745,8 +745,9 @@ void back_btn_sync_visibility(void) {
 		lv_obj_set_hidden(back_btn, true);
 		return;
 	}
+	// The player has no chevron: a swipe takes it down.
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, true);
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -770,7 +771,7 @@ void back_btn_player_mode(bool in_player) {
 	if (chevron_forced_hidden) {
 		lv_obj_set_hidden(back_btn, true);
 	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, true); // the player has no chevron
 	} else if (page_has_no_chevron(lv_screen_active())) {
 		lv_obj_set_hidden(back_btn, true);
 	}

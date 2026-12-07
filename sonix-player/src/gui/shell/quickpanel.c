@@ -1134,7 +1134,7 @@ static lv_obj_t *make_circle_button(lv_obj_t *parent, const lv_image_dsc_t *glyp
 	lv_obj_add_event_cb(btn, circle_guard_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(btn, circle_guard_cb, LV_EVENT_LONG_PRESSED, NULL);
 	lv_obj_set_size(btn, CIRCLE_BUTTON_SIZE, CIRCLE_BUTTON_SIZE);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_add_style(btn, &theme_style_switch, 0); // neutral circle that follows the theme
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
@@ -1513,7 +1513,7 @@ static lv_obj_t *make_card(lv_obj_t *parent, int width, int height, int top_y) {
 	lv_obj_set_size(card, width, height);
 	lv_obj_align(card, LV_ALIGN_TOP_MID, 0, top_y);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 20, 0);
+	lv_obj_set_style_radius(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, CARD_PADDING, 0);
@@ -1674,12 +1674,12 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_height(brightness_slider, 10);
 	lv_obj_set_flex_grow(brightness_slider, 1);
 	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_radius(brightness_slider, 0, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(brightness_slider, 0, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
-	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+	lv_obj_set_style_radius(brightness_slider, 0, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(brightness_slider);
 	lv_obj_set_style_pad_all(brightness_slider, 8, LV_PART_KNOB);
@@ -1739,7 +1739,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	expand_pill = lv_obj_create(expand_handle);
 	lv_obj_set_size(expand_pill, 36, 5);
 	lv_obj_center(expand_pill);
-	lv_obj_set_style_radius(expand_pill, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(expand_pill, 0, 0);
 	lv_obj_set_style_bg_color(expand_pill, theme()->text_primary, 0);
 	lv_obj_set_style_bg_opa(expand_pill, LV_OPA_40, 0);
 	lv_obj_set_style_border_width(expand_pill, 0, 0);

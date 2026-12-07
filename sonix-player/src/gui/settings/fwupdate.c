@@ -85,7 +85,7 @@ static void build(void) {
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_center(card);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 18, 0);
+	lv_obj_set_style_radius(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 22, 0);
@@ -136,9 +136,9 @@ static void build(void) {
 	lv_obj_set_width(bar, lv_pct(100));
 	lv_obj_set_height(bar, 12);
 	lv_bar_set_range(bar, 0, 1000);
-	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_radius(bar, 0, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(bar, LV_OPA_40, LV_PART_MAIN);
-	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(bar, 0, LV_PART_INDICATOR);
 
 	lv_obj_t *column = lv_obj_create(card);
 	lv_obj_set_width(column, lv_pct(100));
@@ -154,7 +154,7 @@ static void build(void) {
 		lv_obj_t *btn = lv_btn_create(column);
 		lv_obj_set_width(btn, lv_pct(100));
 		lv_obj_set_height(btn, BUTTON_H);
-		lv_obj_set_style_radius(btn, 12, 0);
+		lv_obj_set_style_radius(btn, 0, 0);
 		lv_obj_set_style_border_width(btn, 0, 0);
 		lv_obj_set_style_shadow_width(btn, 0, 0);
 		lv_obj_add_event_cb(btn, button_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);

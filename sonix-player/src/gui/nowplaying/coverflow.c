@@ -1160,7 +1160,7 @@ static bool track_fill_cb(const char *name, const char *path, const char *artist
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(row, 12, 0);
-	lv_obj_set_style_radius(row, 8, 0);
+	lv_obj_set_style_radius(row, 0, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_scrollable(row, false);
 	lv_obj_set_clickable(row, true);

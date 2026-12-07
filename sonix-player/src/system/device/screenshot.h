@@ -25,4 +25,9 @@ const char *screenshot_folder_name(void);
 // that writes the file. Returns immediately.
 void screenshot_request(void);
 
+// The same capture written as a PNG to `path`, for adb_screenshot.sh in
+// sonix-tree: no flash, no popups, no card needed, and not subject to the
+// setting above. The file appears whole (written beside it and renamed).
+void screenshot_request_to(const char *path);
+
 #endif /* SCREENSHOT_H */

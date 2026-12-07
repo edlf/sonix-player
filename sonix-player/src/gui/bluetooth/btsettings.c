@@ -318,7 +318,7 @@ static void build_rename_layer(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(rename_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(rename_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 60);
 	lv_obj_add_style(rename_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(rename_field, 12, 0);
+	lv_obj_set_style_radius(rename_field, 0, 0);
 	lv_obj_set_style_border_width(rename_field, 0, 0);
 	lv_obj_set_style_shadow_width(rename_field, 0, 0);
 	lv_obj_set_style_pad_all(rename_field, 14, 0);
@@ -438,10 +438,8 @@ static void add_row(lv_obj_t *parent, const bt_device_t *device, bool paired_sec
 	lv_obj_t *row = lv_btn_create(parent);
 	lv_obj_set_width(row, lv_pct(100));
 	lv_obj_set_height(row, BT_ROW_H);
-	lv_obj_add_style(row, &theme_style_card, 0);
+	theme_menu_item(row);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 18, 0);
 	lv_obj_set_style_pad_ver(row, 0, 0);

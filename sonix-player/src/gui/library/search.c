@@ -32,7 +32,8 @@ lv_obj_t *search_screen;
 // The search page
 //
 // The query is typed in full and run by the keyboard's search key. Its hits
-// come back as three lists -- tracks, albums, artists -- each one whole, with
+// come back as four lists -- tracks, albums, artists, album artists -- each
+// one whole, with
 // a pill per list to choose which one is on screen.
 //
 // A list holds row ids, not rows (library_index_t): a query that matches most
@@ -43,7 +44,7 @@ lv_obj_t *search_screen;
 
 #define SEARCH_THUMB 56
 #define SEARCH_ROW_H 76
-#define SEARCH_ROW_GAP 8
+#define SEARCH_ROW_GAP 0
 #define SEARCH_PITCH (SEARCH_ROW_H + SEARCH_ROW_GAP)
 #define SEARCH_THUMB_POLL_MS 200
 #define SEARCH_PILLS_H 56
@@ -57,16 +58,21 @@ typedef enum {
 	CAT_TRACKS = 0,
 	CAT_ALBUMS,
 	CAT_ARTISTS,
+	CAT_ALBUM_ARTISTS,
 	CAT_COUNT,
 } category_t;
 
-static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_LIST_ALBUMS, LIBRARY_LIST_ARTISTS};
-static const char *const CAT_LABEL[CAT_COUNT] = {"search_tracks_2", "albums", "artists"};
+static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_LIST_ALBUMS, LIBRARY_LIST_ARTISTS,
+												   LIBRARY_LIST_ALBUM_ARTISTS};
+static const char *const CAT_LABEL[CAT_COUNT] = {"search_tracks_2", "albums", "artists", "music_album_artists"};
+
+// The two people lists: a name and nothing else, no artwork, no artist under it.
+static bool cat_is_people(category_t cat) { return cat == CAT_ARTISTS || cat == CAT_ALBUM_ARTISTS; }
 
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
 static keyboard_t *keyboard;
-static lv_obj_t *pills;		// the three category pills
+static lv_obj_t *pills;		// the category pills
 static lv_obj_t *pill[CAT_COUNT];
 static lv_obj_t *pill_name[CAT_COUNT];
 static lv_obj_t *pill_count[CAT_COUNT];
@@ -163,7 +169,7 @@ static void thumbs_update(void) {
 
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_t *row = &rows[i];
-		if (row->index < 0 || row->settled || !row->path[0] || current_cat == CAT_ARTISTS) {
+		if (row->index < 0 || row->settled || !row->path[0] || cat_is_people(current_cat)) {
 			continue;
 		}
 
@@ -380,7 +386,7 @@ static void row_bind(row_t *row, int index, const hit_t *hit) {
 	lv_label_set_text(row->title, shown);
 
 	// Who it is by, under the title: a track's artist, an album's artist.
-	if (current_cat != CAT_ARTISTS && hit->artist[0]) {
+	if (!cat_is_people(current_cat) && hit->artist[0]) {
 		lv_label_set_text(row->subtitle, hit->artist);
 		lv_obj_set_hidden(row->subtitle, false);
 	} else {
@@ -496,6 +502,9 @@ static void row_clicked_cb(lv_event_t *e) {
 			medialist_open(row->name, LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ALBUM, row->name);
 		}
 		break;
+	case CAT_ALBUM_ARTISTS:
+		medialist_open_album_artist(row->name);
+		break;
 	default:
 		medialist_open_artist(row->name);
 		break;
@@ -507,10 +516,8 @@ static void row_create(row_t *row) {
 	row->button = button;
 	row->index = -1;
 	lv_obj_set_size(button, lv_pct(100), SEARCH_ROW_H);
-	lv_obj_add_style(button, &theme_style_card, 0);
+	theme_menu_item(button);
 	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(button, 12, 0);
-	lv_obj_set_style_border_width(button, 0, 0);
 	lv_obj_set_style_shadow_width(button, 0, 0);
 	lv_obj_set_style_pad_hor(button, 16, 0);
 	lv_obj_set_event_bubble(button, true);
@@ -526,7 +533,7 @@ static void row_create(row_t *row) {
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 	lv_obj_set_size(row->icon, SEARCH_THUMB, SEARCH_THUMB);
 	lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-	lv_obj_set_style_radius(row->icon, 8, 0);
+	lv_obj_set_style_radius(row->icon, 0, 0);
 	lv_obj_set_style_clip_corner(row->icon, true, 0);
 
 	lv_obj_t *texts = lv_obj_create(button);
@@ -581,6 +588,9 @@ static void pills_paint(void) {
 static void show_category(category_t cat) {
 	current_cat = cat;
 	pills_paint();
+	// Its pill in sight, where the names run past the edge of the row.
+	lv_obj_update_layout(pills);
+	lv_obj_scroll_to_view(pill[cat], LV_ANIM_ON);
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_unbind(&rows[i]);
 	}
@@ -607,7 +617,7 @@ static lv_obj_t *pill_create(category_t cat) {
 	lv_obj_t *btn = lv_btn_create(pills);
 	lv_obj_set_height(btn, SEARCH_PILLS_H);
 	lv_obj_set_flex_grow(btn, 1);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_pad_hor(btn, 8, 0);
@@ -627,6 +637,11 @@ static lv_obj_t *pill_create(category_t cat) {
 
 	pill_count[cat] = lv_label_create(btn);
 	lv_obj_set_style_text_font(pill_count[cat], &font_ui_16, 0);
+
+	// No narrower than the name and its padding (see the row, below).
+	lv_point_t name_size;
+	lv_text_get_size(&name_size, tr(CAT_LABEL[cat]), &font_ui_20, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	lv_obj_set_style_min_width(btn, name_size.x + 2 * 8 + 4, 0);
 	return btn;
 }
 
@@ -652,7 +667,7 @@ static void results_clear(void) {
 	lv_obj_set_hidden(empty_label, true);
 }
 
-// Asks the library for all three lists. `keep_place` is for the same query
+// Asks the library for every category's list. `keep_place` is for the same query
 // asked again because the library changed under it: the category and the
 // scroll positions stay where they were.
 static void run_search(const char *query, bool keep_place) {
@@ -842,7 +857,7 @@ void search_init(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(field, &theme_style_card, 0);
-	lv_obj_set_style_radius(field, 12, 0);
+	lv_obj_set_style_radius(field, 0, 0);
 	lv_obj_set_style_border_width(field, 0, 0);
 	lv_obj_set_style_shadow_width(field, 0, 0);
 	lv_obj_set_style_pad_all(field, 14, 0);
@@ -873,7 +888,9 @@ void search_init(gui_config_t *cfg) {
 	// Room for it, so a long query never runs underneath the x.
 	lv_obj_set_style_pad_right(field, 60, 0);
 
-	// The three categories, in a row under the field.
+	// The categories, in a row under the field. They share it evenly, none
+	// narrower than its name: where the names do not all fit (Album artists
+	// in a long language), the row scrolls sideways instead of cutting them.
 	pills = lv_obj_create(search_screen);
 	lv_obj_set_size(pills, cfg->screen_width - 2 * cfg->padding, SEARCH_PILLS_H);
 	lv_obj_align(pills, LV_ALIGN_TOP_LEFT, cfg->padding, results_top);
@@ -881,7 +898,8 @@ void search_init(gui_config_t *cfg) {
 	lv_obj_set_style_border_width(pills, 0, 0);
 	lv_obj_set_style_pad_all(pills, 0, 0);
 	lv_obj_set_style_pad_column(pills, 10, 0);
-	lv_obj_set_scrollable(pills, false);
+	lv_obj_set_scroll_dir(pills, LV_DIR_HOR);
+	lv_obj_set_scrollbar_mode(pills, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_event_bubble(pills, true);
 	lv_obj_set_flex_flow(pills, LV_FLEX_FLOW_ROW);
 	for (int i = 0; i < CAT_COUNT; i++) {

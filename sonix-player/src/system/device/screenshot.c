@@ -53,6 +53,9 @@ typedef struct {
 	const uint16_t *pixels;
 	int width;
 	int height;
+	// Set for a shot asked for over adb (screenshot_request_to): the file goes
+	// here instead of the card, with no flash and no popups.
+	char path[256];
 } job_t;
 
 // One at a time. Without this, holding the keys down would queue a capture per
@@ -95,6 +98,20 @@ static bool build_path(char *out, size_t out_size, const char *dir) {
 
 static void *write_thread(void *arg) {
 	job_t *job = arg;
+
+	if (job->path[0]) {
+		// Written beside and renamed into place, so whoever waits for the file
+		// never picks up half of one.
+		char part[300];
+		snprintf(part, sizeof(part), "%s.part", job->path);
+		if (png_write_rgb565(part, job->pixels, job->width, job->height) && rename(part, job->path) == 0) {
+			printf("screenshot: %s\n", job->path);
+		} else {
+			printf("screenshot: cannot write %s\n", job->path);
+			remove(part);
+		}
+		goto done;
+	}
 
 	const char *root = storage_sd_root();
 	if (!root || !*root) {
@@ -180,31 +197,42 @@ static void flash_show(void) {
 }
 
 // On the GUI thread: copies the frame and hands it on.
-static void capture_async(void *unused) {
-	(void)unused;
+// `to` is the file of a shot asked for over adb, taken over here (freed), or
+// NULL for one from the keys.
+static void capture_async(void *to) {
+	char *path = to;
 
 	int w = 0, h = 0;
 	const uint16_t *pixels = display_capture_frame(&w, &h);
 	if (!pixels || w <= 0 || h <= 0) {
 		printf("screenshot: this display will not let itself be copied\n");
-		gui_notify_popup("screenshot_unavailable");
+		if (!path) {
+			gui_notify_popup("screenshot_unavailable");
+		}
+		free(path);
 		finish();
 		return;
 	}
 
 	// After the copy, never before: the flash is an ordinary object and would
-	// end up inside the image.
-	flash_show();
+	// end up inside the image. Not for a shot over adb: nobody is holding the
+	// device to see it.
+	if (!path) {
+		flash_show();
+	}
 
 	job_t *job = malloc(sizeof(*job));
 	if (!job) {
 		printf("screenshot: no memory for the request\n");
+		free(path);
 		finish();
 		return;
 	}
 	job->pixels = pixels;
 	job->width = w;
 	job->height = h;
+	snprintf(job->path, sizeof(job->path), "%s", path ? path : "");
+	free(path);
 
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, write_thread, job) != 0) {
@@ -214,6 +242,27 @@ static void capture_async(void *unused) {
 		return;
 	}
 	pthread_detach(thread);
+}
+
+static bool claim(void) {
+	pthread_mutex_lock(&busy_lock);
+	if (busy) {
+		pthread_mutex_unlock(&busy_lock);
+		printf("screenshot: one is already in progress, skipping this one\n");
+		return false;
+	}
+	busy = true;
+	pthread_mutex_unlock(&busy_lock);
+	return true;
+}
+
+void screenshot_request_to(const char *path) {
+	char *copy = path ? strdup(path) : NULL;
+	if (!copy || !claim()) {
+		free(copy);
+		return;
+	}
+	gui_post(capture_async, copy);
 }
 
 void screenshot_request(void) {

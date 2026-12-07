@@ -930,7 +930,7 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_color(bat_fill, lv_color_make(60, 190, 90), 0);
 	lv_obj_set_style_bg_opa(bat_fill, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(bat_fill, 0, 0);
-	lv_obj_set_style_radius(bat_fill, 1, 0);
+	lv_obj_set_style_radius(bat_fill, 0, 0);
 	lv_obj_set_style_pad_all(bat_fill, 0, 0);
 	lv_obj_set_scrollable(bat_fill, false);
 

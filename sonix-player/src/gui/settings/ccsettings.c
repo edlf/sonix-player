@@ -31,7 +31,7 @@ lv_obj_t *ccsettings_screen;
 #define ROW_HEIGHT 72
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
-#define ROW_RADIUS 12
+#define ROW_RADIUS 0
 #define ROW_PAD 20
 #define ICON_BOX 56
 #define HEADING_H 40
@@ -296,9 +296,7 @@ static void make_row(entry_t *entry, int width) {
 	lv_obj_t *row = lv_obj_create(body);
 	lv_obj_set_size(row, width, ROW_HEIGHT);
 	lv_obj_set_x(row, 0);
-	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
+	theme_menu_item(row);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, ROW_PAD, 0);
 	lv_obj_set_style_pad_ver(row, 0, 0);
@@ -387,7 +385,7 @@ void ccsettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_shadow_width(drop_line, 0, 0);
 	lv_obj_set_style_pad_all(drop_line, 0, 0);
 	lv_obj_add_style(drop_line, &theme_style_accent_bg, 0);
-	lv_obj_set_style_radius(drop_line, 2, 0);
+	lv_obj_set_style_radius(drop_line, 0, 0);
 	lv_obj_set_hidden(drop_line, true);
 
 	lv_obj_add_event_cb(ccsettings_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);

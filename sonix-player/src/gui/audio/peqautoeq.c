@@ -798,7 +798,7 @@ static void build_pages(gui_config_t *config) {
 	lv_textarea_set_placeholder_text(search_field, tr("peq_autoeq_headphones"));
 	lv_obj_set_size(search_field, lv_pct(100), 62);
 	lv_obj_add_style(search_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(search_field, 12, 0);
+	lv_obj_set_style_radius(search_field, 0, 0);
 	lv_obj_set_style_border_width(search_field, 0, 0);
 	lv_obj_set_style_pad_all(search_field, 14, 0);
 	lv_obj_set_style_text_font(search_field, &font_ui_24, 0);

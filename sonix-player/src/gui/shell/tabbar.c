@@ -48,7 +48,7 @@ lv_obj_t *tabbar_create(tabbar_t *t, lv_obj_t *parent) {
 	lv_obj_remove_style_all(t->bar);
 	lv_obj_set_size(t->bar, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_add_style(t->bar, &theme_style_card, 0);
-	lv_obj_set_style_radius(t->bar, 14, 0);
+	lv_obj_set_style_radius(t->bar, 0, 0);
 	lv_obj_set_style_border_width(t->bar, 0, 0);
 	lv_obj_set_style_shadow_width(t->bar, 0, 0);
 	lv_obj_set_style_pad_all(t->bar, TROUGH_PAD, 0);
@@ -68,7 +68,7 @@ lv_obj_t *tabbar_add(tabbar_t *t, const char *text, lv_event_cb_t cb, void *user
 	}
 	lv_obj_t *tab = lv_btn_create(t->bar);
 	lv_obj_set_size(tab, LV_SIZE_CONTENT, TAB_HEIGHT);
-	lv_obj_set_style_radius(tab, 10, 0);
+	lv_obj_set_style_radius(tab, 0, 0);
 	lv_obj_set_style_shadow_width(tab, 0, 0);
 	lv_obj_set_style_border_width(tab, 0, 0);
 	lv_obj_set_style_pad_hor(tab, TAB_PAD, 0);

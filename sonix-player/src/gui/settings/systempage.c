@@ -264,9 +264,7 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_t *sd_card = lv_obj_create(container);
 	lv_obj_set_width(sd_card, lv_pct(100));
 	lv_obj_set_height(sd_card, 116);
-	lv_obj_add_style(sd_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(sd_card, 12, 0);
-	lv_obj_set_style_border_width(sd_card, 0, 0);
+	theme_menu_item(sd_card);
 	lv_obj_set_style_shadow_width(sd_card, 0, 0);
 	lv_obj_set_style_pad_hor(sd_card, 20, 0);
 	lv_obj_set_style_pad_ver(sd_card, 16, 0);
@@ -290,10 +288,10 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_set_height(sd_bar, 10);
 	lv_obj_align(sd_bar, LV_ALIGN_BOTTOM_MID, 0, 0);
 	lv_bar_set_range(sd_bar, 0, 100);
-	lv_obj_set_style_radius(sd_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_radius(sd_bar, 0, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(sd_bar, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(sd_bar, LV_OPA_40, LV_PART_MAIN);
-	lv_obj_set_style_radius(sd_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(sd_bar, 0, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(sd_bar, theme()->accent, LV_PART_INDICATOR);
 
 	// --- the two versions ---

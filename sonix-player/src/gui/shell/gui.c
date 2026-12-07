@@ -31,7 +31,6 @@
 #include "src/gui/library/filespage.h"
 #include "src/gui/library/imageview.h"
 #include "src/gui/library/textview.h"
-#include "src/gui/shell/morepage.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/nowplaying/trackmenu.h"
 #include "src/gui/library/music.h"
@@ -61,7 +60,6 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
-#include "src/gui/shell/volume_overlay.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/wireless/wireless.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -433,7 +431,7 @@ static void modal_init(gui_config_t *cfg) {
 	lv_obj_set_width(card, cfg->screen_width - 4 * cfg->padding);
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
+	lv_obj_set_style_radius(card, 0, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 26, 0);
@@ -468,8 +466,8 @@ static void modal_init(gui_config_t *cfg) {
 	lv_obj_set_height(modal_bar, 8);
 	lv_bar_set_range(modal_bar, 0, 100);
 	lv_bar_set_value(modal_bar, 0, LV_ANIM_OFF);
-	lv_obj_set_style_radius(modal_bar, 4, 0);
-	lv_obj_set_style_radius(modal_bar, 4, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(modal_bar, 0, 0);
+	lv_obj_set_style_radius(modal_bar, 0, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(modal_bar, theme()->accent, LV_PART_INDICATOR);
 	lv_obj_set_hidden(modal_bar, true);
 }
@@ -532,7 +530,6 @@ void gui_notify_key(gui_key_t key) { gui_post(key_async_cb, (void *)(uintptr_t)k
 
 static void volume_async_cb(void *user_data) {
 	int percent = (int)(intptr_t)user_data;
-	volume_overlay_show(percent);
 	topbar_refresh_volume(percent);
 }
 
@@ -587,7 +584,6 @@ void gui_init(gui_config_t *cfg) {
 	btaudio_screen = lv_obj_create(NULL);
 	btreceiverpage_screen = lv_obj_create(NULL);
 	airpodspage_screen = lv_obj_create(NULL);
-	morepage_screen = lv_obj_create(NULL);
 	filespage_screen = lv_obj_create(NULL);
 	textview_screen = lv_obj_create(NULL);
 	imageview_screen = lv_obj_create(NULL);
@@ -625,7 +621,6 @@ void gui_init(gui_config_t *cfg) {
 
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its page.
-	morepage_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture
 	filespage_init(cfg);
@@ -670,7 +665,6 @@ void gui_init(gui_config_t *cfg) {
 		// one gesture doing two contradictory things. The back swipe is the
 		// only way out of it.
 		medialist_tracks_screen, medialist_albums_screen, wireless_screen,
-		morepage_screen,
 	};
 	for (size_t i = 0; i < sizeof(player_swipe_screens) / sizeof(player_swipe_screens[0]); i++) {
 		player_sheet_attach_drag(player_swipe_screens[i], true);
@@ -689,7 +683,7 @@ void gui_init(gui_config_t *cfg) {
 		lyricsearch_screen,
 		wireless_screen,
 		wifisettings_screen,
-		btsettings_screen, btaudio_screen,	 airpodspage_screen, morepage_screen,
+		btsettings_screen, btaudio_screen,	 airpodspage_screen,
 	};
 	for (size_t i = 0; i < sizeof(back_swipe_screens) / sizeof(back_swipe_screens[0]); i++) {
 		switcher_attach_back_gesture(back_swipe_screens[i]);
@@ -723,7 +717,7 @@ void gui_init(gui_config_t *cfg) {
 	lv_obj_set_width(popup, cfg->screen_width - 4 * cfg->padding);
 	lv_obj_set_height(popup, LV_SIZE_CONTENT);
 	lv_obj_add_style(popup, &theme_style_card, 0);
-	lv_obj_set_style_radius(popup, 16, 0);
+	lv_obj_set_style_radius(popup, 0, 0);
 	lv_obj_set_style_border_width(popup, 0, 0);
 	lv_obj_set_style_shadow_width(popup, 0, 0);
 	lv_obj_set_style_pad_all(popup, 22, 0);
@@ -768,7 +762,6 @@ void gui_init(gui_config_t *cfg) {
 	modal_init(cfg);
 
 	// Volume HUD and the power menu, both above every page.
-	volume_overlay_init(cfg);
 	powermenu_init(cfg);
 
 	// On a first boot the clock panel comes straight up over everything else:

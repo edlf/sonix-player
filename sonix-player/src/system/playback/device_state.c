@@ -1,5 +1,6 @@
 #include "device_state.h"
 
+#include "src/system/core/rng.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/readahead.h"
@@ -838,17 +839,13 @@ static bool random_albums_pick(const char *avoid, char *out, size_t size) {
 		keep_out = RANDOM_ALBUM_HISTORY;
 	}
 
-	static bool seeded;
-	if (!seeded) {
-		srand((unsigned)time(NULL));
-		seeded = true;
-	}
+	rng_reseed();
 
 	char name[256] = "";
 	bool found = false;
 	for (int tries = 0; tries < RANDOM_ALBUM_TRIES && !found; tries++) {
 		name[0] = '\0';
-		library_index_window(ix, rand() % count, 1, album_value_cb, name);
+		library_index_window(ix, (int)rng_below((size_t)count), 1, album_value_cb, name);
 		if (!name[0]) {
 			continue;
 		}

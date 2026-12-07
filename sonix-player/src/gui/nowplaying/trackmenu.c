@@ -40,7 +40,7 @@ lv_obj_t *details_screen;
 // dozen binds, not hundreds, which is what makes it instant.
 #define QUEUE_THUMB_SIZE 56
 #define QUEUE_ROW_HEIGHT 72
-#define QUEUE_ROW_GAP 8
+#define QUEUE_ROW_GAP 0
 #define QUEUE_ROW_PITCH (QUEUE_ROW_HEIGHT + QUEUE_ROW_GAP)
 #define QUEUE_ROW_POOL 12
 #define QUEUE_GRIP_SIZE 56
@@ -806,7 +806,7 @@ static void queue_drop_line_show(int before) {
 		lv_obj_set_style_shadow_width(queue_drop_line, 0, 0);
 		lv_obj_set_style_pad_all(queue_drop_line, 0, 0);
 		lv_obj_add_style(queue_drop_line, &theme_style_accent_bg, 0);
-		lv_obj_set_style_radius(queue_drop_line, 2, 0);
+		lv_obj_set_style_radius(queue_drop_line, 0, 0);
 		lv_obj_set_size(queue_drop_line, lv_obj_get_width(queue_body), 4);
 	}
 	lv_obj_set_pos(queue_drop_line, 0, queue_row_y(before) - QUEUE_ROW_GAP / 2 - 2);
@@ -851,7 +851,7 @@ static void queue_drag_start(queue_row_t *row, lv_obj_t *held, lv_point_t point)
 	queue_ghost = lv_obj_create(queue_drag_layer);
 	lv_obj_set_size(queue_ghost, lv_area_get_width(&area), QUEUE_ROW_HEIGHT);
 	lv_obj_add_style(queue_ghost, &theme_style_card, 0);
-	lv_obj_set_style_radius(queue_ghost, 12, 0);
+	lv_obj_set_style_radius(queue_ghost, 0, 0);
 	lv_obj_set_style_border_width(queue_ghost, 2, 0);
 	lv_obj_set_style_border_color(queue_ghost, theme()->accent, 0);
 	lv_obj_set_style_shadow_width(queue_ghost, 0, 0);
@@ -1285,10 +1285,8 @@ static void build_queue_page(gui_config_t *cfg) {
 		row->button = lv_btn_create(queue_body);
 		lv_obj_set_size(row->button, width, QUEUE_ROW_HEIGHT);
 		lv_obj_set_x(row->button, 0);
-		lv_obj_add_style(row->button, &theme_style_card, 0);
+		theme_menu_item(row->button);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
 		lv_obj_set_style_shadow_width(row->button, 0, 0);
 		lv_obj_set_style_pad_all(row->button, 8, 0);
 		lv_obj_set_style_pad_column(row->button, 14, 0);
@@ -1640,9 +1638,7 @@ static void build_details_page(gui_config_t *cfg) {
 	details_card = lv_obj_create(scroll);
 	lv_obj_set_width(details_card, lv_pct(100));
 	lv_obj_set_height(details_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(details_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(details_card, 12, 0);
-	lv_obj_set_style_border_width(details_card, 0, 0);
+	theme_menu_item(details_card);
 	lv_obj_set_style_shadow_width(details_card, 0, 0);
 	lv_obj_set_style_pad_all(details_card, 18, 0);
 	lv_obj_set_style_pad_gap(details_card, 14, 0);

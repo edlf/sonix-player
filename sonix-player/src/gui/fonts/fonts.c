@@ -44,8 +44,11 @@
 static const char *const FONT_DEFAULT_FILES[] = FACE_FILES("default");
 static const char *const FONT_BOLD_FILES[] = FACE_FILES("bold");
 
-// The scripts MiSans has no letters for, one face each, chained behind the
-// main face so they only answer for what it lacks. The bold file is optional:
+// The main face is Hanken Grotesk (SIL OFL, the face of the Cinder player),
+// which has Latin only. Everything it lacks is answered by the faces below,
+// chained behind it: MiSans first, as "fallback", for Cyrillic, Greek and the
+// Chinese characters, then one face for each script MiSans has no letters
+// for. The bold file is optional:
 // the regular one stands in at the bold sizes when it is not there.
 typedef struct {
 	const char *name; // for the summary
@@ -72,6 +75,7 @@ static script_face_t japanese = {"Japanese", FACE_FILES("japanese"), FACE_FILES(
 								 false};
 
 static script_face_t scripts[] = {
+	{"Fallback", FACE_FILES("fallback"), FACE_FILES("fallback-bold"), 0, NULL, NULL, false},
 	{"Korean", FACE_FILES("korean"), FACE_FILES("korean-bold"), 0, NULL, NULL, false},
 	{"Thai", FACE_FILES("thai"), FACE_FILES("thai-bold"), 0, NULL, NULL, false},
 	{"Arabic", FACE_FILES("arabic"), FACE_FILES("arabic-bold"), ARABIC_RAISE, NULL, NULL, false},

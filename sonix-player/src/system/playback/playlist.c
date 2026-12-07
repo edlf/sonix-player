@@ -1,5 +1,6 @@
 #include "playlist.h"
 
+#include "src/system/core/rng.h"
 #include "src/system/core/config.h"
 #include "src/system/library/cue.h"
 #include "src/system/library/folderorder.h"
@@ -335,13 +336,9 @@ static bool push_path(const char *path) {
 // the order layer
 // ---------------------------------------------------------------------------
 
-static void seed_once(void) {
-	static bool seeded;
-	if (!seeded) {
-		seeded = true;
-		srand((unsigned)time(NULL));
-	}
-}
+// Fresh entropy for every deal, so no two deals share a seed -- not even the
+// first deal after two boots. See rng.h.
+static void seed_once(void) { rng_reseed(); }
 
 // (Re)allocates `order` as the identity and points pos at `start_entry`.
 static void order_identity(size_t start_entry) {
@@ -396,7 +393,7 @@ static void order_shuffle_from(size_t current_entry) {
 		order[i] = i;
 	}
 	for (size_t i = entry_count - 1; i > 0; i--) {
-		size_t j = (size_t)(rand() % (int)(i + 1)); // in [0, i]
+		size_t j = rng_below(i + 1); // in [0, i]
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;
@@ -432,7 +429,7 @@ static void order_shuffle_round(void) {
 		order[i] = i;
 	}
 	for (size_t i = entry_count - 1; i > 0; i--) {
-		size_t j = (size_t)(rand() % (int)(i + 1));
+		size_t j = rng_below(i + 1);
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;
@@ -459,7 +456,7 @@ static void order_shuffle_upcoming(void) {
 
 	for (size_t i = entry_count - 1; i > pos + 1; i--) {
 		size_t span = i - pos; // in [1, i - pos]
-		size_t j = pos + 1 + (size_t)(rand() % (int)span);
+		size_t j = pos + 1 + rng_below(span);
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;
