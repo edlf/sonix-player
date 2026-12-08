@@ -265,19 +265,12 @@ void topbar_refresh_volume(int percent) {
 		lv_obj_remove_local_style_prop(vol_label, LV_STYLE_TEXT_COLOR, 0);
 	}
 
-	// The ramp fills from the left as far as the volume goes, red past the
-	// threshold like the number.
+	// The ramp fills from the left as far as the volume goes; only the number
+	// turns red, the ramp keeps the icon colour.
 	int32_t w = icon_volume_ramp.header.w;
 	int32_t left = w * RAMP_LEFT / RAMP_BOX;
 	int32_t right = w * RAMP_RIGHT / RAMP_BOX;
 	lv_obj_set_width(vol_clip, left + (right - left) * percent / 100);
-	if (percent > VOLUME_WARN_PERCENT) {
-		lv_obj_set_style_image_recolor(vol_fill, VOLUME_WARN_COLOR, 0);
-		lv_obj_set_style_image_recolor_opa(vol_fill, LV_OPA_COVER, 0);
-	} else {
-		lv_obj_remove_local_style_prop(vol_fill, LV_STYLE_IMAGE_RECOLOR, 0);
-		lv_obj_remove_local_style_prop(vol_fill, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
-	}
 }
 
 // Shows or hides the headphone glyph to match what is in the jacks. Four times

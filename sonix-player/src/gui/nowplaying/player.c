@@ -35,6 +35,8 @@
 #include "src/system/library/lyrics.h"
 #include "src/system/device/led.h"
 #include "src/system/playback/playlist.h"
+#include "src/system/core/rng.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/system/core/utils.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
@@ -2954,10 +2956,39 @@ static void update_progress(void) {
 	device_state_remember_note();
 }
 
+// Play with nothing loaded: every track in the library, shuffled, starting
+// from a random one -- the same shuffle the library's shuffle buttons use,
+// plain or continuous as "Continuous shuffle" says. False when there is
+// nothing to play (no library yet, or an empty one).
+static bool shuffle_all_tracks(void) {
+	library_index_t *ix = library_index_open(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_NONE, NULL, LIBRARY_ORDER_DEFAULT, false);
+	int count = ix ? library_index_count(ix) : 0;
+	if (count <= 0) {
+		library_index_close(ix);
+		return false;
+	}
+	playlist_set_mode(musicsettings_endless_shuffle() ? PLAYBACK_MODE_SHUFFLE_REPEAT : PLAYBACK_MODE_SHUFFLE);
+	if (!device_state_play_index(ix, (int)rng_below((size_t)count))) {
+		return false; // the handle was taken either way
+	}
+	refresh_now_playing();
+	return true;
+}
+
+// Play/pause, from the screen, the keys and the control centre alike.
+static audio_status_t play_pause(void) {
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0] && shuffle_all_tracks()) {
+		return AUDIO_STATUS_PLAYING;
+	}
+	return device_state_toggle_play_pause();
+}
+
 static void play_btn_event_cb(lv_event_t *e) {
 	(void)e;
 
-	audio_status_t new_status = device_state_toggle_play_pause();
+	audio_status_t new_status = play_pause();
 	apply_playback_status(new_status); // optimistic UI update; next poll reconciles against the real status
 }
 
@@ -3007,7 +3038,7 @@ static void next_btn_event_cb(lv_event_t *e) {
 // to work.
 
 void player_key_play_pause(void) {
-	apply_playback_status(device_state_toggle_play_pause());
+	apply_playback_status(play_pause());
 }
 
 void player_key_next(void) {
