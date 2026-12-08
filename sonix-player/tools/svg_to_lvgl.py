@@ -100,12 +100,12 @@ ICONS = [
     ("battery.svg", "battery", 38),
     ("battery-charging-body.svg", "battery_charging_body", 38),
     ("battery-charging-bolt.svg", "battery_charging_bolt", 38),
-    # Volume: three states of the same glyph, picked by level.
-    ("volume.svg", "volume_mute", 30),
+    # Volume: a ramp outline and the same ramp solid, which topbar.c cuts to
+    # the level and lays over it.
+    ("volume-ramp.svg", "volume_ramp", 30),
+    ("volume-ramp-fill.svg", "volume_ramp_fill", 30),
     ("headphones.svg", "headphones", 26), # jack indicator beside the volume
     ("usb-audio-out.svg", "usbaudioout", 26), # and when the sound leaves over USB-C
-    ("volume-1.svg", "volume_low", 30),
-    ("volume-2.svg", "volume_high", 30),
     # Power menu.
     ("power-off.svg", "power_off", 56),
     ("reboot.svg", "reboot", 56),

@@ -51,9 +51,12 @@
 // Below this the fill turns red instead of green.
 #define BATTERY_LOW_PERCENT 15
 
-// Where the volume glyph changes: silent, quiet, loud.
-#define VOLUME_LOW_PERCENT 1
-#define VOLUME_HIGH_PERCENT 55
+// The volume ramp: in volume-ramp.svg the wedge runs from x = 2 to x = 22 of
+// its 24-unit box (the stroke included), so the fill's cut is mapped onto
+// that span, and 0 % shows only the outline.
+#define RAMP_LEFT 2
+#define RAMP_RIGHT 22
+#define RAMP_BOX 24
 
 // A radio that is on but connected to nothing is drawn at this opacity; full
 // opacity means something is on the other end.
@@ -91,7 +94,9 @@ static lv_obj_t *bat_shell;
 static lv_obj_t *bat_bolt;
 static lv_obj_t *bat_label;
 static lv_obj_t *vol_label;
-static lv_obj_t *vol_icon;
+static lv_obj_t *vol_icon; // the ramp outline
+static lv_obj_t *vol_clip; // cuts the solid ramp to the level
+static lv_obj_t *vol_fill; // the solid ramp
 static lv_obj_t *hp_icon; // headphone jack indicator: hidden / theme / gold
 static lv_obj_t *play_icon;		 // play/pause indicator: hidden when nothing is loaded
 static lv_obj_t *library_icon;	 // Detect changes at work, or just done
@@ -260,13 +265,19 @@ void topbar_refresh_volume(int percent) {
 		lv_obj_remove_local_style_prop(vol_label, LV_STYLE_TEXT_COLOR, 0);
 	}
 
-	const lv_image_dsc_t *icon = &icon_volume_high;
-	if (percent < VOLUME_LOW_PERCENT) {
-		icon = &icon_volume_mute;
-	} else if (percent < VOLUME_HIGH_PERCENT) {
-		icon = &icon_volume_low;
+	// The ramp fills from the left as far as the volume goes, red past the
+	// threshold like the number.
+	int32_t w = icon_volume_ramp.header.w;
+	int32_t left = w * RAMP_LEFT / RAMP_BOX;
+	int32_t right = w * RAMP_RIGHT / RAMP_BOX;
+	lv_obj_set_width(vol_clip, left + (right - left) * percent / 100);
+	if (percent > VOLUME_WARN_PERCENT) {
+		lv_obj_set_style_image_recolor(vol_fill, VOLUME_WARN_COLOR, 0);
+		lv_obj_set_style_image_recolor_opa(vol_fill, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_remove_local_style_prop(vol_fill, LV_STYLE_IMAGE_RECOLOR, 0);
+		lv_obj_remove_local_style_prop(vol_fill, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
 	}
-	lv_image_set_src(vol_icon, icon);
 }
 
 // Shows or hides the headphone glyph to match what is in the jacks. Four times
@@ -814,9 +825,27 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_flex_align(container_left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	// Glyph first, then the number: the icon says what the number means.
-	vol_icon = lv_image_create(container_left);
-	lv_image_set_src(vol_icon, &icon_volume_high);
+	// The volume ramp: the outline, and over it the solid wedge inside a box
+	// that clips it to the level (an object clips its children to itself).
+	lv_obj_t *ramp = lv_obj_create(container_left);
+	lv_obj_remove_style_all(ramp);
+	lv_obj_set_size(ramp, icon_volume_ramp.header.w, icon_volume_ramp.header.h);
+	lv_obj_set_clickable(ramp, false);
+	lv_obj_set_scrollable(ramp, false);
+
+	vol_icon = lv_image_create(ramp);
+	lv_image_set_src(vol_icon, &icon_volume_ramp);
 	lv_obj_add_style(vol_icon, &theme_style_icon, 0);
+
+	vol_clip = lv_obj_create(ramp);
+	lv_obj_remove_style_all(vol_clip);
+	lv_obj_set_size(vol_clip, 0, icon_volume_ramp.header.h);
+	lv_obj_set_clickable(vol_clip, false);
+	lv_obj_set_scrollable(vol_clip, false);
+
+	vol_fill = lv_image_create(vol_clip);
+	lv_image_set_src(vol_fill, &icon_volume_ramp_fill);
+	lv_obj_add_style(vol_fill, &theme_style_icon, 0);
 
 	vol_label = lv_label_create(container_left);
 	lv_label_set_text(vol_label, "--");
@@ -930,7 +959,7 @@ void topbar_init(gui_config_t *cfg) {
 	// until a tinted page is shown (topbar_tint_on_screen).
 	lv_style_init(&tint_text_style);
 	lv_style_init(&tint_icon_style);
-	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, library_icon, bt_icon, wifi_icon};
+	lv_obj_t *tinted_icons[] = {vol_icon, vol_fill, hp_icon, play_icon, library_icon, bt_icon, wifi_icon};
 	for (size_t i = 0; i < sizeof(tinted_icons) / sizeof(tinted_icons[0]); i++) {
 		lv_obj_add_style(tinted_icons[i], &tint_icon_style, 0);
 	}

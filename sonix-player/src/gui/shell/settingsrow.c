@@ -72,6 +72,21 @@ static void refit_titles(void) {
 }
 
 #define TITLE_RULE_H 4 // the accent line under a page's title
+#define TITLE_RULE_GAP 4 // between that line and the content
+
+// How far below the header row's top a label in `font` must sit for its
+// capitals to be centred on the row, the chevron's middle. Centring the
+// label's line box is not the same: the line box holds the descenders too, so
+// the letters would sit high or low depending on the font's metrics.
+static int32_t caps_centred_y(const lv_font_t *font) {
+	int32_t baseline = lv_font_get_line_height(font) - font->base_line;
+	lv_font_glyph_dsc_t g;
+	int32_t cap = 0;
+	if (lv_font_get_glyph_dsc(font, &g, 'H', 0)) {
+		cap = g.box_h + g.ofs_y;
+	}
+	return CORNER_BTN_SIZE / 2 - (baseline - cap / 2);
+}
 
 lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *text) {
 	lv_obj_t *label = lv_label_create(screen);
@@ -89,7 +104,9 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	// instead.
 	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_32));
 	fit_title(label, cfg->screen_width - left - cfg->padding - CORNER_BTN_SIZE - 14);
-	lv_obj_align(label, LV_ALIGN_TOP_LEFT, left, cfg->top_bar_height + cfg->padding + 10);
+	// Top of the header row, the back chevron's top; fit_title() moves the
+	// text down from there so its capitals sit on the chevron's middle.
+	lv_obj_align(label, LV_ALIGN_TOP_LEFT, left, cfg->top_bar_height + cfg->padding);
 
 	// A line in the accent colour under the header row, between the page's
 	// name and what is on it: in the gap above settingsrow_content_top(), from
@@ -99,8 +116,7 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	lv_obj_add_style(rule, &theme_style_accent_bg, 0);
 	lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
 	lv_obj_set_size(rule, cfg->screen_width, TITLE_RULE_H);
-	lv_obj_align(rule, LV_ALIGN_TOP_LEFT, 0,
-				 settingsrow_content_top(cfg) - (cfg->padding + TITLE_RULE_H) / 2);
+	lv_obj_align(rule, LV_ALIGN_TOP_LEFT, 0, settingsrow_content_top(cfg) - TITLE_RULE_GAP - TITLE_RULE_H);
 	lv_obj_set_clickable(rule, false);
 
 	if (title_count == 0) {
@@ -114,8 +130,11 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	return label;
 }
 
+// The header row has one padding above it, under the status bar, and one
+// below it, above the line, so the chevron and title sit midway between the
+// two; the content starts just under the line.
 int settingsrow_content_top(gui_config_t *cfg) {
-	return cfg->top_bar_height + cfg->padding + CORNER_BTN_SIZE + cfg->padding;
+	return cfg->top_bar_height + cfg->padding + CORNER_BTN_SIZE + cfg->padding + TITLE_RULE_H + TITLE_RULE_GAP;
 }
 
 // Every page built by settingsrow_page() reopens scrolled to the top; a long
@@ -201,6 +220,7 @@ static void fit_title(lv_obj_t *label, int width) {
 		if (size.x <= width || i + 1 == sizeof(STEPS) / sizeof(STEPS[0])) {
 			lv_obj_set_style_text_font(label, STEPS[i], 0);
 			lv_obj_set_height(label, lv_font_get_line_height(STEPS[i]));
+			lv_obj_set_style_translate_y(label, caps_centred_y(STEPS[i]), 0);
 			break;
 		}
 	}

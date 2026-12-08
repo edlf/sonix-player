@@ -467,6 +467,10 @@ static void tz_open_cb(lv_event_t *e) {
 	}
 }
 
+// The height of the single-line rows (zone, daylight saving, 24 hour): the
+// same as a settings row, so the three match each other and the other pages.
+#define TIMESET_ROW_H 100
+
 // The card the pickers sit in: one boxed group, libadwaita-style, instead of
 // five free-floating rollers.
 static lv_obj_t *make_card(lv_obj_t *parent) {
@@ -965,7 +969,7 @@ static void build_timezone_panel(gui_config_t *cfg) {
 	lv_obj_set_style_pad_hor(tz_list, cfg->padding, 0);
 	lv_obj_set_style_pad_ver(tz_list, 10, 0);
 	lv_obj_set_style_pad_top(tz_list, cfg->padding, 0); // as above: the breathing room of the other pages
-	lv_obj_set_style_pad_gap(tz_list, 8, 0);
+	lv_obj_set_style_pad_gap(tz_list, 0, 0); // rows touch: the highlight meets the lines
 	lv_obj_set_flex_flow(tz_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(tz_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scroll_dir(tz_list, LV_DIR_VER);
@@ -1107,7 +1111,11 @@ void timeset_init(gui_config_t *cfg) {
 	// pages the content starts one padding below the header row (see
 	// settingsrow_content_top).
 	lv_obj_set_style_pad_top(content, cfg->padding, 0);
-	lv_obj_set_style_pad_gap(content, 18, 0);
+	// No gap between the cards: like the settings lists, the rows touch, so the
+	// line under one is the top of the next and the pressed highlight fills the
+	// whole space between two lines. The tabs and Confirm keep their room with
+	// margins instead.
+	lv_obj_set_style_pad_gap(content, 0, 0);
 	lv_obj_set_clickable(content, false);
 	lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
 
@@ -1129,6 +1137,7 @@ void timeset_init(gui_config_t *cfg) {
 	tabbar_create(&mode_tabs, content);
 	tabbar_add(&mode_tabs, "timeset_manual", mode_pick_cb, (void *)(intptr_t)MODE_MANUAL);
 	tabbar_add(&mode_tabs, "timeset_automatic", mode_pick_cb, (void *)(intptr_t)MODE_AUTOMATIC);
+	lv_obj_set_style_margin_bottom(mode_tabs.bar, 18, 0);
 
 	auto_status = lv_label_create(content);
 	lv_label_set_long_mode(auto_status, LV_LABEL_LONG_WRAP);
@@ -1137,6 +1146,7 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_add_style(auto_status, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(auto_status, &font_ui_20, 0);
 	lv_label_set_text(auto_status, "");
+	lv_obj_set_style_margin_bottom(auto_status, 18, 0);
 	lv_obj_set_hidden(auto_status, true);
 
 	// Date in one card, time in the next: five rollers side by side would be
@@ -1168,12 +1178,11 @@ void timeset_init(gui_config_t *cfg) {
 	// it say. A single row with the value on the right, like any settings row;
 	// tapping it opens the list.
 	tz_card = lv_obj_create(content);
-	lv_obj_set_size(tz_card, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(tz_card, lv_pct(100), TIMESET_ROW_H);
 	theme_menu_item(tz_card);
-	lv_obj_add_style(tz_card, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_shadow_width(tz_card, 0, 0);
 	lv_obj_set_style_pad_hor(tz_card, 20, 0);
-	lv_obj_set_style_pad_ver(tz_card, 16, 0);
+	lv_obj_set_style_pad_ver(tz_card, 0, 0);
 	lv_obj_set_scrollable(tz_card, false);
 	lv_obj_set_flex_flow(tz_card, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(tz_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1197,11 +1206,11 @@ void timeset_init(gui_config_t *cfg) {
 	// on a different row, and that the list stays one list instead of two nearly
 	// identical ones.
 	dst_card = lv_obj_create(content);
-	lv_obj_set_size(dst_card, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(dst_card, lv_pct(100), TIMESET_ROW_H);
 	theme_menu_item(dst_card);
 	lv_obj_set_style_shadow_width(dst_card, 0, 0);
 	lv_obj_set_style_pad_hor(dst_card, 20, 0);
-	lv_obj_set_style_pad_ver(dst_card, 14, 0);
+	lv_obj_set_style_pad_ver(dst_card, 0, 0);
 	lv_obj_set_style_pad_gap(dst_card, 10, 0);
 	lv_obj_set_scrollable(dst_card, false);
 	lv_obj_set_flex_flow(dst_card, LV_FLEX_FLOW_ROW);
@@ -1228,11 +1237,11 @@ void timeset_init(gui_config_t *cfg) {
 	// 24 hour: below the rollers and above Confirm, where it is looked for -- it
 	// is decided while looking at the time being entered, not on another page.
 	lv_obj_t *h24_card = lv_obj_create(content);
-	lv_obj_set_size(h24_card, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(h24_card, lv_pct(100), TIMESET_ROW_H);
 	theme_menu_item(h24_card);
 	lv_obj_set_style_shadow_width(h24_card, 0, 0);
 	lv_obj_set_style_pad_hor(h24_card, 20, 0);
-	lv_obj_set_style_pad_ver(h24_card, 16, 0);
+	lv_obj_set_style_pad_ver(h24_card, 0, 0);
 	lv_obj_set_scrollable(h24_card, false);
 	lv_obj_set_flex_flow(h24_card, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(h24_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1250,6 +1259,7 @@ void timeset_init(gui_config_t *cfg) {
 	lv_obj_t *confirm = lv_btn_create(content);
 	confirm_btn = confirm;
 	lv_obj_set_size(confirm, 230, 64);
+	lv_obj_set_style_margin_top(confirm, 24, 0);
 	lv_obj_add_style(confirm, &theme_style_card, 0);
 	lv_obj_add_style(confirm, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_color(confirm, theme()->accent, 0);

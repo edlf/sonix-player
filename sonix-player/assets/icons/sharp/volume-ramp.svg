@@ -1,0 +1,4 @@
+<!-- Volume ramp outline: a wedge rising left to right, square-cornered to match
+     the Material Sharp set. topbar.c lays volume-ramp-fill.svg over it, cut to
+     the volume, so the wedge fills up as the volume rises. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M5 19H21V5Z"/></svg>
