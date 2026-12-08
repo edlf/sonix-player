@@ -36,7 +36,8 @@ extern lv_style_t theme_style_menu_item;
 // between entries. The last entry of a group -- the one before a heading, a
 // note, or the end of the list -- has none. Decided from where the entries
 // are, whenever the list lays out or a row moves, so it also holds for lists
-// that place a pool of rows by hand.
+// that place a pool of rows by hand. The row lights up while pressed
+// (theme_style_card_pressed).
 void theme_menu_item(lv_obj_t *obj);
 extern lv_style_t theme_style_text;
 extern lv_style_t theme_style_text_dim;

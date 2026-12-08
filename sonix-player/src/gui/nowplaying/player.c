@@ -10,7 +10,6 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
-#include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/confirm.h"
@@ -33,7 +32,6 @@
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
-#include "src/system/library/lrclib.h"
 #include "src/system/library/lyrics.h"
 #include "src/system/device/led.h"
 #include "src/system/playback/playlist.h"
@@ -555,13 +553,6 @@ static void set_over_cover(bool on) {
 	back_btn_over_cover(chevron_over);
 }
 
-// Told before the loaded track's artwork is freed. The screensaver borrows
-// those pixels and can still be up behind a blanked panel when a track
-// changes, so it has to let go first.
-static void (*cover_release_cb)(void);
-
-void player_set_cover_release_cb(void (*cb)(void)) { cover_release_cb = cb; }
-
 void player_cover_box(int *w, int *h) {
 	if (w) {
 		*w = cover_box_w;
@@ -857,10 +848,7 @@ static int studio_cover_size;
 // on a line plays from there. The column fades out at its top and bottom
 // edges the way a scrolling title does at its ends.
 //
-// The swipe is there on every file, words or not. On one without, it asks
-// whether to look for them on LRCLIB (lrclib.h); what is found is listed to
-// pick from (lyricsearch.h), the one picked is saved beside the file, and the
-// page comes in with it.
+// The swipe is there on every file, words or not. On one without, it says so.
 // ---------------------------------------------------------------------------
 
 #define LYRICS_FADE_PX 56
@@ -1272,57 +1260,6 @@ static void lyrics_star_to_head(bool up) {
 	}
 }
 
-// The button at the top right while the words are all the way in: it looks them
-// up on LRCLIB again, to pick others in their place. Beside the star or the
-// ellipsis where an arrangement keeps one up there, in the corner otherwise.
-#define LYRICS_FIND_BTN 56
-static lv_obj_t *lyrics_find_btn;
-static lv_obj_t *lyrics_find_icon;
-static lv_obj_t *lyrics_find_narrowed; // the names' column, made room in
-
-// The names at the top give up the button's width on both sides, so a long
-// title stays centred and stops short of it.
-static void lyrics_find_make_room(lv_obj_t *col) {
-	if (col == lyrics_find_narrowed) {
-		return;
-	}
-	if (lyrics_find_narrowed) {
-		int32_t w = lv_obj_get_style_width(lyrics_find_narrowed, 0);
-		lv_obj_set_width(lyrics_find_narrowed, w + 2 * LYRICS_FIND_BTN);
-	}
-	if (col) {
-		int32_t w = lv_obj_get_style_width(col, 0);
-		lv_obj_set_width(col, w - 2 * LYRICS_FIND_BTN);
-	}
-	lyrics_find_narrowed = col;
-}
-
-static void lyrics_find_sync(bool full) {
-	if (!lyrics_find_btn) {
-		return;
-	}
-	bool show = full && lyrics_now;
-	if (!show) {
-		lv_obj_set_hidden(lyrics_find_btn, true);
-		lyrics_find_make_room(NULL);
-		return;
-	}
-	int width = layout_studio_now ? studio_box_w : cover_box_w;
-	int beside = 0;
-	if (layout_studio_now && more_btn_obj) {
-		beside = lv_obj_get_width(more_btn_obj);
-	} else if (layout_alt_now && fav_btn_obj) {
-		beside = lv_obj_get_width(fav_btn_obj);
-	}
-	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
-	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
-	// The ink of the names beside it: white over the blurred sleeve, the
-	// theme's own over the page's background.
-	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
-	lv_obj_set_hidden(lyrics_find_btn, false);
-	lv_obj_move_foreground(lyrics_find_btn);
-}
-
 // Everything the swipe moves, at `progress` of the way from the sleeve (0)
 // to the words (LYRICS_FULL). Only positions change from one frame to the
 // next; at 0 every style touched is handed back, so the arrangement is
@@ -1338,7 +1275,6 @@ static void lyrics_progress_apply(int32_t progress) {
 		progress = LYRICS_FULL;
 	}
 	lyrics_progress = progress;
-	lyrics_find_sync(progress == LYRICS_FULL);
 	bool rest = progress == 0;
 	int32_t travel = cover_box_w - lyrics_pane_x;
 
@@ -1377,9 +1313,6 @@ static void lyrics_progress_apply(int32_t progress) {
 		lyrics_head_sync();
 		lv_obj_set_hidden(lyrics_head, false);
 		lv_obj_move_foreground(lyrics_head);
-		if (lyrics_find_btn && !lv_obj_is_hidden(lyrics_find_btn)) {
-			lv_obj_move_foreground(lyrics_find_btn);
-		}
 	} else {
 		lv_obj_set_hidden(lyrics_head, true);
 	}
@@ -1517,244 +1450,6 @@ static void lyrics_settle(void) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Words from LRCLIB, for a file with none
-// ---------------------------------------------------------------------------
-
-typedef struct {
-	char path[1024];
-	char title[256];
-	char artist[256];
-	char album[256];
-	int duration;
-	lrclib_result_t result;
-	lrclib_record_t *records;
-	int count;
-} lyrics_fetch_t;
-
-static bool lyrics_fetching; // one search at a time
-
-void player_lyrics_reload(const char *path) {
-	device_state_t state;
-	device_state_get(&state);
-	if (!path || strcmp(state.current_file, path) != 0) {
-		return;
-	}
-	// Read again, from the .lrc now beside the file. Words that were up stay up
-	// and change in place; otherwise the page is wanted, and comes in when the
-	// words arrive (lyrics_settle()).
-	bool up = lyrics_now;
-	lyrics_path[0] = '\0';
-	lyrics_request(&state);
-	if (!up) {
-		lyrics_commit(true);
-	}
-}
-
-static void lyrics_fetched(void *user) {
-	lyrics_fetch_t *job = user;
-	lyrics_fetching = false;
-	toast_busy_end();
-
-	switch (job->result) {
-	case LRCLIB_OK: {
-		// The list is for the track it was asked about, over the player it was
-		// asked from; with either gone it is no longer wanted.
-		device_state_t state;
-		device_state_get(&state);
-		if (sheet_open && strcmp(state.current_file, job->path) == 0) {
-			lyricsearch_open(job->path, job->records, job->count);
-			job->records = NULL;
-		}
-		break;
-	}
-	case LRCLIB_INSTRUMENTAL:
-		toast_plain("lyrics_instrumental");
-		break;
-	case LRCLIB_NOT_FOUND:
-		toast_plain("lyrics_not_found");
-		break;
-	case LRCLIB_NO_TAGS:
-		toast_error("lyrics_no_tags");
-		break;
-	default:
-		toast_error("lyrics_download_failed");
-		break;
-	}
-	lrclib_free(job->records, job->count);
-	free(job);
-}
-
-static void *lyrics_fetch_worker(void *arg) {
-	lyrics_fetch_t *job = arg;
-	job->result = lrclib_search(job->title, job->artist, job->album, job->duration, &job->records, &job->count);
-	if (!gui_post(lyrics_fetched, job)) {
-		lrclib_free(job->records, job->count);
-		free(job);
-	}
-	return NULL;
-}
-
-static void lyrics_search_run(void);
-
-// ---------------------------------------------------------------------------
-// Wi-Fi switched on for a search
-//
-// With Wi-Fi off the question offers to switch it on instead of searching; the
-// search then starts by itself once the link has an address, for the file that
-// was playing when the question was answered.
-// ---------------------------------------------------------------------------
-
-#define LYRICS_WIFI_POLL_MS 500
-#define LYRICS_WIFI_WAIT_MS 30000
-
-static lv_timer_t *lyrics_wifi_timer;
-static uint32_t lyrics_wifi_since;
-static char lyrics_wifi_path[1024];
-
-static bool lyrics_wifi_online(void) {
-	wifi_status_t wifi;
-	wifi_get_status(&wifi);
-	return wifi.state == WIFI_STATE_CONNECTED && wifi.ip[0] != '\0';
-}
-
-static void lyrics_wifi_wait_end(void) {
-	if (lyrics_wifi_timer) {
-		lv_timer_delete(lyrics_wifi_timer);
-		lyrics_wifi_timer = NULL;
-	}
-}
-
-static void lyrics_wifi_tick_cb(lv_timer_t *t) {
-	(void)t;
-	device_state_t state;
-	device_state_get(&state);
-	// Another track, or Wi-Fi switched off again: the search is no longer wanted.
-	if (!wifi_get_enabled() || strcmp(state.current_file, lyrics_wifi_path) != 0) {
-		lyrics_wifi_wait_end();
-		toast_busy_end();
-		return;
-	}
-	if (lyrics_wifi_online()) {
-		lyrics_wifi_wait_end();
-		toast_busy_end();
-		lyrics_search_run();
-		return;
-	}
-	if (lv_tick_elaps(lyrics_wifi_since) >= LYRICS_WIFI_WAIT_MS) {
-		lyrics_wifi_wait_end();
-		toast_busy_end();
-		toast_error("lyrics_wifi_failed");
-	}
-}
-
-static void lyrics_enable_wifi_cb(void *user) {
-	(void)user;
-	device_state_t state;
-	device_state_get(&state);
-	if (!state.current_file[0] || !playing_local_file(&state)) {
-		return;
-	}
-	snprintf(lyrics_wifi_path, sizeof(lyrics_wifi_path), "%s", state.current_file);
-	wifi_set_enabled(true);
-	lyrics_wifi_since = lv_tick_get();
-	if (!lyrics_wifi_timer) {
-		lyrics_wifi_timer = lv_timer_create(lyrics_wifi_tick_cb, LYRICS_WIFI_POLL_MS, NULL);
-	}
-	toast_busy_dismissable("lyrics_wifi_connecting");
-}
-
-// Wi-Fi is off and can be switched on: the question offers that in place of
-// the search.
-static bool lyrics_offer_wifi(void) {
-	if (lyrics_wifi_timer) {
-		toast_busy_dismissable("lyrics_wifi_connecting");
-		return true;
-	}
-	if (wifi_get_enabled() || !wifi_available()) {
-		return false;
-	}
-	confirm_show("lyrics_download_title", "lyrics_wifi_off_note", "lyrics_enable_wifi", lyrics_enable_wifi_cb, NULL);
-	return true;
-}
-
-// The file playing looked up on LRCLIB, on a thread of its own; what is found
-// is listed to pick from.
-static void lyrics_search_start(void) {
-	if (!lyrics_fetching && lyrics_offer_wifi()) {
-		return;
-	}
-	lyrics_search_run();
-}
-
-static void lyrics_search_run(void) {
-	if (lyrics_fetching) {
-		toast_busy_dismissable("lyrics_downloading");
-		return;
-	}
-	wifi_status_t wifi;
-	wifi_get_status(&wifi);
-	if (wifi.state != WIFI_STATE_CONNECTED) {
-		toast_error("lyrics_no_wifi");
-		return;
-	}
-	device_state_t state;
-	device_state_get(&state);
-	if (!state.current_file[0] || !playing_local_file(&state)) {
-		return;
-	}
-
-	lyrics_fetch_t *job = calloc(1, sizeof(*job));
-	if (!job) {
-		return;
-	}
-	snprintf(job->path, sizeof(job->path), "%s", state.current_file);
-	snprintf(job->title, sizeof(job->title), "%s", state.metadata.title);
-	// The track's own performer is who LRCLIB files it under; the album's
-	// artist only when the track names none.
-	snprintf(job->artist, sizeof(job->artist), "%s", state.metadata.artist[0] ? state.metadata.artist : state.metadata.album_artist);
-	snprintf(job->album, sizeof(job->album), "%s", state.metadata.album);
-	job->duration = (int)(state.progress_total_secs + 0.5);
-
-	pthread_t thread;
-	if (pthread_create(&thread, NULL, lyrics_fetch_worker, job) != 0) {
-		free(job);
-		return;
-	}
-	pthread_detach(thread);
-	lyrics_fetching = true;
-	// A tap puts the spinner away while LRCLIB is asked again after a failure;
-	// the list still opens when the answer comes.
-	toast_busy_dismissable("lyrics_downloading");
-}
-
-// The answer to the question below.
-static void lyrics_download_cb(void *user) {
-	(void)user;
-	lyrics_search_start();
-}
-
-// The button over the words: other words for the same file, in their place.
-static void lyrics_find_cb(lv_event_t *e) {
-	(void)e;
-	if (player_sheet_drag_active()) {
-		return;
-	}
-	lyrics_search_start();
-}
-
-// A swipe to the words of a file that has none.
-static void lyrics_offer_download(void) {
-	if (lyrics_fetching) {
-		toast_busy_dismissable("lyrics_downloading");
-		return;
-	}
-	if (lyrics_offer_wifi()) {
-		return;
-	}
-	confirm_show("lyrics_download_title", "lyrics_download_note", "lyrics_download", lyrics_download_cb, NULL);
-}
-
 // The swipe that pulls the page in (on the sleeve, right to left) or pushes it
 // out (on the words, left to right). `opening` is the user data. Sideways
 // only: a movement that reads as vertical is the column being scrolled, and
@@ -1844,7 +1539,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 		bool far = LV_ABS(dx) > cover_box_w / LYRICS_COMMIT_FRACTION;
 		if (asking) {
 			if (far) {
-				lyrics_offer_download();
+				toast_plain("lyrics_none");
 			}
 		} else {
 			lyrics_commit(opening ? far : !far);
@@ -1956,21 +1651,6 @@ static void lyrics_build(void) {
 	lv_obj_set_style_text_font(lyrics_head_artist, lv_obj_get_style_text_font(song_artist_label, 0), 0);
 	lv_obj_set_style_text_color(lyrics_head_artist, lv_color_make(200, 200, 200), 0);
 	scrolltext_apply(lyrics_head_artist);
-
-	lyrics_find_btn = lv_btn_create(player_screen);
-	lv_obj_set_ignore_layout(lyrics_find_btn, true);
-	lv_obj_set_size(lyrics_find_btn, LYRICS_FIND_BTN, LYRICS_FIND_BTN);
-	lv_obj_set_style_bg_opa(lyrics_find_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_shadow_width(lyrics_find_btn, 0, 0);
-	lv_obj_set_style_border_width(lyrics_find_btn, 0, 0);
-	lv_obj_set_ext_click_area(lyrics_find_btn, CORNER_BTN_EXT_CLICK);
-	lv_obj_add_event_cb(lyrics_find_btn, lyrics_find_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_hidden(lyrics_find_btn, true);
-	lyrics_find_icon = lv_image_create(lyrics_find_btn);
-	lv_image_set_src(lyrics_find_icon, &icon_lyrics_search);
-	lv_obj_add_style(lyrics_find_icon, &theme_style_icon, 0);
-	lv_obj_set_style_image_recolor_opa(lyrics_find_icon, LV_OPA_COVER, 0);
-	lv_obj_center(lyrics_find_icon);
 
 	// The sleeve is where the page is pulled in from.
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSED, (void *)(uintptr_t) true);
@@ -2731,10 +2411,6 @@ static void prefetch_next_cover(void) {
 // half of refresh_cover() that runs once it is known that the picture really is
 // changing.
 static void reload_cover(const char *filepath) {
-	if (cover_release_cb) {
-		cover_release_cb();
-	}
-
 	// Detach the old pixels before freeing them, so nothing can draw from a
 	// buffer that's already gone. The placeholder covers the gap while the
 	// worker decodes.
@@ -2961,17 +2637,6 @@ static void cover_poll_start(void) {
 	}
 	lv_timer_resume(cover_poll_timer);
 }
-
-// The artwork the player has already decoded for the loaded track, lent to
-// anything else that wants to draw it (the screensaver). NULL while a track
-// has no cover or its decode is still in flight -- never a stale pointer:
-// refresh_cover() zeroes both before the buffers are freed.
-const lv_image_dsc_t *player_cover_image(void) { return current_cover.pixels ? &current_cover.dsc : NULL; }
-
-const lv_image_dsc_t *player_backdrop_image(void) {
-	return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
-}
-
 
 // Repaints the bits that are coloured by hand, and rebuilds the blurred
 // artwork behind the controls -- it is dimmed towards the page background, so

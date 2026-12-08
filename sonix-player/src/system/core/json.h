@@ -4,8 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// A small JSON parser, for the API answers the player reads: GitHub's release
-// list (ota.c), AutoEQ's index, lrclib's lyrics and the clock's time sources.
+// A small JSON parser, for the API answers the player reads: AutoEQ's index
+// and the clock's time sources.
 // Searching the raw text for a key finds the first occurrence in whatever
 // object it happens to sit in; a real parser is the only way to read the right
 // field.

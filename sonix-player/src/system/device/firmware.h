@@ -5,8 +5,7 @@
 #include <stddef.h>
 
 // Firmware update from the microSD card -- the same two steps the stock
-// player does, and nothing more. An update from the internet (ota.h) puts the
-// file on the card first and then takes the same path.
+// player does, and nothing more.
 //
 // The recovery kernel performs the update itself. All the player has to do is
 // (1) confirm there is a .upt file on the card and (2) tell the bootloader to

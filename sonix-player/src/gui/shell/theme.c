@@ -104,6 +104,13 @@ static int refresh_cb_capacity;
 #define TINT_STRENGTH_DARK 0.30f
 #define TINT_STRENGTH_LIGHT 0.15f
 
+// The dark theme's window and panel are black, and black takes no tint (see
+// tint_with). With the tint on they are drawn from Adwaita's dark greys
+// instead -- the window #242424, the panels #1e1e1e -- so the accent's hue
+// shows across the background the way it did before the black.
+#define TINT_DARK_SCREEN lv_color_make(36, 36, 36)
+#define TINT_DARK_PANEL lv_color_make(30, 30, 30)
+
 // Gives a neutral the accent's hue while keeping exactly how light it is: the
 // brightest channel of the result is the brightest channel of the input. The
 // colour is never pulled towards the accent's own brightness, which is what
@@ -156,10 +163,16 @@ static void rebuild_active(void) {
 
 	float strength = base->dark ? TINT_STRENGTH_DARK : TINT_STRENGTH_LIGHT;
 	tinted = *base;
-	tinted.screen_bg = tint_with(base->screen_bg, base->accent, strength);
+	lv_color_t screen_bg = base->screen_bg;
+	lv_color_t panel = base->panel;
+	if (base->dark) {
+		screen_bg = TINT_DARK_SCREEN;
+		panel = TINT_DARK_PANEL;
+	}
+	tinted.screen_bg = tint_with(screen_bg, base->accent, strength);
 	tinted.surface = tint_with(base->surface, base->accent, strength);
 	tinted.surface_pressed = tint_with(base->surface_pressed, base->accent, strength);
-	tinted.panel = tint_with(base->panel, base->accent, strength);
+	tinted.panel = tint_with(panel, base->accent, strength);
 	tinted.cover_bg = tint_with(base->cover_bg, base->accent, strength);
 	// Text keeps the plain colours: the monochrome icons are recoloured with
 	// text_primary, and they are meant to come through the tint untouched.
@@ -257,6 +270,10 @@ static void menu_list_changed_cb(lv_event_t *e) {
 
 void theme_menu_item(lv_obj_t *obj) {
 	lv_obj_add_style(obj, &theme_style_menu_item, 0);
+	// Every row lights up while pressed. Taken off first so a page that
+	// already added it does not end up with it twice.
+	lv_obj_remove_style(obj, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_add_style(obj, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_user_flag(obj, MENU_ITEM_FLAG, true);
 	lv_obj_t *list = lv_obj_get_parent(obj);
 	if (list && !lv_obj_get_user_flag(list, MENU_LIST_FLAG)) {

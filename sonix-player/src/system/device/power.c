@@ -9,7 +9,6 @@
 #include "lvgl/src/misc/lv_timer_private.h"
 
 #include "src/system/audio/waveform.h"
-#include "src/system/device/ota.h"
 #include "src/system/device/system.h"
 #include "src/system/device/chargescale.h"
 
@@ -599,13 +598,12 @@ static uint32_t g_radio_park_after_ms = RADIO_PARK_AFTER_MS_DEFAULT;
 static bool g_wifi_parked; // this module switched it off, so it switches it back on
 static bool g_bt_parked;
 
-// Whether the network is the point rather than an idle drain: a firmware
-// update being fetched.
+// Whether the network is busy rather than an idle drain.
 static bool wifi_in_use(void) {
 	// A scan or a connect in flight counts as use: parking the radio out from
 	// under wpa_supplicant mid-association leaves the driver to sort out a
 	// teardown it did not expect.
-	return wifi_busy() || wifi_scan_running() || ota_busy();
+	return wifi_busy() || wifi_scan_running();
 }
 
 // Pushes the next suspend attempt out by the anti-hammer delay. A radio that has
@@ -651,8 +649,7 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   input_idle < POWER_TICK_MS * 4 ||	   // a key just pressed
 		   usbdac_is_active() ||				   // a computer feeding the DAC
 		   usb_storage_active() ||				   // the card exported over USB
-		   library_scan_running() ||			   // a scan, which is also writing to the card
-		   ota_busy();							   // a firmware update being fetched
+		   library_scan_running();				   // a scan, which is also writing to the card
 }
 
 static void park_bluetooth_now(void) {
@@ -1419,13 +1416,6 @@ static void standby_timers_set_paused(bool paused) {
 	}
 }
 
-// Called on the UI thread around a screen transition, and returning true if it
-// took over the frame. The GUI hangs the screensaver off it; nothing here knows
-// what it does.
-static bool (*g_wake_hook)(void);
-
-void power_set_wake_hook(bool (*cb)(void)) { g_wake_hook = cb; }
-
 void power_screen_off(void) {
 	waveform_set_screen_on(false); // told, but not a reason to stop -- see waveform.h
 	if (!g_screen_on) {
@@ -1448,21 +1438,6 @@ void power_screen_off(void) {
 	fade_to(BRIGHTNESS_MIN);   // smooth dim down
 	backlight_off();		   // and out, before the controller stops
 	screen_power(false);
-
-	// With the panel dark, draw what the next wake should open on straight
-	// into the framebuffer. Unblanking presents whatever the framebuffer
-	// already holds, and it holds the last thing drawn, so without this the
-	// page underneath flashes up before the screensaver however early the wake
-	// hook runs. Done here it costs one invisible frame and the wake shows the
-	// right thing from its very first scan-out.
-	if (g_wake_hook && g_wake_hook()) {
-		lv_obj_invalidate(lv_layer_top());
-		lv_obj_t *scr = lv_screen_active();
-		if (scr) {
-			lv_obj_invalidate(scr);
-		}
-		lv_refr_now(g_disp);
-	}
 
 	// Stop rendering entirely while the panel is dark (physical buttons live
 	// on their own threads, so they are still handled by the state machine).
@@ -1558,14 +1533,6 @@ void power_screen_on(void) {
 	// The clock first: the screen is about to show it, and a screen-off spell
 	// may well have included a suspend the system clock did not count.
 	clock_resync();
-
-	// Before anything is drawn: whatever wants to own the first frame of the
-	// wake (the screensaver) is raised here, while the panel is still blank.
-	// Called after the wake repaint, it would show the page underneath for a
-	// split second before appearing.
-	if (g_wake_hook) {
-		(void)g_wake_hook();
-	}
 
 	// The video mode first, while the panel is still blanked: the
 	// framebuffer takes it (and a pan, which it only notes) without the

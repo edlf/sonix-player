@@ -4,10 +4,10 @@
 #include "lvgl/lvgl.h"
 
 // The display and the touch panel, set up for LVGL: on the device the
-// framebuffer (page-flipped, rotatable) and the evdev touch panel, on the host
+// framebuffer (page-flipped) and the evdev touch panel, on the host
 // an SDL window, the mouse, and the keyboard as the case buttons. Pointer
 // tuning (kinetic scroll, taps that were drags) is the same on both. The
-// rest of the display interface -- wake, rotation, capture -- is declared in
+// rest of the display interface -- wake and capture -- is declared in
 // src/system/device/power.h and src/system/core/panel.h.
 
 // NULL when there is no display to draw on.

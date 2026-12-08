@@ -698,12 +698,6 @@ int main(void) {
 
 	gui_init(&gui_cfg);
 
-	// "Rotate screen", as it was left. After gui_init so there are screens to
-	// redraw, and before the first frame the user sees.
-	if (config_get_int("screen", "rotate_180", 0)) {
-		display_set_rotated(true);
-	}
-
 	// The USB-C port, allowed to take a peripheral. Before the volume restore
 	// below, so that a DAC already plugged in at boot is found and the level
 	// lands on it rather than on a CS43198 nobody is listening to.

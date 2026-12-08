@@ -233,14 +233,6 @@ void display_wake_begin(lv_display_t *disp) { (void)disp; }
 void display_wake_end(lv_display_t *disp) { (void)disp; }
 
 
-// The simulator draws through SDL, which owns its own texture: there is no
-// framebuffer page to rotate into. The setting is still remembered so the
-// switch behaves the same way, it just has nothing to turn upside down.
-static bool host_rotated;
-bool display_rotation_supported(void) { return false; }
-bool display_get_rotated(void) { return host_rotated; }
-void display_set_rotated(bool rotated) { host_rotated = rotated; }
-
 // The touch panel on the simulator is the mouse inside the SDL window: there
 // is no evdev node.
 const char *panel_touch_device(void) { return NULL; }
@@ -303,124 +295,9 @@ static uint8_t *fb_mem;
 static size_t fb_page_size;
 static struct fb_var_screeninfo fb_var;
 
-// ---------------------------------------------------------------------------
-// 180 degree rotation ("Rotate screen")
-//
-// LVGL 9.1 has no display rotation of its own (it arrives in 9.2), and the
-// panel cannot be told to scan out upside down. So when the option is on the
-// rendering moves off the framebuffer: LVGL draws into ONE full-screen RAM
-// page, and what it draws is copied into the framebuffer turned through 180
-// degrees. Unrotated, LVGL renders straight into the mapped pages, with no
-// copy at all.
-//
-// One RAM page, not two, deliberately. With two, LVGL's direct mode keeps
-// them coherent by re-drawing the previous frame's areas into the buffer it
-// is rendering into, but it does not flush those areas, because for LVGL the
-// buffer is the framebuffer -- and with the copy in between, the framebuffer
-// page would never receive them. A single RAM page always holds the whole
-// current frame, and the code below keeps its own record of what each
-// framebuffer page is still missing.
-//
-// The touch panel is turned with it, by inverting the evdev calibration.
-// ---------------------------------------------------------------------------
-
-static lv_display_t *fb_display;   // the page-flipping display, NULL on the fallback
-static lv_indev_t *fb_touch;	   // so the calibration can be flipped with the screen
-static bool fb_rotated;
-static uint8_t *rot_page;		   // the RAM page LVGL draws into while rotated
-
-// What this frame touched, and what each framebuffer page has not been given
-// yet (a bounding box each -- cheap, and a frame's damage is one region in
-// practice). Empty is x1 > x2.
-static lv_area_t rot_frame_dirty;
-static lv_area_t rot_page_pending[2];
-
-static void area_clear(lv_area_t *a) {
-	a->x1 = 1;
-	a->y1 = 1;
-	a->x2 = 0;
-	a->y2 = 0;
-}
-
-static bool area_is_empty(const lv_area_t *a) { return a->x1 > a->x2 || a->y1 > a->y2; }
-
-static void area_merge(lv_area_t *into, const lv_area_t *add) {
-	if (area_is_empty(add)) {
-		return;
-	}
-	if (area_is_empty(into)) {
-		*into = *add;
-		return;
-	}
-	if (add->x1 < into->x1) {
-		into->x1 = add->x1;
-	}
-	if (add->y1 < into->y1) {
-		into->y1 = add->y1;
-	}
-	if (add->x2 > into->x2) {
-		into->x2 = add->x2;
-	}
-	if (add->y2 > into->y2) {
-		into->y2 = add->y2;
-	}
-}
-
-static void area_set_full(lv_area_t *a) {
-	a->x1 = 0;
-	a->y1 = 0;
-	a->x2 = (int32_t)fb_var.xres - 1;
-	a->y2 = (int32_t)fb_var.yres - 1;
-}
-
-// Copies one dirty rectangle into `dst` (a whole framebuffer page) rotated by
-// 180 degrees: the pixel at (x, y) lands at (W-1-x, H-1-y).
-static void blit_rotated_180(uint16_t *dst, const uint16_t *src, const lv_area_t *area, int32_t width,
-							 int32_t height) {
-	int32_t x1 = area->x1 < 0 ? 0 : area->x1;
-	int32_t y1 = area->y1 < 0 ? 0 : area->y1;
-	int32_t x2 = area->x2 >= width ? width - 1 : area->x2;
-	int32_t y2 = area->y2 >= height ? height - 1 : area->y2;
-
-	for (int32_t y = y1; y <= y2; y++) {
-		const uint16_t *src_row = src + (size_t)y * width;
-		uint16_t *dst_row = dst + (size_t)(height - 1 - y) * width;
-		for (int32_t x = x1; x <= x2; x++) {
-			dst_row[width - 1 - x] = src_row[x];
-		}
-	}
-}
-
 static void fb_pan_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
-	bool second_page;
-
-	if (fb_rotated) {
-		// Collect this frame's damage; the copy happens once, on the last
-		// area, into the page that is NOT on screen.
-		area_merge(&rot_frame_dirty, area);
-		if (!lv_display_flush_is_last(disp)) {
-			lv_display_flush_ready(disp);
-			return;
-		}
-
-		second_page = (fb_var.yoffset == 0); // flip to the other page
-		int target = second_page ? 1 : 0;
-
-		// Everything this page still owes, plus what just changed.
-		lv_area_t redraw = rot_page_pending[target];
-		area_merge(&redraw, &rot_frame_dirty);
-
-		if (!area_is_empty(&redraw)) {
-			blit_rotated_180((uint16_t *)(fb_mem + (second_page ? fb_page_size : 0)), (const uint16_t *)px, &redraw,
-							 (int32_t)fb_var.xres, (int32_t)fb_var.yres);
-		}
-
-		area_clear(&rot_page_pending[target]);
-		area_merge(&rot_page_pending[target ? 0 : 1], &rot_frame_dirty); // the other page still owes it
-		area_clear(&rot_frame_dirty);
-	} else {
-		second_page = (px >= fb_mem + fb_page_size);
-	}
+	(void)area;
+	bool second_page = (px >= fb_mem + fb_page_size);
 
 	if (lv_display_flush_is_last(disp)) {
 		fb_var.yoffset = second_page ? fb_var.yres : 0;
@@ -507,7 +384,6 @@ static lv_display_t *try_panned_display(void) {
 	lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
 						   LV_DISPLAY_RENDER_MODE_DIRECT);
 	lv_display_set_flush_cb(disp, fb_pan_flush_cb);
-	fb_display = disp;
 
 	printf("fb: double-buffered, page flip on FBIOPAN_DISPLAY (%ux%u)\n", fb_var.xres, fb_var.yres);
 	return disp;
@@ -516,10 +392,7 @@ static lv_display_t *try_panned_display(void) {
 // A copy of what the panel is showing right now.
 //
 // fb_var.yoffset says which of the two pages is on screen, and the flush
-// updates it at every swap: zero is the first page, yres the second. Nothing
-// else is needed, not even whether rotation is on, because while rotated the
-// framebuffer already holds the turned image, which is exactly what is
-// visible.
+// updates it at every swap: zero is the first page, yres the second.
 uint16_t *display_capture_frame(int *out_w, int *out_h) {
 	if (!fb_mem || fb_page_size == 0) {
 		return NULL; // plain fbdev fallback, no second page
@@ -592,79 +465,12 @@ void display_wake_end(lv_display_t *disp) {
 	lv_linux_fbdev_set_force_refresh(disp, false);
 }
 
-// Frees the RAM pages once the refresh that may still be reading them is
-// over: an async call runs at the top of the next lv_timer_handler pass.
-static void free_rot_pages_cb(void *unused) {
-	(void)unused;
-	if (fb_rotated) {
-		return; // turned back on in the meantime
-	}
-	free(rot_page);
-	rot_page = NULL;
-}
-
-bool display_rotation_supported(void) { return fb_display != NULL; }
-
 // The node lv_evdev_create() actually opened. Remembered because the input
 // threads must watch exactly that one instead of guessing: touch is event1 on
 // this device, but the event0 fallback exists because that is not guaranteed.
 static char fb_touch_node[32];
 
 const char *panel_touch_device(void) { return fb_touch_node[0] ? fb_touch_node : NULL; }
-
-bool display_get_rotated(void) { return fb_rotated; }
-
-void display_set_rotated(bool rotated) {
-	if (!fb_display || rotated == fb_rotated) {
-		return;
-	}
-
-	if (rotated) {
-		if (!rot_page) {
-			rot_page = malloc(fb_page_size);
-		}
-		if (!rot_page) {
-			fprintf(stderr, "fb: no memory for the rotated page (%zu bytes)\n", fb_page_size);
-			return;
-		}
-		memset(rot_page, 0, fb_page_size);
-
-		// Both framebuffer pages still hold the picture the right way up, so
-		// they each owe a full frame.
-		area_clear(&rot_frame_dirty);
-		area_set_full(&rot_page_pending[0]);
-		area_set_full(&rot_page_pending[1]);
-
-		lv_display_set_buffers(fb_display, rot_page, NULL, (uint32_t)fb_page_size, LV_DISPLAY_RENDER_MODE_DIRECT);
-		fb_rotated = true;
-	} else {
-		lv_display_set_buffers(fb_display, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
-							   LV_DISPLAY_RENDER_MODE_DIRECT);
-		fb_rotated = false;
-		lv_async_call(free_rot_pages_cb, NULL);
-	}
-
-	// The touch panel turns with the picture: an inverted calibration maps
-	// the top-left corner of the glass to the bottom-right of the screen.
-	if (fb_touch) {
-		if (fb_rotated) {
-			lv_evdev_set_calibration(fb_touch, (int)fb_var.xres - 1, (int)fb_var.yres - 1, 0, 0);
-		} else {
-			lv_evdev_set_calibration(fb_touch, 0, 0, (int)fb_var.xres - 1, (int)fb_var.yres - 1);
-		}
-	}
-
-	// Both framebuffer pages still hold the picture the other way up. One
-	// invalidation is enough: the page bookkeeping above already has each
-	// page owing a full frame, so the next two flips repaint them both. No
-	// lv_refr_now() here, because this runs inside a settings event handler
-	// and rendering from one is unsafe.
-	lv_obj_invalidate(lv_screen_active());
-	lv_obj_invalidate(lv_layer_top());
-	lv_obj_invalidate(lv_layer_sys());
-
-	printf("fb: rotation %s\n", fb_rotated ? "on (180 degrees)" : "off");
-}
 
 // The touch panel among /dev/input/event*.
 //
@@ -766,7 +572,6 @@ static lv_display_t *init_target_display(void) {
 	if (touch) {
 		lv_indev_set_display(touch, disp);
 		tune_pointer(touch);
-		fb_touch = touch;
 		printf("Touch screen input driver successfully registered.\n");
 	} else {
 		fprintf(stderr, "Warning: No touch input device found.\n");

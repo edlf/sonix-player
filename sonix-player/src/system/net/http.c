@@ -26,8 +26,8 @@
 // The last failure, for the caller to show
 // ---------------------------------------------------------------------------
 //
-// Per thread, because there are several independent users (the update
-// check, lrclib, AutoEQ, the clock), and one must not overwrite another's
+// Per thread, because there are several independent users (AutoEQ, the
+// clock), and one must not overwrite another's
 // reason. Only failures that a person could act on are recorded -- a wrong
 // clock, a missing certificate bundle -- because the point is a message worth
 // putting on the screen, not a log line.

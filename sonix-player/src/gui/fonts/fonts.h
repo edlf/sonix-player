@@ -56,7 +56,6 @@ extern lv_font_t font_ui_36_bold;
 // The letter shown in the middle of the screen while the A-Z list index is in
 // use: one letter at a time, and it has to read from a distance.
 extern lv_font_t font_ui_64_bold;
-extern lv_font_t font_ui_72; // the screensaver's clock, nothing else is this big
 
 // Loads the faces and fills the objects above. Must run after lv_init() (it
 // uses LVGL's FreeType binding) and before the first widget is created.

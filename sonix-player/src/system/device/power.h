@@ -63,16 +63,6 @@ void power_init(const power_config_t *cfg, lv_display_t *disp);
 void display_wake_begin(lv_display_t *disp);
 void display_wake_end(lv_display_t *disp);
 
-// Screen rotation: turns the picture (and the touch panel with it) through
-// 180 degrees. Also implemented by display.c, for the same reason -- only the
-// display owner knows how the framebuffer is being fed. LVGL 9.1 has no
-// rotation of its own, so this switches rendering to RAM pages that are
-// copied into the framebuffer upside down. Unsupported (and a no-op) on the
-// plain fbdev fallback and on the host build.
-bool display_rotation_supported(void);
-bool display_get_rotated(void);
-void display_set_rotated(bool rotated);
-
 // A copy of what is on screen right now, in RGB565, for screenshots. Lives in
 // display.c for the same reason as the three above: only the framebuffer owner
 // knows which of the two pages is the visible one.
@@ -141,13 +131,6 @@ void power_pause_in_standby(lv_timer_t *timer);
 // own period -- and run once immediately -- at the wake.
 void power_slow_in_standby(lv_timer_t *timer, uint32_t standby_period_ms);
 
-// A hook run on the UI thread at both ends of a screen-off: once with the
-// panel freshly dark (so whatever it puts up is what the framebuffer holds,
-// and the next wake opens on it rather than on the page) and once as the panel
-// comes back. The GUI uses it for the screensaver; power.c has no idea what it
-// does. It returns true if it put something on screen, which is what tells
-// power.c whether the extra repaint is worth doing. NULL clears it.
-void power_set_wake_hook(bool (*cb)(void));
 // Queue a power-button short-press. Consumed on the next state-machine tick,
 // which toggles the screen (or is absorbed as the wake event after suspend).
 void power_notify_power_button(void);

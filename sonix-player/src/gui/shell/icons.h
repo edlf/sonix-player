@@ -144,7 +144,6 @@ extern const lv_image_dsc_t icon_shuffle_repeat;
 extern const lv_image_dsc_t icon_arrow_down_up;
 extern const lv_image_dsc_t icon_star;
 extern const lv_image_dsc_t icon_star_filled;
-extern const lv_image_dsc_t icon_lyrics_search;
 extern const lv_image_dsc_t icon_refresh;
 extern const lv_image_dsc_t icon_zap;
 extern const lv_image_dsc_t icon_zap_off;

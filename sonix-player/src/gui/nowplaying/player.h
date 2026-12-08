@@ -23,10 +23,6 @@ void player_refresh_now_playing(void);
 // Redraws only the artist line, after "Use track artist" has been switched.
 void player_refresh_artist(void);
 
-// Reads the lyrics of `path` again, once an .lrc has been saved beside it, and
-// brings their page in when it is the file playing.
-void player_lyrics_reload(const char *path);
-
 // ---------------------------------------------------------------------------
 // The three arrangements of the now-playing page
 //
@@ -121,18 +117,6 @@ void player_restore_index(library_index_t *ix, int start_index, const char *cons
 void player_restore_list(const char *const *list, int count, int start_index, bool custom, const char *filepath,
 						 double position);
 
-// The loaded track's artwork, already decoded and scaled by the player: the
-// cover itself, and the blurred copy the controls are drawn on. NULL when the
-// track has no artwork (or its decode has not landed yet). Borrowed, not
-// owned -- the player frees these at the next track change, so nothing may
-// keep them across one.
-const lv_image_dsc_t *player_cover_image(void);
-const lv_image_dsc_t *player_backdrop_image(void);
-
-// Registers a callback run immediately before that artwork is freed, so
-// whoever borrowed it can drop its references first. One at a time; NULL
-// clears it.
-void player_set_cover_release_cb(void (*cb)(void));
 
 // The size the standard arrangement draws the cover at. A page that shows the
 // same cover asks for it at this size, so the player's table of covers serves

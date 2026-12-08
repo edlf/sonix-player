@@ -716,6 +716,54 @@ static void cancel_cb(lv_event_t *e) {
 	panel_close();
 }
 
+// Swiping right goes back, as on every other page: these two are panels on
+// the top layer rather than screens, so the switcher's back gesture never
+// reaches them. LVGL's gesture event bubbles up from whatever was touched to
+// the first object that does not pass it on -- the panel, so one handler
+// there covers its rollers and rows too. The page slides
+// off to the right and then closes exactly as its back button does.
+//
+// Not on the first-boot showing of the date and time: there it is a step of
+// the setup, with no way back (see cancel_btn). The time zone list can always
+// go back, to the date and time.
+#define SWIPE_BACK_MS 180
+
+static void swipe_back_done_cb(lv_anim_t *a) {
+	lv_obj_t *obj = a->var;
+	if (obj == tz_panel) {
+		tz_close();
+	} else {
+		cancel_cb(NULL);
+	}
+	lv_obj_set_x(obj, 0);
+}
+
+static void swipe_back_x_cb(void *obj, int32_t x) { lv_obj_set_x(obj, x); }
+
+static void swipe_back_cb(lv_event_t *e) {
+	lv_obj_t *obj = lv_event_get_current_target(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev || lv_indev_get_gesture_dir(indev) != LV_DIR_RIGHT) {
+		return;
+	}
+	if (obj == panel && first_boot) {
+		return;
+	}
+	if (lv_anim_get(obj, swipe_back_x_cb)) {
+		return; // already going
+	}
+	lv_indev_wait_release(indev);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, obj);
+	lv_anim_set_exec_cb(&a, swipe_back_x_cb);
+	lv_anim_set_values(&a, 0, lv_obj_get_width(obj));
+	lv_anim_set_duration(&a, SWIPE_BACK_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+	lv_anim_set_completed_cb(&a, swipe_back_done_cb);
+	lv_anim_start(&a);
+}
+
 bool timeset_needed(void) { return !clock_is_set(); }
 
 // Puts the five rollers back on what the clock now says. Needed when the page
@@ -863,6 +911,8 @@ static void timeset_refresh_theme(void) {
 // there, so a second panel is laid over it, as the language page does.
 static void build_timezone_panel(gui_config_t *cfg) {
 	tz_panel = lv_obj_create(lv_layer_top());
+	lv_obj_add_event_cb(tz_panel, swipe_back_cb, LV_EVENT_GESTURE, NULL);
+	lv_obj_set_gesture_bubble(tz_panel, false); // the gesture ends here, see swipe_back_cb
 	lv_obj_set_size(tz_panel, cfg->screen_width, cfg->screen_height);
 	lv_obj_align(tz_panel, LV_ALIGN_TOP_LEFT, 0, 0);
 	lv_obj_add_style(tz_panel, &theme_style_screen, 0);
@@ -979,6 +1029,8 @@ void timeset_init(gui_config_t *cfg) {
 	}
 
 	panel = lv_obj_create(lv_layer_top());
+	lv_obj_add_event_cb(panel, swipe_back_cb, LV_EVENT_GESTURE, NULL);
+	lv_obj_set_gesture_bubble(panel, false); // the gesture ends here, see swipe_back_cb
 	lv_obj_set_size(panel, cfg->screen_width, cfg->screen_height);
 	lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 0, 0);
 	lv_obj_add_style(panel, &theme_style_screen, 0);

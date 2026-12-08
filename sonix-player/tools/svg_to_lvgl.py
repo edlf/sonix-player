@@ -252,9 +252,6 @@ ICONS = [
     ("arrow-down-up.svg", "arrow_down_up", 34),
     ("star.svg", "star", 32),
     ("star-filled.svg", "star_filled", 32),
-    # Over the lyrics, beside the star or the ellipsis: look the words up again
-    # on LRCLIB, to replace them. The star's size, since the two sit together.
-    ("lyrics-search.svg", "lyrics_search", 32),
     ("refresh.svg", "refresh", 34), # the Processes page's refresh
     # The DAC page's charging toggle.
     ("zap.svg", "zap", 34),

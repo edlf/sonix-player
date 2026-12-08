@@ -1496,58 +1496,6 @@ bool cover_load_image_file(const char *path, int box_w, int box_h, cover_fit_t f
 	return ok;
 }
 
-bool cover_load_screensaver_images(const char *path, int w, int h, cover_image_t *image_out, int strip_w,
-								  int strip_h, cover_image_t *strip_out) {
-	if (image_out)
-		memset(image_out, 0, sizeof(*image_out));
-	if (strip_out)
-		memset(strip_out, 0, sizeof(*strip_out));
-	if (!path || !path[0] || !image_out || !strip_out)
-		return false;
-
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return false;
-	fseek(f, 0, SEEK_END);
-	long size = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	if (size <= 0 || (size_t)size > ALBUMART_MAX_BYTES) {
-		fclose(f);
-		return false;
-	}
-	uint8_t *data = malloc((size_t)size);
-	if (!data) {
-		fclose(f);
-		return false;
-	}
-	size_t got = fread(data, 1, (size_t)size, f);
-	fclose(f);
-	if (got != (size_t)size) {
-		free(data);
-		return false;
-	}
-
-	// One decode, two pictures, as on the player screen -- except that the
-	// blurred one comes from the bottom of the same photograph rather than from
-	// the middle of it.
-	image_request_t reqs[2] = {
-		{.w = w, .h = h, .fit = COVER_FIT_COVER, .backdrop = false, .from_bottom = false},
-		{.w = strip_w, .h = strip_h, .fit = COVER_FIT_COVER, .backdrop = true, .from_bottom = true},
-	};
-	cover_image_t results[2];
-	bool ok = build_images_safely(data, got, reqs, 2, results);
-	free(data);
-
-	if (!ok) {
-		cover_free(&results[0]);
-		cover_free(&results[1]);
-		return false;
-	}
-	*image_out = results[0];
-	*strip_out = results[1];
-	return true;
-}
-
 // The size, with four kilobytes from each end folded in. Not the whole picture:
 // hashing four megabytes on this processor would cost more than the question is
 // worth, and two different covers that agree on their length and on both ends

@@ -29,9 +29,7 @@ typedef struct {
 static slot_t slots[COVERLOADER_SLOTS];
 
 // One file, two pictures out of a single decode: the player's cover and its
-// blurred backdrop, or the screensaver's photograph and the blurred block over
-// its lower part. Same shape and same generation discipline as the slots; the
-// only difference between the two is which loader turns the file into the pair.
+// blurred backdrop. Same shape and same generation discipline as the slots.
 typedef struct {
 	char path[512];
 	int first_w, first_h;
@@ -79,7 +77,6 @@ static struct {
 } prefetch_job;
 
 static dual_job_t player_job;
-static dual_job_t saver_job;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wakeup = PTHREAD_COND_INITIALIZER;
@@ -194,7 +191,7 @@ static void *worker(void *arg) {
 		pthread_mutex_lock(&lock);
 
 		while (next_pending() < 0 && !(id_on_worker && player_id_job.pending && !player_id_job.running) &&
-			   !(player_job.pending && !player_job.running) && !(saver_job.pending && !saver_job.running) &&
+			   !(player_job.pending && !player_job.running) &&
 			   !prefetch_job.pending) {
 			pthread_cond_wait(&wakeup, &lock);
 		}
@@ -215,12 +212,6 @@ static void *worker(void *arg) {
 		}
 
 		int index = next_pending();
-		if (index < 0 && saver_job.pending && !saver_job.running) {
-			// It is a picture for a screen that is off, and nothing on screen is
-			// waiting for it.
-			run_dual_job(&saver_job, cover_load_screensaver_images); // returns unlocked
-			continue;
-		}
 		if (index < 0 && prefetch_job.pending) {
 			// Last of all: a guess at what comes next, wanted by nobody yet.
 			char path[sizeof(prefetch_job.path)];
@@ -562,19 +553,5 @@ void coverloader_prefetch_player(const char *path, int cover_w, int cover_h) {
 	prefetch_job.h = cover_h;
 	prefetch_job.pending = true;
 	pthread_cond_signal(&wakeup);
-	pthread_mutex_unlock(&lock);
-}
-
-void coverloader_request_screensaver(const char *path, int w, int h, int strip_w, int strip_h) {
-	dual_request(&saver_job, path, w, h, strip_w, strip_h);
-}
-
-bool coverloader_take_screensaver(cover_image_t *image, cover_image_t *strip, bool *finished) {
-	return dual_take(&saver_job, image, strip, finished);
-}
-
-void coverloader_release_screensaver(void) {
-	pthread_mutex_lock(&lock);
-	dual_discard(&saver_job);
 	pthread_mutex_unlock(&lock);
 }

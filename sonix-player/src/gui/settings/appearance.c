@@ -6,7 +6,6 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/settings/bootlogopage.h"
-#include "src/gui/shell/corners.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -18,11 +17,9 @@ lv_obj_t *appearance_screen;
 
 static lv_obj_t *btn_dark;
 static lv_obj_t *btn_light;
-static lv_obj_t *btn_clock[4]; // left / centre / right / hidden
 static lv_obj_t *btn_accent[THEME_ACCENT_COUNT]; // the coloured circles
 static lv_obj_t *tint_toggle;
 static lv_obj_t *battery_percent_toggle;
-static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
 // The status bar draws the battery either way; this setting is only about the
 // number beside it, and is on by default.
@@ -32,11 +29,6 @@ static void battery_percent_cb(lv_event_t *e) {
 	topbar_set_battery_percent(shown);
 	config_set_int("screen", "battery_percent", shown ? 1 : 0);
 	config_save();
-}
-
-static void rounded_corners_cb(lv_event_t *e) {
-	(void)e;
-	corners_set_enabled(lv_obj_has_state(rounded_corners_toggle, LV_STATE_CHECKED));
 }
 
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
@@ -117,48 +109,6 @@ static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index) {
 	return btn;
 }
 
-// Paints the clock-position pills the same way: accent on the active one.
-static void refresh_clock_buttons(void) {
-	int active = (int)config_get_int("screen", "clock_pos", TOPBAR_CLOCK_CENTER);
-	for (int i = 0; i < 4; i++) {
-		if (!btn_clock[i]) {
-			continue;
-		}
-		if (i == active) {
-			lv_obj_set_style_bg_color(btn_clock[i], theme()->accent, 0);
-			lv_obj_set_style_text_color(lv_obj_get_child(btn_clock[i], 0), lv_color_white(), 0);
-		} else {
-			lv_obj_set_style_bg_color(btn_clock[i], theme()->surface_pressed, 0);
-			lv_obj_set_style_text_color(lv_obj_get_child(btn_clock[i], 0), theme()->text_primary, 0);
-		}
-	}
-}
-
-static void clock_pos_cb(lv_event_t *e) {
-	int pos = (int)(intptr_t)lv_event_get_user_data(e);
-	config_set_int("screen", "clock_pos", pos);
-	config_save();
-	topbar_set_clock_position(pos);
-	refresh_clock_buttons();
-}
-
-static lv_obj_t *make_clock_choice(lv_obj_t *parent, const char *text, int pos) {
-	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
-	lv_obj_set_style_pad_hor(btn, 14, 0);
-	lv_obj_set_style_radius(btn, 0, 0); // Adwaita pill button
-	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_add_event_cb(btn, clock_pos_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pos);
-
-	lv_obj_t *label = lv_label_create(btn);
-	lv_label_set_text(label, tr(text));
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
-	lv_obj_center(label);
-
-	return btn;
-}
-
 static void pick_cb(lv_event_t *e) {
 	bool dark = (bool)(uintptr_t)lv_event_get_user_data(e);
 	theme_set_dark(dark);
@@ -215,43 +165,7 @@ void appearance_init(gui_config_t *cfg) {
 	btn_dark = make_choice(row, "appearance_dark", true);
 	btn_light = make_choice(row, "appearance_light", false);
 
-	// A second card: where the clock sits in the status bar.
-	lv_obj_t *clock_card = lv_obj_create(container);
-	lv_obj_set_width(clock_card, lv_pct(100));
-	lv_obj_set_height(clock_card, LV_SIZE_CONTENT);
-	theme_menu_item(clock_card);
-	lv_obj_set_style_shadow_width(clock_card, 0, 0);
-	lv_obj_set_style_pad_all(clock_card, 20, 0);
-	lv_obj_set_style_pad_gap(clock_card, 18, 0);
-	lv_obj_set_scrollable(clock_card, false);
-	lv_obj_set_event_bubble(clock_card, true);
-	lv_obj_set_flex_flow(clock_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(clock_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *clock_name = lv_label_create(clock_card);
-	lv_label_set_text(clock_name, tr("appearance_clock_position"));
-	lv_obj_add_style(clock_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(clock_name, &font_ui_24, 0);
-
-	lv_obj_t *clock_row = lv_obj_create(clock_card);
-	lv_obj_set_size(clock_row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(clock_row, 0, 0);
-	lv_obj_set_style_border_width(clock_row, 0, 0);
-	lv_obj_set_style_pad_all(clock_row, 0, 0);
-	lv_obj_set_style_pad_gap(clock_row, 10, 0);
-	lv_obj_set_scrollable(clock_row, false);
-	// Wrapped, not a single line: four pills of translated words do not fit
-	// across 480 pixels in every language, and one that does not fit is drawn
-	// off the card rather than shrunk.
-	lv_obj_set_flex_flow(clock_row, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(clock_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-
-	btn_clock[TOPBAR_CLOCK_LEFT] = make_clock_choice(clock_row, "left", TOPBAR_CLOCK_LEFT);
-	btn_clock[TOPBAR_CLOCK_CENTER] = make_clock_choice(clock_row, "centre", TOPBAR_CLOCK_CENTER);
-	btn_clock[TOPBAR_CLOCK_RIGHT] = make_clock_choice(clock_row, "right", TOPBAR_CLOCK_RIGHT);
-	btn_clock[TOPBAR_CLOCK_HIDDEN] = make_clock_choice(clock_row, "hide", TOPBAR_CLOCK_HIDDEN);
-
-	// A third card: the accent colour, as a row of coloured circles.
+	// A second card: the accent colour, as a row of coloured circles.
 	lv_obj_t *accent_card = lv_obj_create(container);
 	lv_obj_set_width(accent_card, lv_pct(100));
 	lv_obj_set_height(accent_card, LV_SIZE_CONTENT);
@@ -317,18 +231,10 @@ void appearance_init(gui_config_t *cfg) {
 		lv_obj_add_state(battery_percent_toggle, LV_STATE_CHECKED);
 	}
 
-	// Rounds off the four corners of the screen, over every page and overlay.
-	settingsrow_toggle(container, "appearance_rounded_corners", &rounded_corners_toggle, rounded_corners_cb);
-	if (corners_enabled()) {
-		lv_obj_add_state(rounded_corners_toggle, LV_STATE_CHECKED);
-	}
-
 	refresh_buttons();
-	refresh_clock_buttons();
 	refresh_accent_buttons();
 	refresh_text_size_pills();
 	theme_register_refresh(refresh_buttons);
 	theme_register_refresh(refresh_text_size_pills);
-	theme_register_refresh(refresh_clock_buttons);
 	theme_register_refresh(refresh_accent_buttons);
 }

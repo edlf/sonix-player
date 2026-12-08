@@ -667,33 +667,6 @@ static void timer_update_cb(lv_timer_t *timer) {
 	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate);
 }
 
-// Where the clock sits in the bar: centred on its own, first in the volume group
-// on the left, or last in the battery group on the right. Re-parenting is all it
-// takes, since the two side groups are flex rows and their layout absorbs it.
-void topbar_set_clock_position(int pos) {
-	if (!clock_label) {
-		return;
-	}
-
-	if (pos == TOPBAR_CLOCK_HIDDEN) {
-		lv_obj_set_hidden(clock_label, true);
-		return;
-	}
-	lv_obj_set_hidden(clock_label, false);
-
-	if (pos == TOPBAR_CLOCK_LEFT) {
-		lv_obj_set_parent(clock_label, container_left);
-		lv_obj_move_to_index(clock_label, 0); // before the volume number
-		lv_obj_set_align(clock_label, LV_ALIGN_DEFAULT);
-	} else if (pos == TOPBAR_CLOCK_RIGHT) {
-		lv_obj_set_parent(clock_label, container_right); // appended, so it lands right of the battery
-		lv_obj_set_align(clock_label, LV_ALIGN_DEFAULT);
-	} else {
-		lv_obj_set_parent(clock_label, top_bar);
-		lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
-	}
-}
-
 // Re-runs the battery paint so its colours follow a theme switch. The reading
 // is thrown away first, or the poll would see the same numbers as last time and
 // keep the old colours.
@@ -952,7 +925,6 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(clock_label, &theme_style_text, 0);
 	lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
 	topbar_refresh_clock();
-	topbar_set_clock_position((int)config_get_int("screen", "clock_pos", TOPBAR_CLOCK_CENTER));
 
 	// The tint's two styles, after the theme's so that they win over it; empty
 	// until a tinted page is shown (topbar_tint_on_screen).

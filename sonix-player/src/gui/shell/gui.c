@@ -11,16 +11,13 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/ccsettings.h"
-#include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/bluetooth/airpodspage.h"
 #include "src/gui/settings/appearance.h"
 #include "src/gui/bluetooth/btaudio.h"
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
-#include "src/gui/shell/corners.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/settings/kblayoutpage.h"
-#include "src/gui/settings/screensaver.h"
 #include "src/gui/settings/devoptions.h"
 #include "src/gui/settings/processespage.h"
 #include "src/gui/settings/language.h"
@@ -574,7 +571,6 @@ void gui_init(gui_config_t *cfg) {
 	medialist_screen = lv_obj_create(NULL);
 	medialist_tracks_screen = lv_obj_create(NULL);
 	medialist_albums_screen = lv_obj_create(NULL);
-	lyricsearch_screen = lv_obj_create(NULL);
 	queue_screen = lv_obj_create(NULL);
 	details_screen = lv_obj_create(NULL);
 	wireless_screen = lv_obj_create(NULL);
@@ -593,16 +589,6 @@ void gui_init(gui_config_t *cfg) {
 
 	// Persistent back button that hides when on the main page
 	back_btn_init(cfg);
-
-	// Before the settings pages: the display page draws its screensaver switch
-	// from screensaver_get_enabled(), which is only true once this has read the
-	// config. Built the other way round, a screensaver saved as on comes up
-	// showing an off switch.
-	screensaver_init(cfg);
-
-	// The rounded screen corners, if they are on: above everything, including
-	// the screensaver, which is why they live on the system layer.
-	corners_init(cfg);
 
 	main_menu_init(cfg);
 
@@ -651,7 +637,6 @@ void gui_init(gui_config_t *cfg) {
 	search_init(cfg);
 	medialist_init(cfg);
 	playlistpage_init(cfg);
-	lyricsearch_init(cfg);
 	trackmenu_init(cfg);
 
 	// The leftward swipe that pulls the player in works on the browsing pages
@@ -680,7 +665,6 @@ void gui_init(gui_config_t *cfg) {
 		language_screen,
 		medialist_screen,  medialist_tracks_screen, medialist_albums_screen,
 		queue_screen,	  details_screen,
-		lyricsearch_screen,
 		wireless_screen,
 		wifisettings_screen,
 		btsettings_screen, btaudio_screen,	 airpodspage_screen,
@@ -695,13 +679,6 @@ void gui_init(gui_config_t *cfg) {
 	confirm_init(cfg);
 	toast_init(cfg);
 	lowbattery_init(cfg);
-
-	// The screensaver is drawn both when the panel goes dark (so the wake opens
-	// on it rather than on the page) and when it lights up again; and the
-	// player tells it to let go of the artwork before freeing it, because a
-	// track can change while the screensaver sits behind a blanked panel.
-	power_set_wake_hook(screensaver_prepare);
-	player_set_cover_release_cb(screensaver_release_artwork);
 
 	// The notice card: the interface's card style, wrapping, and only as tall
 	// as what it has to say.

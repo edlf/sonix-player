@@ -16,7 +16,6 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/remap.h"
-#include "src/gui/settings/screensaver.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/settings/systempage.h"
@@ -59,18 +58,9 @@ static lv_obj_t *keyboard_screen;
 static lv_obj_t *brightness_slider;
 static lv_obj_t *brightness_value;
 
-// The panel's size, for the screensaver note: the largest picture the folder
-// may hold is the screen, which is 480x800 on one model and 480x720 on the
-// other, so the language files carry %dx%d and the number comes from here.
-static int panel_w, panel_h;
 static lv_obj_t *screen_off_value;
 static lv_obj_t *screen_off_slider;
 static lv_obj_t *doubletap_switch;
-static lv_obj_t *screensaver_switch;
-static lv_obj_t *screensaver_pills;
-static lv_obj_t *screensaver_album_pill;
-static lv_obj_t *screensaver_images_pill;
-static lv_obj_t *rotate_switch;
 
 static void doubletap_toggle_cb(lv_event_t *e) {
 	(void)e;
@@ -78,73 +68,6 @@ static void doubletap_toggle_cb(lv_event_t *e) {
 	config_set_int("screen", "double_tap_wake", on ? 1 : 0);
 	config_save();
 	power_set_double_tap_wake(on);
-}
-
-// The two pills under the switch, and which of them is lit. Hidden with the
-// screensaver off: "album or pictures" means nothing when there is no
-// screensaver to show either.
-static void screensaver_refresh(void) {
-	if (!screensaver_switch) {
-		return;
-	}
-	bool on = screensaver_get_enabled();
-	if (on) {
-		lv_obj_add_state(screensaver_switch, LV_STATE_CHECKED);
-		lv_obj_set_hidden(screensaver_pills, false);
-	} else {
-		lv_obj_remove_state(screensaver_switch, LV_STATE_CHECKED);
-		lv_obj_set_hidden(screensaver_pills, true);
-	}
-	screensaver_source_t source = screensaver_source();
-	settingsrow_pill_active(screensaver_album_pill, source == SCREENSAVER_SOURCE_ALBUM);
-	settingsrow_pill_active(screensaver_images_pill, source == SCREENSAVER_SOURCE_IMAGES);
-}
-
-static void screensaver_toggle_cb(lv_event_t *e) {
-	(void)e;
-	// Just the setting: the screensaver belongs to the next wake, not to the
-	// moment the switch is flipped.
-	screensaver_set_enabled(lv_obj_has_state(screensaver_switch, LV_STATE_CHECKED));
-	screensaver_refresh();
-}
-
-static void screensaver_source_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
-		return;
-	}
-	screensaver_source_t chosen = (screensaver_source_t)(intptr_t)lv_event_get_user_data(e);
-
-	// Pictures is refused rather than accepted-and-blank: the folder is judged
-	// now, while the user is looking at the answer, instead of at a wake hours
-	// later with nothing to show and no way to tell why.
-	if (chosen == SCREENSAVER_SOURCE_IMAGES && !screensaver_has_images()) {
-		char note[400];
-		snprintf(note, sizeof(note), tr("screensaver_empty_note"), panel_w, panel_h);
-		confirm_notice("settings_no_pictures_to_show", note);
-		screensaver_set_source(SCREENSAVER_SOURCE_ALBUM);
-		screensaver_refresh();
-		return;
-	}
-
-	screensaver_set_source(chosen);
-	screensaver_refresh();
-}
-
-// Rotate screen: the picture turns 180 degrees and the touch panel with it.
-// The skip keys do not: the button remap page is where a user who wants them
-// the other way round says so.
-static void rotate_toggle_cb(lv_event_t *e) {
-	(void)e;
-	bool on = lv_obj_has_state(rotate_switch, LV_STATE_CHECKED);
-
-	display_set_rotated(on);
-
-	config_set_int("screen", "rotate_180", on ? 1 : 0);
-	config_save();
-
-	if (on && !display_rotation_supported()) {
-		gui_notify_popup("settings_rotation_unavailable");
-	}
 }
 
 // The lowest level offered. The stock player never writes below 5 of its
@@ -315,29 +238,9 @@ static void build_screen_page(gui_config_t *cfg) {
 		}
 	}
 
-	// The screensaver: a picture, the track and the time over everything else
-	// the moment the panel lights back up. A swipe up puts it away. The pills
-	// say where the picture comes from -- the record being played, or the
-	// card's own Screensaver folder.
-	settingsrow_toggle_pills(container, "screensaver", screensaver_toggle_cb, &screensaver_switch,
-							 &screensaver_pills);
-	screensaver_album_pill =
-		settingsrow_pill(screensaver_pills, "screensaver_source_album", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
-	screensaver_images_pill =
-		settingsrow_pill(screensaver_pills, "screensaver_source_images", SCREENSAVER_SOURCE_IMAGES, screensaver_source_cb);
-	screensaver_refresh();
-
-	// Upside down, for holding the player the other way up.
-	settingsrow_toggle(container, "settings_rotate_screen", &rotate_switch, rotate_toggle_cb);
-	if (config_get_int("screen", "rotate_180", 0)) {
-		lv_obj_add_state(rotate_switch, LV_STATE_CHECKED);
-	}
-
 	lv_obj_add_event_cb(screensettings_screen, screensettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(screensettings_screen);
 	theme_register_refresh(refresh_brightness_slider);
-	// The pills carry hand-set colours, so a theme change has to repaint them.
-	theme_register_refresh(screensaver_refresh);
 }
 
 // The developer options row is kept in a global because it appears and
@@ -540,8 +443,6 @@ static void build_screenshot_card(lv_obj_t *container) {
 }
 
 void settings_init(gui_config_t *cfg) {
-	panel_w = (int)cfg->screen_width;
-	panel_h = (int)cfg->screen_height;
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "settings");
 
 	build_screen_page(cfg);

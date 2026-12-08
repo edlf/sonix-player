@@ -113,8 +113,8 @@ void http_stream_wake(http_stream_t *st);
 // does not match. NULL when there is nothing useful to say, which is the usual
 // case for an ordinary network failure.
 //
-// Per thread on purpose: the update check, lrclib and the AutoEQ
-// download all use this file and must not overwrite each other's answer.
+// Per thread on purpose: AutoEQ and the clock both use this file and must not
+// overwrite each other's answer.
 const char *http_last_error(void);
 
 // Percent-encodes `in` into `out` for use inside a URL path segment or query

@@ -105,24 +105,4 @@ bool coverloader_take_player_id(uint64_t *id, bool *finished);
 // job, and a newer request replaces one not yet started.
 void coverloader_prefetch_player(const char *path, int cover_w, int cover_h);
 
-// ---------------------------------------------------------------------------
-// The screensaver's photograph -- the full-screen picture and the blurred block
-// over its lower part.
-//
-// Same job, same reason. The wake hook runs with the panel still blank and the
-// interface thread waiting, so nothing may be decoded there: the picture is
-// asked for while the screen is dark and collected at the wake, leaving the
-// wake itself a pointer swap.
-// ---------------------------------------------------------------------------
-
-// Asks for `path` at w x h and its blurred strip at strip_w x strip_h. Returns
-// immediately; any earlier screensaver request is abandoned.
-void coverloader_request_screensaver(const char *path, int w, int h, int strip_w, int strip_h);
-
-// Collects the finished pair. `finished` goes true exactly once per request.
-bool coverloader_take_screensaver(cover_image_t *image, cover_image_t *strip, bool *finished);
-
-// Abandons anything in flight and frees anything already decoded for it.
-void coverloader_release_screensaver(void);
-
 #endif /* COVERLOADER_H */

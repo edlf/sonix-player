@@ -98,21 +98,6 @@ bool cover_load_player_images(const char *filepath, int cover_w, int cover_h, co
 // artwork or its cover is already kept at that size. Loader thread only.
 void cover_prefetch_player(const char *filepath, int cover_w, int cover_h);
 
-// The two pictures the screensaver needs from one photograph: the picture
-// itself filling the screen, and the blurred block along the bottom that the
-// clock and the track name sit on.
-//
-// Not cover_load_player_images() with different numbers: there the blurred
-// block sits BELOW the artwork and is a mirrored centre crop of it, while here
-// it sits ON TOP of a picture that fills the whole screen, so it has to be the
-// bottom band of that same picture, blurred and the right way up. Anything
-// else reads as a second photograph laid over the first.
-//
-// One decode feeds both. False when the file cannot be read or decoded, with
-// both outputs zeroed.
-bool cover_load_screensaver_images(const char *path, int w, int h, cover_image_t *image_out, int strip_w,
-								   int strip_h, cover_image_t *strip_out);
-
 // A blurred, dimmed copy of a picture already scaled and packed, the same size
 // as the original. What the sleeve turns into when the VU meters are opened
 // over it, treated exactly like the block behind the controls so the two read

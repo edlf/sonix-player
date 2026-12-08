@@ -34,8 +34,8 @@ lv_obj_t *sysinfo_screen;
 // Firmware update
 //
 //   battery below 30% and not charging -> refuse, and say why
-//   otherwise                          -> the update card (fwupdate.h): from
-//                                         the internet or from the card
+//   otherwise                          -> ask, then update from the card
+//                                         (fwupdate.h)
 // ---------------------------------------------------------------------------
 
 #define FIRMWARE_MIN_BATTERY_PERCENT 30
