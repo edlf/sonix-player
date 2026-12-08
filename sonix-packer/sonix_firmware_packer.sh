@@ -96,9 +96,12 @@ LOGO_BIN="$SCRIPT_DIR/sonix_logo"
 # Not under assets/, which is copied into the rootfs.
 KERNEL_DIR="$SCRIPT_DIR/kernel"
 
-# The size of the partitions the two images are written to
-KERNEL_MAX=$((0x500000))
-ROOTFS_MAX=$((0x2d00000))
+# The largest images the two partitions take: their sizes (kernel 0x500000,
+# rootfs 0x2d00000) less two 128 KiB erase blocks, kept for blocks that go
+# bad. Given in the environment by sonix-tree's pack_firmware.sh, from its
+# partition tables (partitions/max_image_size.sh there).
+KERNEL_MAX=${KERNEL_MAX:-$((0x500000 - 2 * 0x20000))}
+ROOTFS_MAX=${ROOTFS_MAX:-$((0x2d00000 - 2 * 0x20000))}
 
 # The models, one line each: the assets folder, the stock firmware to start
 # from, the image to write, and the device-name the player will read out of
@@ -627,13 +630,13 @@ build_one() {
 	SIZE="$(get_size "$ROOTFS_NEW")"
 	say "    rootfs.squashfs: $SIZE bytes, md5 $ORIGINAL_SUM (max $ROOTFS_MAX)"
 	[ "$SIZE" -le "$ROOTFS_MAX" ] ||
-		die "rootfs.squashfs is $SIZE bytes, $((SIZE - ROOTFS_MAX)) more than the $ROOTFS_MAX-byte rootfs partition."
+		die "rootfs.squashfs is $SIZE bytes, $((SIZE - ROOTFS_MAX)) more than the $ROOTFS_MAX bytes the rootfs partition takes."
 
 	step "[$MODEL_NAME] updating ota_update.in"
 	X_SIZE="$(get_size "$KERNEL_NEW")"
 	X_MD5="$(get_md5 "$KERNEL_NEW")"
 	[ "$X_SIZE" -le "$KERNEL_MAX" ] ||
-		die "kernel/xImage-$MODEL_DIR is $X_SIZE bytes, $((X_SIZE - KERNEL_MAX)) more than the $KERNEL_MAX-byte kernel partition."
+		die "kernel/xImage-$MODEL_DIR is $X_SIZE bytes, $((X_SIZE - KERNEL_MAX)) more than the $KERNEL_MAX bytes the kernel partition takes."
 	say "    xImage: kernel/xImage-$MODEL_DIR, $X_SIZE bytes, md5 $X_MD5 (max: $KERNEL_MAX bytes)"
 
 	cat > "$OTA_DIR/ota_update.in" <<-EOF
