@@ -22,6 +22,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/device/system.h"
+#include "src/system/device/usb.h"
 
 lv_obj_t *systempage_screen;
 lv_obj_t *sysinfo_screen;
@@ -90,6 +91,21 @@ static void factory_clicked_cb(lv_event_t *e) {
 	(void)e;
 	confirm_show("system_factory_reset", "system_reset_confirm",
 				 "system_continue", factory_first_confirmed, NULL);
+}
+
+// ---------------------------------------------------------------------------
+// USB mass storage
+//
+// On (the default): a computer on the cable gets the microSD card, as on the
+// stock firmware. Off: the cable only charges (and carries ADB when that is
+// on), and the card stays with the player. See usb_set_auto_storage().
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *usb_storage_switch;
+
+static void usb_storage_toggled_cb(lv_event_t *e) {
+	(void)e;
+	usb_set_auto_storage(lv_obj_has_state(usb_storage_switch, LV_STATE_CHECKED));
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +338,19 @@ void systempage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(systempage_screen, cfg, "system");
 
 	settingsrow_add(container, "system_about", NULL, switch_screen_cb, sysinfo_screen);
+
+	settingsrow_toggle(container, "system_usb_storage", &usb_storage_switch, usb_storage_toggled_cb);
+	if (usb_auto_storage()) {
+		lv_obj_add_state(usb_storage_switch, LV_STATE_CHECKED);
+	}
+
+	lv_obj_t *usb_storage_note = lv_label_create(container);
+	lv_label_set_long_mode(usb_storage_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(usb_storage_note, lv_pct(100));
+	lv_obj_add_style(usb_storage_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(usb_storage_note, &font_ui_22, 0);
+	lv_label_set_text(usb_storage_note, tr("system_usb_storage_note"));
+
 	// Actions, not pages: settingsrow_action leaves off the chevron.
 	settingsrow_action(container, "system_update_firmware", firmware_clicked_cb, NULL);
 	settingsrow_action(container, "system_factory_reset", factory_clicked_cb, NULL);

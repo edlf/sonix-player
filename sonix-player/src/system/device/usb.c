@@ -1,5 +1,6 @@
 #include "usb.h"
 
+#include "src/system/core/config.h"
 #include "src/system/device/adb.h"
 #include "src/system/device/gadget.h"
 #include "src/system/device/power.h"
@@ -63,6 +64,12 @@ static char sd_mount[256];
 
 static volatile bool storage_active;
 
+// The "USB mass storage" switch in Settings > System. Off: a host is still
+// enumerated by the empty card reader (and charging and ADB are untouched),
+// but the card is never handed to it. Read by the watcher, written by the
+// interface thread; a stale read costs at most one poll.
+static volatile bool auto_storage = true;
+
 // Export and restore run on the watcher thread, and a restore is also asked for
 // by the threads that start DAC mode and switch ADB. One at a time: a restore
 // landing in the middle of an export would remount the card under a host that
@@ -115,6 +122,16 @@ static void usb_inquiry_string(char *out, size_t out_size) {
 #define STORAGE_GADGET "/sys/kernel/config/usb_gadget/android0"
 
 bool usb_storage_active(void) { return storage_active; }
+
+// The saved choice, not the watcher's copy: the settings page is built before
+// usb_start() has read it (and on the host build usb_start() never runs).
+bool usb_auto_storage(void) { return config_get_bool("system", "usb_storage", true); }
+
+void usb_set_auto_storage(bool on) {
+	auto_storage = on;
+	config_set_bool("system", "usb_storage", on);
+	config_save();
+}
 
 // ---------------------------------------------------------------------------
 // UI notifications: the worker thread must not touch LVGL, so everything the
@@ -824,6 +841,7 @@ static void *usb_thread(void *arg) {
 
 	// Said once, not once a second.
 	bool said_adb = false;
+	bool said_no_auto = false;
 
 	// The gadget is unbound from the controller while the device sits in
 	// standby with no cable (see below).
@@ -943,6 +961,15 @@ static void *usb_thread(void *arg) {
 		}
 
 		if (exported) {
+			// Switched off while the card was with the host: take it back
+			// now rather than at the unplug. Not counted as an eject, so
+			// switching it on again with the cable in shares the card again.
+			if (!auto_storage) {
+				fprintf(stderr, "usb: mass storage switched off, reclaiming the card\n");
+				locked_restore();
+				exported = false;
+				continue;
+			}
 			if (host_ejected()) {
 				fprintf(stderr, "usb: host ejected the medium, reclaiming the card\n");
 				locked_restore();
@@ -978,6 +1005,17 @@ static void *usb_thread(void *arg) {
 			continue;
 		}
 
+		// Mass storage switched off in Settings > System: the cable charges
+		// (and carries ADB when that is on) but the card stays with the player.
+		if (!auto_storage) {
+			if (!said_no_auto) {
+				fprintf(stderr, "usb: host attached, mass storage is switched off; the card stays mounted\n");
+				said_no_auto = true;
+			}
+			continue;
+		}
+		said_no_auto = false;
+
 		locked_export();
 		exported = storage_active;
 	}
@@ -1010,6 +1048,9 @@ void usb_start(const char *device, const char *mount_point) {
 	// the cable. The stock player re-applies its own saved choice at every boot
 	// for the same reason: the role is not remembered across one.
 	typec_force_sink();
+
+	auto_storage = config_get_bool("system", "usb_storage", true);
+	fprintf(stderr, "usb: mass storage on connect %s\n", auto_storage ? "on" : "off");
 
 	snprintf(sd_device, sizeof(sd_device), "%s", device);
 	snprintf(sd_mount, sizeof(sd_mount), "%s", mount_point);

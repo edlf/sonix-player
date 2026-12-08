@@ -26,6 +26,14 @@ void usb_start(const char *sd_device, const char *sd_mount_point);
 // True while the gadget is exported to a host (the card is unmounted then).
 bool usb_storage_active(void);
 
+// Whether a host gets the card at all (Settings > System, saved as
+// [system] usb_storage, on by default). Off, the watcher leaves the card
+// mounted when a PC enumerates the device -- the cable still charges and ADB
+// still works -- and a card already exported is taken back at the next poll.
+// The setter saves the choice.
+bool usb_auto_storage(void);
+void usb_set_auto_storage(bool on);
+
 // Hands the USB controller to DAC mode, and takes it back.
 //
 // While it is handed over, everything in usb.c stands down: no gadget is
