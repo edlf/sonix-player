@@ -38,18 +38,21 @@ bool chargescreen_mark(int mark) {
 #include "src/system/device/bootlogo.h"
 #include "src/system/device/power.h"
 
-#define AXP_REG_STATUS1 0x00
-#define AXP_STATUS1_VBUS_GOOD 0x20
-#define AXP_REG_MARK 0x07
-#define AXP_REG_PWRON_STATUS 0x20
 #define AXP_PWRON_KEY 0x01
-#define AXP_REG_IRQ_STATUS0 0x48
 
 #define FB_DEV "/dev/fb0"
 #define BLANK_NODE "/sys/class/graphics/fb0/blank"
 #define BACKLIGHT_NODE "/sys/class/backlight/backlight_pwm0/brightness"
 #define BACKLIGHT_MAX_NODE "/sys/class/backlight/backlight_pwm0/max_brightness"
 #define SUPPLY_DIR "/sys/class/power_supply"
+// The AXP2101's registers, through its driver: the mark (REG07h), VBUS good
+// (REG00h bit 5), the power-on status (REG20h) and the interrupt status
+// (REG48h to REG4Ah). Nothing here opens the I2C bus itself.
+#define AXP_NODE SUPPLY_DIR "/axp_battery/"
+#define MARK_NODE AXP_NODE "boot_mark"
+#define VBUS_GOOD_NODE AXP_NODE "vbus_good"
+#define PWRON_STATUS_NODE AXP_NODE "power_on_status"
+#define IRQ_STATUS_NODE AXP_NODE "irq_status"
 
 // The R3 Pro II's RGB LED takes a pattern; the R1 has a red and a blue LED of
 // their own (led.c). Patterns: 1 the start-up aqua, 5 off, 6 the charging red.
@@ -124,6 +127,23 @@ static bool read_line(const char *path, char *out, size_t size) {
 	return ok;
 }
 
+// One byte from a node that holds it in decimal or as 0x..
+static bool read_byte(const char *path, uint8_t *value) {
+	char line[16];
+	if (!read_line(path, line, sizeof(line))) {
+		return false;
+	}
+	char *end;
+	long v = strtol(line, &end, 0);
+	if (end == line || v < 0 || v > 255) {
+		return false;
+	}
+	*value = (uint8_t)v;
+	return true;
+}
+
+static bool read_mark(uint8_t *mark) { return read_byte(MARK_NODE, mark); }
+
 // The level of the first battery that reports one above zero, as the status
 // bar takes it (system.c): a second gauge node can answer every read with 0.
 // A CW2015 with a level wins, as there: the AXP2101's own gauge is stuck.
@@ -163,9 +183,9 @@ static int battery_percent(int fallback) {
 }
 
 static bool vbus_good(bool *known) {
-	uint8_t status;
-	*known = axpcharge_reg_read(AXP_REG_STATUS1, &status);
-	return *known && (status & AXP_STATUS1_VBUS_GOOD);
+	int good = read_int(VBUS_GOOD_NODE, -1);
+	*known = good >= 0;
+	return good > 0;
 }
 
 // The PMIC's VBUS-good bit, which answers from the first moment, or any supply
@@ -686,7 +706,17 @@ static void wait_release(int keys, int ms) {
 // The API
 // ---------------------------------------------------------------------------
 
-bool chargescreen_mark(int mark) { return axpcharge_reg_write(AXP_REG_MARK, (uint8_t)mark); }
+bool chargescreen_mark(int mark) {
+	char value[8];
+	int len = snprintf(value, sizeof(value), "%d", mark);
+	int fd = open(MARK_NODE, O_WRONLY);
+	if (fd < 0) {
+		return false;
+	}
+	bool ok = write(fd, value, (size_t)len) == len;
+	close(fd);
+	return ok;
+}
 
 // The charge limit the settings ask for, as powersettings_apply() sets it once
 // the interface is up: the drivers start every boot without it.
@@ -719,19 +749,19 @@ static bool power_key_down(void) {
 // key. A charge is a start with the cable in and the key not held; the
 // interrupt status is logged for the record.
 static bool wanted_mp2731(uint8_t source, bool cable) {
-	uint8_t irq[3] = {0};
-	for (int i = 0; i < 3; i++) {
-		axpcharge_reg_read((uint8_t)(AXP_REG_IRQ_STATUS0 + i), &irq[i]);
+	char irq[32];
+	if (!read_line(IRQ_STATUS_NODE, irq, sizeof(irq))) {
+		snprintf(irq, sizeof(irq), "unknown");
 	}
 	bool key = power_key_down();
 	bool by_cable = cable && !key;
-	printf("charge: power-on status 0x%02x, irq status %02x %02x %02x, cable %s, key %s, %s\n", source, irq[0], irq[1], irq[2], cable ? "in" : "out", key ? "down" : "up", by_cable ? "a charge" : "not a charge");
+	printf("charge: power-on status 0x%02x, irq status %s, cable %s, key %s, %s\n", source, irq, cable ? "in" : "out", key ? "down" : "up", by_cable ? "a charge" : "not a charge");
 	return by_cable;
 }
 
 static bool wanted(void) {
 	uint8_t mark, source;
-	if (!axpcharge_reg_read(AXP_REG_MARK, &mark)) {
+	if (!read_mark(&mark)) {
 		return false;
 	}
 	// Powered off with the cable in. A request outlives a restart that never
@@ -744,7 +774,7 @@ static bool wanted(void) {
 		}
 		return cable;
 	}
-	if (mark != CHARGESCREEN_MARK_NONE || !axpcharge_reg_read(AXP_REG_PWRON_STATUS, &source)) {
+	if (mark != CHARGESCREEN_MARK_NONE || !read_byte(PWRON_STATUS_NODE, &source)) {
 		return false;
 	}
 	bool cable = cable_in();
