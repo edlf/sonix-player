@@ -51,10 +51,4 @@ void axpcharge_tick(void);
 // the cable is in and nothing more goes into the battery. As of the last tick.
 bool axpcharge_holding(void);
 
-// One register of the PMIC, read or written over the same bus. Both players
-// have the AXP2101, whichever of them charges. False when it does not answer,
-// and always on the host.
-bool axpcharge_reg_read(uint8_t reg, uint8_t *value);
-bool axpcharge_reg_write(uint8_t reg, uint8_t value);
-
 #endif /* AXPCHARGE_H */
