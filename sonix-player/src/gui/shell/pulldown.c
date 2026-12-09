@@ -7,6 +7,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include <stdio.h>
 
 #define PULL_START_PX 12 // downward travel before the pull takes the press
 #define PULL_MAX_PX 140	 // the area follows the finger at half its travel, up to this
@@ -184,7 +185,12 @@ static void drag_cb(lv_event_t *e) {
 }
 
 void pulldown_attach(lv_obj_t *area, gui_config_t *cfg, const char *hint, const char *release, void (*action)(void), bool (*can_start)(void *user, const lv_point_t *at), void *user) {
-	if (!area || !action || pull_count >= PULLDOWN_MAX) {
+	if (pull_count >= PULLDOWN_MAX) {
+		fprintf(stderr, "pulldown: number of pulldowns exceeds PULLDOWN_MAX, skipping...\n");
+		return;
+	}
+
+	if (!area || !action) {
 		return;
 	}
 	pull_t *pull = &pulls[pull_count++];
