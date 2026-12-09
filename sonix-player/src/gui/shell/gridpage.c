@@ -7,6 +7,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/icons.h"
@@ -18,7 +19,7 @@
 #define TILE_RADIUS 0
 
 static void unavailable_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || gridpage_pull_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || pulldown_active()) {
 		return; // this was a swipe across the tile, not a tap on it
 	}
 
@@ -32,7 +33,7 @@ static void unavailable_cb(lv_event_t *e) {
 }
 
 static void action_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || gridpage_pull_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || pulldown_active()) {
 		return; // a swipe, not a tap
 	}
 
@@ -355,218 +356,4 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty) {
 			lv_obj_set_hidden(panel, true);
 		}
 	}
-}
-
-// ---------------------------------------------------------------------------
-// The pull down on the tiles (gridpage_attach_pull).
-
-#define PULL_START_PX 12 // downward travel before the pull takes the press
-#define PULL_MAX_PX 140	 // the tiles follow the finger at half its travel, up to this
-#define PULL_BACK_MS 220 // the tiles going back up when the finger lifts
-#define PULL_DISC_SIZE 56
-
-static struct {
-	lv_obj_t *grid;
-	lv_obj_t *indicator; // above the tiles: a disc with an arrow, and a line
-	lv_obj_t *disc;
-	lv_obj_t *icon;
-	lv_obj_t *label;
-	const char *hint;
-	const char *release;
-	void (*action)(void);
-	int commit_px; // finger travel past which letting go asks for the action
-	int armed;	   // what the indicator shows now: 1 release, 0 hint, -1 not drawn yet
-	bool going_back;
-	bool fire;	  // ask for the action once the tiles are back
-	bool enabled; // gridpage_pull_set_enabled
-} pull;
-
-// True from the moment the pull takes the press until one tick after it ends:
-// the press started on a tile, and the tile gets its CLICKED when the finger
-// lifts all the same.
-static bool pull_engaged;
-
-bool gridpage_pull_active(void) { return pull_engaged; }
-
-void gridpage_pull_set_enabled(bool on) { pull.enabled = on; }
-
-// Runs from lv_async_call, after the CLICKED this flag exists to swallow.
-static void pull_engaged_clear_cb(void *unused) {
-	(void)unused;
-	pull_engaged = false;
-}
-
-static void pull_show_armed(bool armed) {
-	if (pull.armed == (int)armed) {
-		return;
-	}
-	pull.armed = armed;
-	lv_image_set_src(pull.icon, armed ? &icon_refresh : &icon_chevron_down);
-	if (armed) {
-		lv_obj_remove_style(pull.disc, &theme_style_card, 0);
-		lv_obj_add_style(pull.disc, &theme_style_accent_bg, 0);
-		lv_obj_set_style_image_recolor(pull.icon, lv_color_white(), 0);
-	} else {
-		lv_obj_remove_style(pull.disc, &theme_style_accent_bg, 0);
-		lv_obj_add_style(pull.disc, &theme_style_card, 0);
-		lv_obj_remove_local_style_prop(pull.icon, LV_STYLE_IMAGE_RECOLOR, 0);
-	}
-	lv_label_set_text(pull.label, tr(armed ? pull.release : pull.hint));
-}
-
-// How far the tiles stand below their place; the indicator fades in over the
-// first half of the way.
-static void pull_set_offset(int32_t offset) {
-	lv_obj_set_style_translate_y(pull.grid, offset, 0);
-	int32_t half = PULL_MAX_PX / 2;
-	lv_obj_set_style_opa(pull.indicator, offset >= half ? LV_OPA_COVER : (lv_opa_t)(offset * LV_OPA_COVER / half), 0);
-}
-
-static void pull_back_exec(void *obj, int32_t offset) {
-	(void)obj;
-	pull_set_offset(offset);
-}
-
-static void pull_back_done(lv_anim_t *a) {
-	(void)a;
-	pull.going_back = false;
-	lv_obj_set_hidden(pull.indicator, true);
-	if (pull.fire) {
-		pull.fire = false;
-		pull.action();
-	}
-}
-
-static void pull_drag_cb(lv_event_t *e) {
-	static bool tracking;
-	static bool following;
-	static lv_point_t start;
-
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev) {
-		return;
-	}
-	lv_event_code_t code = lv_event_get_code(e);
-
-	if (code == LV_EVENT_PRESSED) {
-		lv_indev_get_point(indev, &start);
-		lv_area_t area;
-		lv_obj_get_coords(pull.grid, &area);
-		// Only from the top half of the tiles, with the page at its top: the
-		// bottom edge belongs to the album carousel, and a page scrolled down
-		// pulls back up to its top first.
-		tracking = pull.enabled && !pull.going_back && !player_sheet_is_open() && lv_obj_get_scroll_y(pull.grid) <= 0 && start.y < area.y1 + lv_area_get_height(&area) / 2;
-		following = false;
-		return;
-	}
-	if (!tracking) {
-		return;
-	}
-
-	lv_point_t point;
-	lv_indev_get_point(indev, &point);
-	int dy = point.y - start.y;
-	int dx = point.x - start.x;
-	int adx = dx < 0 ? -dx : dx;
-
-	if (code == LV_EVENT_PRESSING) {
-		if (!following) {
-			// Upwards is a scroll of the page, sideways the swipe back or the
-			// player: theirs from here on.
-			if (dy < 0 || adx >= PULL_START_PX || player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
-				tracking = false;
-				return;
-			}
-			if (dy < PULL_START_PX || dy <= 2 * adx) {
-				return;
-			}
-			following = true;
-			pull_engaged = true;
-			pull.armed = -1;
-			pull_show_armed(false);
-			lv_obj_set_hidden(pull.indicator, false);
-			lv_obj_move_foreground(pull.indicator);
-		}
-		int offset = dy / 2;
-		pull_set_offset(offset > PULL_MAX_PX ? PULL_MAX_PX : offset);
-		pull_show_armed(dy >= pull.commit_px);
-		return;
-	}
-
-	// LV_EVENT_RELEASED or LV_EVENT_PRESS_LOST
-	tracking = false;
-	if (!following) {
-		return;
-	}
-	following = false;
-	pull.fire = code == LV_EVENT_RELEASED && dy >= pull.commit_px;
-	pull.going_back = true;
-
-	int offset = dy / 2;
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, pull.grid);
-	lv_anim_set_exec_cb(&a, pull_back_exec);
-	lv_anim_set_values(&a, offset > PULL_MAX_PX ? PULL_MAX_PX : offset, 0);
-	lv_anim_set_duration(&a, PULL_BACK_MS);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-	lv_anim_set_completed_cb(&a, pull_back_done);
-	lv_anim_start(&a);
-
-	lv_async_call(pull_engaged_clear_cb, NULL);
-}
-
-void gridpage_attach_pull(lv_obj_t *grid, gui_config_t *cfg, const char *hint, const char *release, void (*action)(void)) {
-	if (!grid || !action) {
-		return;
-	}
-	pull.grid = grid;
-	pull.hint = hint;
-	pull.release = release;
-	pull.action = action;
-	pull.commit_px = (int)cfg->screen_height / 4;
-
-	// At its top the grid cannot scroll further down, and without the chain
-	// LVGL does not hand the pull to the screen behind it either, so the
-	// finger moves the tiles alone.
-	lv_obj_set_scroll_chain_ver(grid, false);
-
-	lv_obj_t *screen = lv_obj_get_parent(grid);
-	lv_obj_update_layout(screen);
-
-	pull.indicator = lv_obj_create(screen);
-	lv_obj_remove_style_all(pull.indicator);
-	lv_obj_set_size(pull.indicator, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_align(pull.indicator, LV_ALIGN_TOP_MID, 0, lv_obj_get_y(grid) + cfg->padding);
-	lv_obj_set_flex_flow(pull.indicator, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(pull.indicator, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(pull.indicator, 8, 0);
-	lv_obj_set_clickable(pull.indicator, false);
-	lv_obj_set_scrollable(pull.indicator, false);
-	lv_obj_set_hidden(pull.indicator, true);
-
-	pull.disc = lv_obj_create(pull.indicator);
-	lv_obj_remove_style_all(pull.disc);
-	lv_obj_add_style(pull.disc, &theme_style_card, 0);
-	lv_obj_set_size(pull.disc, PULL_DISC_SIZE, PULL_DISC_SIZE);
-	lv_obj_set_style_radius(pull.disc, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_border_width(pull.disc, 0, 0);
-	lv_obj_set_style_shadow_width(pull.disc, 0, 0);
-	lv_obj_set_clickable(pull.disc, false);
-	lv_obj_set_scrollable(pull.disc, false);
-
-	pull.icon = lv_image_create(pull.disc);
-	lv_image_set_src(pull.icon, &icon_chevron_down);
-	lv_obj_add_style(pull.icon, &theme_style_icon, 0);
-	lv_obj_center(pull.icon);
-
-	pull.label = lv_label_create(pull.indicator);
-	lv_obj_add_style(pull.label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(pull.label, &font_ui_22, 0);
-	lv_label_set_text(pull.label, tr(hint));
-
-	lv_obj_add_event_cb(grid, pull_drag_cb, LV_EVENT_PRESSED, NULL);
-	lv_obj_add_event_cb(grid, pull_drag_cb, LV_EVENT_PRESSING, NULL);
-	lv_obj_add_event_cb(grid, pull_drag_cb, LV_EVENT_RELEASED, NULL);
-	lv_obj_add_event_cb(grid, pull_drag_cb, LV_EVENT_PRESS_LOST, NULL);
 }

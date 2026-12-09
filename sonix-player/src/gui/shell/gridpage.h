@@ -68,18 +68,4 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty);
 // again between its tiles and the scan panel).
 void gridpage_show_no_card(lv_obj_t *grid, lv_obj_t *panel, void (*card_back)(void));
 
-// A pull down on the tiles, with the page scrolled to its top, that asks for
-// `action` when the finger lets go after a quarter of the screen's height. A
-// disc and a line above the tiles follow the finger: `hint` while it is short
-// of that, `release` past it (translation tags). One page has it at a time.
-void gridpage_attach_pull(lv_obj_t *grid, gui_config_t *cfg, const char *hint, const char *release, void (*action)(void));
-
-// True while that pull is followed, and for one tick afterwards. It starts on
-// a tile, and the tile still gets its CLICKED when the finger lifts, so the
-// grid's tap handlers ask, as they do for the other drags.
-bool gridpage_pull_active(void);
-
-// Turns that pull on or off; off, a press on the tiles is only a press.
-void gridpage_pull_set_enabled(bool on);
-
 #endif /* GRIDPAGE_H */

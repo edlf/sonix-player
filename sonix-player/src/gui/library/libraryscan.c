@@ -11,6 +11,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/library/music.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
@@ -492,6 +493,11 @@ static void update_note_cb(void *user) {
 	case LIBRARY_UPDATE_FINISHED:
 		checking = false;
 		topbar_set_library_check(TOPBAR_LIBRARY_CHECKED);
+		// A list left open shows what was there before until it is told:
+		// the pull that asked for the check is usually on one.
+		if (note->added || note->removed || note->updated) {
+			medialist_refresh_visible();
+		}
 		if (manual_check) {
 			manual_check_finished(note->added, note->removed, note->updated);
 		}

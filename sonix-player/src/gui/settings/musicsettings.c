@@ -1072,6 +1072,7 @@ static void build_scan_page(gui_config_t *cfg) {
 	settingsrow_title_corner_slots(settingsrow_page_title(scan_screen), cfg, 0);
 
 	settingsrow_action(container, "musicsettings_scan_music_library", scan_row_cb, NULL);
+	option_note(container, "musicsettings_scan_music_library_note");
 	settingsrow_action(container, "musicsettings_check_now", check_now_row_cb, NULL);
 	option_note(container, "musicsettings_check_now_note");
 	lv_obj_t *pull_switch = NULL;

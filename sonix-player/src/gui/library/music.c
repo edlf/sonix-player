@@ -13,6 +13,7 @@
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/library/playlistpage.h"
@@ -432,6 +433,14 @@ static void add_row_icon(lv_obj_t *row, const lv_image_dsc_t *src) {
 	lv_obj_align(icon, LV_ALIGN_LEFT_MID, -(ROW_ICON_SIZE + ROW_ICON_GAP), 0);
 }
 
+// The pull for new music starts only on the top half of the list: the bottom
+// edge belongs to the album carousel.
+static bool pull_can_start(void *user, const lv_point_t *at) {
+	lv_area_t area;
+	lv_obj_get_coords(user, &area);
+	return at->y < area.y1 + lv_area_get_height(&area) / 2;
+}
+
 void music_init(gui_config_t *cfg) {
 	// A list like the settings pages, one row per entry, put in the saved
 	// order.
@@ -450,8 +459,9 @@ void music_init(gui_config_t *cfg) {
 	coverflow_attach_edge(tile_list, cfg);
 
 	// And the pull down from the top that looks for new music on the card.
-	gridpage_attach_pull(tile_list, cfg, "music_pull_to_check", "music_release_to_check", libraryscan_check_now);
-	gridpage_pull_set_enabled(music_pull_to_check());
+	pulldown_attach(tile_list, cfg, "music_pull_to_check", "music_release_to_check", libraryscan_check_now, pull_can_start,
+					tile_list);
+	pulldown_set_enabled(music_pull_to_check());
 
 	// The settings button in the corner, so the heading has to be told to
 	// clear it. Search is the bar over the rows.
@@ -483,5 +493,5 @@ bool music_pull_to_check(void) { return config_get_bool("music", "pull_to_check"
 void music_set_pull_to_check(bool on) {
 	config_set_bool("music", "pull_to_check", on);
 	config_save();
-	gridpage_pull_set_enabled(on);
+	pulldown_set_enabled(on);
 }

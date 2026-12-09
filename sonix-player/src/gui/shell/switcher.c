@@ -6,9 +6,9 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/coverflow.h"
-#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/animpark.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/shell/main_menu.h"
@@ -666,7 +666,7 @@ void back_btn_cb(lv_event_t *e) {
 
 void switch_screen_cb(lv_event_t *e) {
 	// A swipe that started on this button is a swipe, not a tap.
-	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || gridpage_pull_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || pulldown_active()) {
 		return;
 	}
 
