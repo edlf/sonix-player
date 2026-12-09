@@ -1074,7 +1074,7 @@ static void build_scan_page(gui_config_t *cfg) {
 	settingsrow_action(container, "musicsettings_scan_music_library", scan_row_cb, NULL);
 	option_note(container, "musicsettings_scan_music_library_note");
 	settingsrow_action(container, "musicsettings_check_now", check_now_row_cb, NULL);
-	option_note(container, "musicsettings_check_now_note");
+	option_note(container, "libraryscan_check_note");
 	lv_obj_t *pull_switch = NULL;
 	settingsrow_toggle(container, "musicsettings_pull_to_check", &pull_switch, pull_to_check_cb);
 	option_note(container, "musicsettings_pull_to_check_note");
