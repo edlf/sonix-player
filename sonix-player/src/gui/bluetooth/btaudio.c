@@ -275,6 +275,15 @@ static void volume_toggle_cb(lv_event_t *e) {
 	bluetooth_set_volume_sync(lv_obj_has_state(volume_switch, LV_STATE_CHECKED));
 }
 
+static lv_obj_t *hires_switch;
+
+static void hires_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(hires_switch, LV_STATE_CHECKED);
+	bluetooth_set_hires(on);
+	toast_plain(tr(on ? "btaudio_hires_on" : "btaudio_hires_off"));
+}
+
 // Takes effect from the next track (audio.c, bluetooth_resampler()).
 static lv_obj_t *resample_switch;
 
@@ -576,6 +585,13 @@ void btaudio_init(gui_config_t *cfg) {
 	settingsrow_toggle(container, "btaudio_resample", &resample_switch, resample_toggle_cb);
 	if (config_get_bool("bluetooth", "resample", true)) {
 		lv_obj_add_state(resample_switch, LV_STATE_CHECKED);
+	}
+
+	// Off by default: 48 kHz at most. On, LDAC and AAC may run at 88.2 or
+	// 96 kHz, which costs about twice the core and helps only hi-res files.
+	settingsrow_toggle(container, "btaudio_hires", &hires_switch, hires_toggle_cb);
+	if (bluetooth_hires()) {
+		lv_obj_add_state(hires_switch, LV_STATE_CHECKED);
 	}
 
 	// --- the codec list, on a page of its own ---

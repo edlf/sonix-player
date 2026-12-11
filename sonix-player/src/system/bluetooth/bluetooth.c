@@ -132,6 +132,7 @@ typedef enum {
 	JOB_FORGET,
 	JOB_CODECS,		  // re-read what the connected sink offers
 	JOB_LDAC_QUALITY, // restart bluealsa so it reads the new --ldac-quality
+	JOB_HIRES,		  // restart bluealsa so it offers (or stops offering) 96 kHz
 	JOB_RECEIVER_PROFILE, // restart bluealsa with or without the A2DP sink
 	JOB_DISCOVERABLE, // arg_int: 1 visible to everyone, 0 not
 	// The name the adapter answers with. Carried in g_local_name rather than in
@@ -1304,11 +1305,20 @@ static bool ensure_bluealsa(void) {
 		if (ldac[0]) {
 			fprintf(stderr, "bluetooth: LDAC %s\n", ldac);
 		}
+		// Nothing above 48 kHz unless asked for (bluez-alsa patch 0102). Left
+		// to themselves, headphones that set the stream up -- reconnecting on
+		// their own -- pick LDAC at 96 kHz, and then most music, 44.1 kHz, is
+		// resampled to more than twice its rate: twice the resampler's and the
+		// encoder's share of the one core, for nothing audible.
+		bool max_48k = !bluetooth_hires() && bluealsa_knows_option("--a2dp-max-48k");
+		if (max_48k) {
+			fprintf(stderr, "bluetooth: nothing above 48 kHz offered\n");
+		}
 
 		char codecs[BT_MAX_CODECS][BT_CODEC_MAX];
 		int codec_count = codecs_to_ask_for(codecs, BT_MAX_CODECS);
 
-		char *argv[11 + BT_MAX_CODECS * 2];
+		char *argv[12 + BT_MAX_CODECS * 2];
 		int at = 0;
 		argv[at++] = (char *)"bluealsa";
 		argv[at++] = (char *)"-p";
@@ -1325,6 +1335,9 @@ static bool ensure_bluealsa(void) {
 		}
 		if (ldac[0]) {
 			argv[at++] = ldac;
+		}
+		if (max_48k) {
+			argv[at++] = (char *)"--a2dp-max-48k";
 		}
 		for (int i = 0; i < codec_count; i++) {
 			argv[at++] = (char *)"-c";
@@ -3176,6 +3189,12 @@ static void *bluetooth_worker(void *arg) {
 				}
 				break;
 
+			case JOB_HIRES:
+				if (process_running("bluealsa")) {
+					restart_bluealsa(bluetooth_hires() ? "up to 96 kHz" : "48 kHz at most");
+				}
+				break;
+
 			case JOB_RECEIVER_PROFILE: {
 				bool want = receiver_profile_wanted();
 				if (process_running("bluealsa") && bluealsa_has_sink() != want) {
@@ -3724,6 +3743,19 @@ void bluetooth_set_ldac_quality(const char *mode) {
 	// one has to be replaced for the choice to mean anything now. Queued on the
 	// worker like everything else that touches the stack.
 	job_t job = {.type = JOB_LDAC_QUALITY};
+	post_job(&job);
+}
+
+bool bluetooth_hires(void) { return config_get_bool("bluetooth", "hires", false); }
+
+void bluetooth_set_hires(bool on) {
+	if (on == bluetooth_hires()) {
+		return;
+	}
+	config_set_bool("bluetooth", "hires", on);
+	config_save();
+	// Read when the daemon starts, like the LDAC quality.
+	job_t job = {.type = JOB_HIRES};
 	post_job(&job);
 }
 
