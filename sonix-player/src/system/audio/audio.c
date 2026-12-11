@@ -1109,6 +1109,10 @@ static void gapless_hold(snd_pcm_t *pcm, int channels, int rate, int bits, snd_p
 // moment later would otherwise hold a dead handle.
 #define BT_HOLD_MIN_QUEUE_MS 120
 
+// Until when the silence bt_hold_for_switch() wrote keeps the stream fed, on
+// log_ms()'s clock. Read only while that switch's PCM is held (held_switch).
+static long bt_switch_fed_until_ms;
+
 static bool bt_hold_usable(snd_pcm_t *pcm) {
 	snd_pcm_state_t state = snd_pcm_state(pcm);
 	if (state != SND_PCM_STATE_RUNNING) {
@@ -1127,6 +1131,15 @@ static bool bt_hold_usable(snd_pcm_t *pcm) {
 	snd_pcm_hw_params_alloca(&hw);
 	if (snd_pcm_hw_params_current(pcm, hw) < 0 || snd_pcm_hw_params_get_rate(hw, &rate, NULL) < 0 || rate == 0) {
 		return false;
+	}
+	// Just after a switch the queue is known without asking: the silence went
+	// in a few milliseconds ago and lasts BT_SWITCH_SILENCE_MS. Asked then,
+	// bluealsa's plugin reports a handful of milliseconds -- what it has not
+	// yet handed to the daemon, not what the headphones have yet to play --
+	// and every skip reopened the stream, and with it lost the start of the
+	// track the headphones discard after AVDTP START.
+	if (held_switch && log_ms() + 50 < bt_switch_fed_until_ms) {
+		return true;
 	}
 	snd_pcm_sframes_t queued = 0;
 	int err = snd_pcm_delay(pcm, &queued);
@@ -1196,6 +1209,10 @@ static bool bt_hold_for_switch(snd_pcm_t *pcm, bool is_paused, bool passthrough)
 	snd_pcm_sframes_t n = bt_write_silence(pcm, hw, buffer_frames, ms, "switch");
 	if (n <= 0) {
 		return false;
+	}
+	unsigned int rate = 0;
+	if (snd_pcm_hw_params_get_rate(hw, &rate, NULL) == 0 && rate > 0) {
+		bt_switch_fed_until_ms = log_ms() + (long)n * 1000 / (long)rate;
 	}
 	// Too short a run never reaches the start threshold; start it by hand.
 	if (snd_pcm_state(pcm) == SND_PCM_STATE_PREPARED) {
