@@ -234,6 +234,12 @@ const char *bluetooth_ldac_quality(void);
 unsigned bluetooth_output_generation(void);
 void bluetooth_set_ldac_quality(const char *mode);
 
+// Whether rates above 48 kHz (LDAC and AAC at 88.2/96 kHz) are offered to the
+// headphones. Off by default; a change restarts bluealsa, which reconnects the
+// headphones.
+bool bluetooth_hires(void);
+void bluetooth_set_hires(bool on);
+
 // ---------------------------------------------------------------------------
 // The other direction: a device streaming to this one
 //

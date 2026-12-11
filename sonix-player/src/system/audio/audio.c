@@ -1078,7 +1078,10 @@ static void gapless_hold(snd_pcm_t *pcm, int channels, int rate, int bits, snd_p
 #define BT_HOLD_MIN_QUEUE_MS 120
 
 static bool bt_hold_usable(snd_pcm_t *pcm) {
-	if (snd_pcm_state(pcm) != SND_PCM_STATE_RUNNING) {
+	snd_pcm_state_t state = snd_pcm_state(pcm);
+	if (state != SND_PCM_STATE_RUNNING) {
+		fprintf(stderr, "audio[%ld]: gapless: the Bluetooth stream is %s, not running\n", log_ms(),
+				snd_pcm_state_name(state));
 		return false;
 	}
 	char device[sizeof(output_pcm)];
@@ -1094,10 +1097,15 @@ static bool bt_hold_usable(snd_pcm_t *pcm) {
 		return false;
 	}
 	snd_pcm_sframes_t queued = 0;
-	if (snd_pcm_delay(pcm, &queued) < 0) {
+	int err = snd_pcm_delay(pcm, &queued);
+	if (err < 0 || queued < (snd_pcm_sframes_t)(rate * BT_HOLD_MIN_QUEUE_MS / 1000)) {
+		// Said, because "ran low" and "the delay call failed" are fixed in
+		// different places.
+		fprintf(stderr, "audio[%ld]: gapless: Bluetooth queue %ld frames (%ld ms at %u Hz), delay %s\n", log_ms(),
+				(long)queued, (long)queued * 1000 / (long)rate, rate, err < 0 ? snd_strerror(err) : "ok");
 		return false;
 	}
-	return queued >= (snd_pcm_sframes_t)(rate * BT_HOLD_MIN_QUEUE_MS / 1000);
+	return true;
 }
 
 // How much silence a Bluetooth stream is kept running on across a switch of
@@ -1607,7 +1615,14 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 	// So above 96 kHz the period is chosen by how long it lasts instead, and the
 	// reserve comes out where it is at 44.1 kHz. Everything at or below keeps
 	// exactly the sizing it has always had.
-	if (sample_rate > 96000) {
+	//
+	// Bluetooth above 48 kHz too (LDAC at 88.2 and 96 kHz). There the buffer is
+	// also where the lead-in goes (bt_write_lead_in(), at most 3/4 of it), and
+	// 32768 frames are 341 ms at 96 kHz: a lead-in capped to 256 ms, short of
+	// what the headphones discard at a stream start, and the start of every
+	// track was cut. Sized by time it is 683 ms, with room for the whole 500.
+	bool bt_device = strncmp(device, "bluealsa", 8) == 0;
+	if (sample_rate > 96000 || (bt_device && sample_rate > 48000)) {
 		// Doubled while the next step is still near the target rather than past
 		// it: a period is a power of two here, and always taking the first one
 		// longer than the target would ask for 170 ms at 192 kHz to hit 90.
