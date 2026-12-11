@@ -8,7 +8,8 @@
 // It is drawn by `/etc/init.d/S11jpeg_display_shell`, long before the player
 // runs and before any filesystem holding a configuration is mounted, from the
 // theme, accent and custom logo fields of the ota marker (otamarker.h). It
-// shows /etc/boot-logo/<light|dark>-theme-<colour>.jpeg, or the custom file;
+// shows the custom file, or draws the theme's logo from the masks in
+// /etc/boot-logo in the theme's and the accent's colours;
 // with a custom logo it also mounts userdata early so the file is there in
 // time.
 
@@ -34,7 +35,7 @@ void bootlogo_clear_custom(void);
 
 // Draws the boot logo now, the one S11jpeg_display_shell would pick for this
 // theme and accent: the custom file when there is one, otherwise the theme's
-// own, otherwise /etc/logo.jpeg. Blocks while sonix_logo runs. False
+// own. Blocks while sonix_logo runs. False
 // when nothing could be shown.
 bool bootlogo_show_now(bool dark, int accent);
 

@@ -18,9 +18,9 @@
 
 #define CUSTOM_TMP_FILE BOOTLOGO_CUSTOM_FILE ".tmp"
 
-// What S11jpeg_display_shell shows, and with what.
+// What S11jpeg_display_shell shows, and with what: the theme's logo is drawn
+// from the masks in LOGO_DIR.
 #define LOGO_DIR "/etc/boot-logo"
-#define STOCK_LOGO_FILE "/etc/logo.jpeg"
 #define JPEG_DISPLAY_BIN "/usr/bin/sonix_logo"
 
 // Pictures larger than this are refused rather than read into memory.
@@ -42,8 +42,13 @@ void bootlogo_follow(bool dark, int accent) {
 	otamarker_set_theme(dark, accent, bootlogo_has_custom());
 }
 
-// The colour names in the theme logos' file names, in ACCENT_COLORS' order.
-static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink", "red"};
+// The theme logo's colours, RRGGBB as sonix_logo takes them: the accents in
+// ACCENT_COLORS' order (theme.c), and the background and text of each theme.
+// S11jpeg_display_shell has the same table.
+static const char *const ACCENT_HEX[ACCENT_COUNT] = {"3584e4", "ff7800", "e5a50a", "2ec27e",
+													 "9141ac", "d56199", "a51d2d"};
+#define DARK_COLOURS "000000 efeff7"
+#define LIGHT_COLOURS "eeeef6 636363"
 
 static bool show_file(const char *path) {
 	if (access(path, R_OK) != 0) {
@@ -54,6 +59,13 @@ static bool show_file(const char *path) {
 	return system(cmd) == 0;
 }
 
+static bool show_theme_logo(bool dark, int accent) {
+	char cmd[160];
+	snprintf(cmd, sizeof(cmd), JPEG_DISPLAY_BIN " -m " LOGO_DIR " %s %s >/dev/null 2>&1",
+			 dark ? DARK_COLOURS : LIGHT_COLOURS, ACCENT_HEX[accent]);
+	return system(cmd) == 0;
+}
+
 bool bootlogo_show_now(bool dark, int accent) {
 	if (accent < 0 || accent >= ACCENT_COUNT) {
 		accent = 0;
@@ -61,9 +73,7 @@ bool bootlogo_show_now(bool dark, int accent) {
 	if (bootlogo_has_custom() && show_file(BOOTLOGO_CUSTOM_FILE)) {
 		return true;
 	}
-	char path[160];
-	snprintf(path, sizeof(path), LOGO_DIR "/%s-theme-%s.jpeg", dark ? "dark" : "light", ACCENT_NAMES[accent]);
-	return show_file(path) || show_file(STOCK_LOGO_FILE);
+	return show_theme_logo(dark, accent);
 }
 
 void bootlogo_clear_custom(void) {
