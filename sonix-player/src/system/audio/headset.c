@@ -13,6 +13,11 @@
 // the original firmware binary looks for too.
 #define EARPODS_ROOT "/sys/devices/platform/earpods_adc"
 #define EARPODS_SWITCH "earpods_adc_sw"
+// Beside the switch: 1 has the driver report the centre button as it is
+// pressed and released, and the clicks and holds are told apart here
+// (hookclicks.h). The 4.4 vendor module has no such file and counts the
+// clicks itself.
+#define EARPODS_RAW "raw_events"
 
 // How deep to descend. On kernel 4.4 the file sits two or three levels below
 // the root; the limit exists because sysfs is full of symlinks leading
@@ -79,6 +84,29 @@ static const char *switch_file(void) {
 
 bool headset_supported(void) { return switch_file() != NULL; }
 
+// Asks for the centre button as press and release, where the driver has the
+// choice. Written every time the switch is: a reloaded module starts in
+// whatever mode its load parameters or device tree say.
+static void request_raw_events(const char *sw) {
+	char path[sizeof(switch_path)];
+	const char *slash = strrchr(sw, '/');
+	if (!slash || (size_t)snprintf(path, sizeof(path), "%.*s/%s", (int)(slash - sw), sw, EARPODS_RAW) >= sizeof(path)) {
+		return;
+	}
+	if (access(path, F_OK) != 0) {
+		return; // a driver that counts the clicks itself
+	}
+	FILE *f = fopen(path, "w");
+	if (!f) {
+		fprintf(stderr, "headset: %s will not open for writing: %s\n", path, strerror(errno));
+		return;
+	}
+	fputs("1", f);
+	if (fclose(f) != 0) {
+		fprintf(stderr, "headset: writing to %s failed: %s\n", path, strerror(errno));
+	}
+}
+
 // The module compares the written string against "on" and treats anything else
 // as off; "off" is written for clarity, not because it is recognised.
 static void apply(bool enabled) {
@@ -86,6 +114,7 @@ static void apply(bool enabled) {
 	if (!path) {
 		return;
 	}
+	request_raw_events(path);
 
 	FILE *f = fopen(path, "w");
 	if (!f) {

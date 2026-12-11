@@ -20,6 +20,12 @@
 // If the driver does emit its own 163 or 165, that is acted on at once and the
 // pending count is thrown away (hook_clicks_cancel), so one gesture can never
 // be counted twice.
+//
+// With the driver reporting raw press and release (headset.c asks it to),
+// every click arrives here, and so does a hold: the input loop in system.c
+// keeps the window open while the button is down, and a press held past
+// SEEK_HOLD_MS is a seek -- forward from the first press, back after one
+// click -- that cancels the count instead of adding to it.
 
 // Long enough that a deliberate double click lands inside it, short enough that
 // the pause before the music stops is not read as the button being missed.

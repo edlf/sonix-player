@@ -1699,19 +1699,22 @@ static bool mapped_action_seeks(keymap_button_t button) {
 // decoder here: the step moves the scrub position, the interface follows it,
 // and the seek itself happens when the button is let go (device_state.h).
 // Refuses on anything with no position to move along.
-static void seek_step(keymap_button_t button) {
-	keymap_action_t action = effective_action(button);
-	if (action != KEYMAP_ACTION_NEXT && action != KEYMAP_ACTION_PREV) {
-		return;
-	}
-
+static void scrub_step(int direction) {
 	device_state_t state;
 	device_state_get(&state);
 	if (state.progress_total_secs <= 0) {
 		return;
 	}
 
-	device_state_scrub_by((action == KEYMAP_ACTION_NEXT) ? SEEK_STEP_SECONDS : -SEEK_STEP_SECONDS);
+	device_state_scrub_by(direction * SEEK_STEP_SECONDS);
+}
+
+static void seek_step(keymap_button_t button) {
+	keymap_action_t action = effective_action(button);
+	if (action != KEYMAP_ACTION_NEXT && action != KEYMAP_ACTION_PREV) {
+		return;
+	}
+	scrub_step(action == KEYMAP_ACTION_NEXT ? 1 : -1);
 }
 
 // WHAT REPEATS IS THE ACTION, NOT THE KEY.
@@ -1905,6 +1908,13 @@ static void *input_thread_func(void *arg) {
 	bool seeked = false;
 	// Clicks on the cable remote's centre button waiting to be told apart.
 	hook_clicks_t hook = {0};
+	// The centre button is down (the driver reports it as pressed and
+	// released: headset.c asks for that). Held past SEEK_HOLD_MS it is a hold,
+	// not a click: from the first press it seeks forward, after one click
+	// back, after more it does nothing -- the gestures of the Apple remote.
+	// `hook_seek` is that direction, 0 for none.
+	bool hook_held = false;
+	int hook_seek = 0;
 	// The double click: `dbl_first` says the key down now is the double-click
 	// button's first click; `dbl_code` is that key once let go, waiting until
 	// `dbl_until` for a second click before its own action runs.
@@ -1920,7 +1930,7 @@ static void *input_thread_func(void *arg) {
 		int timeout = -1;
 		uint32_t now = now_ms();
 
-		if (key_repeats_held(held, info->headset)) {
+		if (key_repeats_held(held, info->headset) || hook_held) {
 			timeout = (int)(next_repeat > now ? next_repeat - now : 0);
 		} else if (held == KEY_POWER && !long_press_done) {
 			uint32_t due = held_since + POWER_LONG_PRESS_MS;
@@ -1928,8 +1938,10 @@ static void *input_thread_func(void *arg) {
 		}
 
 		// Whichever comes first: the click window can be open with no key down
-		// at all, so it is a deadline of its own and not an else.
-		int hook_wait = hook_clicks_timeout(&hook, now);
+		// at all, so it is a deadline of its own and not an else. Not while
+		// the centre button is down: that press may yet become a hold, and
+		// the window can only close once it is let go.
+		int hook_wait = hook_held ? -1 : hook_clicks_timeout(&hook, now);
 		if (hook_wait >= 0 && (timeout < 0 || hook_wait < timeout)) {
 			timeout = hook_wait;
 		}
@@ -1955,7 +1967,7 @@ static void *input_thread_func(void *arg) {
 			now = now_ms();
 
 			// No more clicks are coming: the gesture is whatever was counted.
-			if (hook_clicks_expired(&hook, now)) {
+			if (!hook_held && hook_clicks_expired(&hook, now)) {
 				run_hook_gesture(&hook);
 			}
 
@@ -1974,7 +1986,21 @@ static void *input_thread_func(void *arg) {
 			bool suppressed = combo_active();
 
 			// The wait may have ended for another deadline than the held key's.
-			if (key_repeats_held(held, info->headset)) {
+			if (hook_held) {
+				if ((int32_t)(now - next_repeat) < 0) {
+					continue;
+				}
+				if (!held_repeated) {
+					// A hold, so the clicks before it are not a gesture.
+					hook_clicks_cancel(&hook);
+				}
+				if (hook_seek) {
+					scrub_step(hook_seek);
+					seeked = true;
+				}
+				held_repeated = true;
+				next_repeat = now + SEEK_REPEAT_MS;
+			} else if (key_repeats_held(held, info->headset)) {
 				if ((int32_t)(now - next_repeat) < 0) {
 					continue;
 				}
@@ -2080,6 +2106,7 @@ static void *input_thread_func(void *arg) {
 			deferred = false;
 			seeked = false;
 			held_repeated = false;
+			hook_held = false;
 			dbl_first = !second_click && !combo && is_double_button(ev.code, info->headset);
 
 			if (combo) {
@@ -2106,6 +2133,9 @@ static void *input_thread_func(void *arg) {
 			} else if (info->headset && ev.code == KEY_PLAYPAUSE) {
 				// Counted, not acted on: see hookclicks.h.
 				hook_clicks_press(&hook, held_since);
+				hook_held = true;
+				hook_seek = hook.clicks == 1 ? 1 : hook.clicks == 2 ? -1 : 0;
+				next_repeat = held_since + SEEK_HOLD_MS;
 			} else if (ev.code != KEY_POWER) {
 				// Anything else ends the gesture: a volume key pressed halfway
 				// through means the centre button is finished with.
@@ -2152,6 +2182,7 @@ static void *input_thread_func(void *arg) {
 				deferred = false;
 				seeked = false;
 				held_repeated = false;
+				hook_held = false;
 				dbl_first = false;
 				override_button = KEYMAP_BTN_COUNT;
 			}
