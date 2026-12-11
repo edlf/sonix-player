@@ -2302,6 +2302,16 @@ static bool bring_stack_up(void) {
 	}
 	btstack_set_change_cb(on_bus_change);
 
+	// hci0 is up at this point -- hci_up() is how the transport was waited
+	// for -- and bluetoothd makes an adapter it finds powered connectable at
+	// once. Paired headphones then page in before bluealsa has registered its
+	// endpoints, find no A2DP service and drop the link four seconds later, to
+	// come back only when the reconnect below asks them. Down until
+	// btstack_set_powered(true), after bluealsa (main.conf: AutoEnable=false).
+	// The Broadcom patch stays in the chip's RAM across a close.
+	if (!process_running("bluetoothd")) {
+		hci_down();
+	}
 	if (!ensure_bluetoothd()) {
 		return false;
 	}
@@ -3022,7 +3032,11 @@ static void invite_sources(void) {
 
 static void *bluetooth_worker(void *arg) {
 	(void)arg;
-	thread_be_background("bluetooth");
+	// Below the interface, but not SCHED_IDLE: the bring-up at boot overlaps
+	// the library update (nice 10), and an idle-class worker got next to none
+	// of the core while it ran -- `bluealsa -h` alone took 7 s, and the
+	// headphones came back half a minute after boot.
+	thread_be_low_priority("bluetooth");
 
 	uint32_t last_poll = 0;
 
