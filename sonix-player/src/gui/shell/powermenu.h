@@ -16,4 +16,11 @@ bool powermenu_is_open(void);
 // lv_async_call rather than from underneath it.
 void powermenu_request_show(void);
 
+// What the menu's Restart does before handing over to init: settings and
+// device state flushed, the stores closed, the screen off, a card repair waited
+// for, the library stopped, the databases closed and the card unmounted, then
+// sync(). It does not reboot: main() runs it too when the player is stopped
+// with SIGINT (adbd's reboot, see the firmware's adb_reboot_prepare.sh).
+void powermenu_release_for_reboot(void);
+
 #endif /* POWERMENU_H */

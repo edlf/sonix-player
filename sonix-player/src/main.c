@@ -20,6 +20,7 @@
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/powermenu.h"
 #include "src/gui/shell/cardrepair.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
@@ -983,6 +984,16 @@ int main(void) {
 	}
 
 	printf("\n");
+
+#ifndef HOST_BUILD
+	// Stopped with SIGINT: adbd's reboot (adb_reboot_prepare.sh) asks this way,
+	// after taking sonix_launch away so the exit is not followed by a reboot
+	// of its own. The same release as the power menu's Restart, so the
+	// databases are closed and the card is unmounted before adbd reboots.
+	printf("stopping: releasing the card for a reboot\n");
+	fflush(stdout);
+	powermenu_release_for_reboot();
+#endif
 
 	return 0;
 }

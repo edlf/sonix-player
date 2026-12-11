@@ -107,18 +107,8 @@ static void do_power_off(void) {
 }
 
 static void do_reboot(void) {
-	storage_wait_for_repair(); // as power_shutdown() does
 	printf("power: rebooting\n");
-	device_state_remember_flush();
-	clock_shutdown();
-	radio_store_close();
-	qobuzcache_clear_on_exit();
-	tidalcache_clear_on_exit();
-	podcastcache_clear_on_exit();
-	dlna_clear_on_exit();
-	power_screen_off(); // same instant-feedback trick as the shutdown
-	storage_release_for_shutdown();
-	sync();
+	powermenu_release_for_reboot();
 
 	// Through init, the same way down as power_shutdown(). `reboot(RB_AUTOBOOT)`
 	// restarts the machine from inside this process: init's shutdown hooks never
@@ -132,6 +122,20 @@ static void do_reboot(void) {
 	sleep(8);
 	reboot(RB_AUTOBOOT);
 	execl("/bin/sh", "sh", "-c", "reboot", (char *)NULL);
+}
+
+void powermenu_release_for_reboot(void) {
+	storage_wait_for_repair(); // as power_shutdown() does
+	device_state_remember_flush();
+	clock_shutdown();
+	radio_store_close();
+	qobuzcache_clear_on_exit();
+	tidalcache_clear_on_exit();
+	podcastcache_clear_on_exit();
+	dlna_clear_on_exit();
+	power_screen_off(); // same instant-feedback trick as the shutdown
+	storage_release_for_shutdown();
+	sync();
 }
 
 static void cancel_cb(lv_event_t *e) {
