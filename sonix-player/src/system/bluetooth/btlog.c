@@ -3,6 +3,7 @@
 
 #include "btlog.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -357,8 +358,10 @@ static void *writer_main(void *arg) {
 // btmon's output
 //
 // A packet is a header at the left margin -- "< ACL Data TX: Handle 11 ...",
-// "> HCI Event: ..." -- and its decoding indented underneath. What is left
-// out is decided per packet:
+// "> HCI Event: ..." -- and its decoding indented underneath. Newer btmon
+// (bluez 5.79) writes "< ACL: Handle 11 ..." instead, and puts the process
+// that sent a packet in front of it: "bluetoothd[1258]: < ACL: Handle ...".
+// What is left out is decided per packet:
 //
 //   - every "Number of Completed Packets" event: the controller acknowledging
 //     ACL packets, one per audio packet while streaming, and nothing else;
@@ -420,6 +423,31 @@ static void monitor_hold(const char *line) {
 	}
 }
 
+// "bluetoothd[1258]: < ACL: ..." -> "< ACL: ...": past the name and pid btmon
+// gives a packet some process sent, if there is one.
+static const char *packet_header(const char *line) {
+	const char *p = line;
+	while (*p && *p != '[' && *p != ' ' && *p != ':') {
+		p++;
+	}
+	if (p == line || *p != '[' || !isdigit((unsigned char)p[1])) {
+		return line;
+	}
+	p++;
+	while (isdigit((unsigned char)*p)) {
+		p++;
+	}
+	return p[0] == ']' && p[1] == ':' && p[2] == ' ' ? p + 3 : line;
+}
+
+// "< ACL Data TX: ..." or "< ACL: ...", either way.
+static bool acl_header(const char *header) {
+	if ((header[0] != '<' && header[0] != '>') || !starts_with(header + 1, " ACL")) {
+		return false;
+	}
+	return header[5] == ':' || starts_with(header + 5, " Data");
+}
+
 // "Channel: 65 len 2 [PSM 25 mode Basic (0x00)] {chan 0}" -> 2, or -1.
 static long channel_payload(const char *line) {
 	const char *at = strstr(line, "Channel:");
@@ -437,7 +465,12 @@ static bool hexdump_line(const char *line) {
 	}
 	bool hex0 = (line[0] >= '0' && line[0] <= '9') || (line[0] >= 'a' && line[0] <= 'f');
 	bool hex1 = (line[1] >= '0' && line[1] <= '9') || (line[1] >= 'a' && line[1] <= 'f');
-	return hex0 && hex1 && line[2] == ' ' && (line[3] == ' ' || (line[3] && line[4] && line[5] == ' '));
+	if (!hex0 || !hex1) {
+		return false;
+	}
+	// A last line of one byte whose text is a space, "20", ends here once the
+	// trailing padding is gone.
+	return line[2] == '\0' || (line[2] == ' ' && (line[3] == ' ' || (line[3] && line[4] && line[5] == ' ')));
 }
 
 // Runs of three or more spaces down to two, in place.
@@ -465,9 +498,10 @@ static void monitor_line(char *line) {
 		monitor.held_count = 0;
 
 		squeeze_padding(line);
-		if (starts_with(line, "> HCI Event: Number of Completed Packets")) {
+		const char *header = packet_header(line);
+		if (starts_with(header, "> HCI Event: Number of Completed Packets")) {
 			monitor.state = BLOCK_DROP;
-		} else if (starts_with(line, "< ACL Data") || starts_with(line, "> ACL Data")) {
+		} else if (acl_header(header)) {
 			monitor.state = BLOCK_HOLD;
 			monitor_hold(line);
 		} else {
