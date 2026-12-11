@@ -1,0 +1,5 @@
+<!-- The SonixOS wave, traced from the first web logo (web/img/logo-web.png,
+     4678918) by fitting five strokes and their arcs to its pixels. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="3.5625 85.3125 156.125 142.625" width="156.125" height="142.625">
+  <path d="M 14.125 183.625 A 13.5 13.5 0 0 0 27.625 170.125 L 27.625 136.375 A 13.5 13.5 0 0 1 54.625 136.375 L 54.625 190.375 A 13.5 13.5 0 0 0 81.625 190.375 L 81.625 122.875 A 13.5 13.5 0 0 1 108.625 122.875 L 108.625 203.875 A 13.5 13.5 0 0 0 135.625 203.875 L 135.625 109.375 A 13.5 13.5 0 0 1 149.125 95.875" fill="none" stroke="#000" stroke-width="21.125" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

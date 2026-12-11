@@ -304,7 +304,7 @@ assets/common/usr/resource/sonix/
 
 assets/R3PII/                           (and assets/R1/, the same shape)
 ├── etc/
-│   └── boot-logo/                   the default boot logo at the panel's size, one per theme and accent colour
+│   └── boot-logo/                   the default boot logo as two masks at the panel's size, drawn in the theme's and accent's colours (tools/bootlogo/make_masks.py)
 └── usr/
     └── resource/
         └── sonix/
@@ -464,6 +464,7 @@ build needs no Python at all. Re-run the script only when its input changes.
 | `src/system/device/tzrules.c` | the system's tzdata (`/usr/share/zoneinfo`) | `tools/tz_rules.py` |
 | `ZAP_POINTS` in `src/system/device/chargescreen.c` | `assets/icons/zap-device-off.svg` | `tools/charge_zap.py` prints the table, to paste in |
 | `src/system/input/jpdict_data.c`, `jpdict_data.h` | the default dictionary of `lv_ime_jp_lite.c` | `tools/gen_jpdict.py` |
+| `../sonix-packer/assets/*/etc/boot-logo/accent.pgm`, `text.pgm` | `tools/bootlogo/hiby.png`, `wave.svg`, `fonts/` (Inter) | `tools/bootlogo/make_masks.py` (needs Pillow and cairosvg) |
 
 ```bash
 pip install cairosvg pillow
@@ -496,10 +497,10 @@ sonix-player/
 ├── sonix-packer/
 │   ├── assets/
 │   │   ├── R3PII/                   the R3 Pro II overlay
-│   │   │   ├── etc/                 boot logos (480x720), start scripts, D-Bus policy, cert.pem
+│   │   │   ├── etc/                 boot logo masks (480x720), start scripts, D-Bus policy, cert.pem
 │   │   │   └── usr/                 scripts, resources required by Sonix Player
 │   │   └── R1/                      the R1 overlay
-│   │       ├── etc/                 boot logos (480x800), start scripts, D-Bus policy, cert.pem
+│   │       ├── etc/                 boot logo masks (480x800), start scripts, D-Bus policy, cert.pem
 │   │       └── usr/                 scripts, resources required by Sonix Player
 │   │
 │   └── sonix_firmware_packer.sh     

@@ -2,7 +2,12 @@
 #
 # The boot logo.
 #
-# Which picture to show is read from raw NAND, 13 bytes at 0x20000 of
+# The theme's logo is drawn by sonix_logo from two masks in /etc/boot-logo
+# (accent.pgm: HIBY and the wave; text.pgm: "Powered by SonixOS"), in the
+# theme's background and text colours and the accent colour.
+#
+# Which colours, and whether to show a picture of the user's instead, is read
+# from raw NAND, 13 bytes at 0x20000 of
 # /dev/mtd5, written by the player (src/system/device/otamarker.c):
 #
 #     theme:T,aA,cC
@@ -28,8 +33,12 @@ MOUNTING=/tmp/.userdata_mounting
 # the screen is ready, before showing the theme's logo instead.
 MOUNT_WAIT_STEPS=100
 
-theme=dark
-accent=blue
+# The dark theme with the blue accent (#3584e4) unless the marker says
+# otherwise. The colours, RRGGBB, are those of the stock logos: the accents are
+# ACCENT_COLORS in theme.c, and bootlogo.c has the same table for the player.
+background=000000
+text=efeff7
+accent=3584e4
 custom=0
 
 read_marker()
@@ -43,16 +52,16 @@ read_marker()
 
 	marker=$(nanddump -q -s 0x20000 -l 13 $MARKER_DEV -a 2>/dev/null)
 	case "$marker" in
-	theme:1*) theme=light ;;
+	theme:1*) background=eeeef6; text=636363 ;;
 	esac
 	case "$marker" in
 	theme:[12],a[0-5],c[01])
 		case "${marker:9:1}" in
-		1) accent=orange ;;
-		2) accent=yellow ;;
-		3) accent=green ;;
-		4) accent=purple ;;
-		5) accent=pink ;;
+		1) accent=ff7800 ;; # orange
+		2) accent=e5a50a ;; # yellow
+		3) accent=2ec27e ;; # green
+		4) accent=9141ac ;; # purple
+		5) accent=d56199 ;; # pink
 		esac
 		custom=${marker:12:1}
 		;;
@@ -68,9 +77,6 @@ jpeg_display()
 
 	echo "Wait display... "
 
-	logo=$LOGO_DIR/$theme-theme-$accent.jpeg
-	[ -f $logo ] || logo=$LOGO_DIR/dark-theme-blue.jpeg
-
 	shown=0
 	if [ "$custom" = 1 ]; then
 		n=$MOUNT_WAIT_STEPS
@@ -82,7 +88,7 @@ jpeg_display()
 			shown=1
 		fi
 	fi
-	[ $shown = 1 ] || sonix_logo $logo
+	[ $shown = 1 ] || sonix_logo -m $LOGO_DIR $background $text $accent
 
 	# the R1's LG 35583 panel needs 100 ms before the backlight
 	sleep 0.1
