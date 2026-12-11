@@ -151,8 +151,11 @@ HOST_CFLAGS = $(CFLAGS) -DHOST_BUILD=1 $(shell sdl2-config --cflags) $(shell pkg
 # The player locks its code into RAM at startup
 # (lock_code_pages in src/system/core/guard.c), so code that is never run is memory that is
 # never given back. What stays is compiled exactly as before.
-TARGET_LIB_CFLAGS = $(shell $(PKG_CONFIG_TARGET) --cflags $(PLAYER_PKGS))
-TARGET_LIB_LIBS = $(shell $(PKG_CONFIG_TARGET) --libs $(PLAYER_PKGS))
+# speexdsp's resampler is for Bluetooth only (src/system/audio/resample.c),
+# which the host build does not have: the device build alone links it.
+TARGET_PKGS = $(PLAYER_PKGS) speexdsp
+TARGET_LIB_CFLAGS = $(shell $(PKG_CONFIG_TARGET) --cflags $(TARGET_PKGS))
+TARGET_LIB_LIBS = $(shell $(PKG_CONFIG_TARGET) --libs $(TARGET_PKGS))
 NOPIE_CFLAGS = -fno-pie
 NOPIE_LDFLAGS = -no-pie
 TARGET_CFLAGS = $(CFLAGS) -march=mips32r2 -mno-madd4 -mplt -ffunction-sections -fdata-sections \

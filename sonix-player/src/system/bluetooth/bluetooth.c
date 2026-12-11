@@ -9,7 +9,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sched.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <poll.h>
 #include <strings.h>
 #include <signal.h>
@@ -71,17 +73,25 @@
 // firmware's /usr/data/bt_macaddr.txt (4C:BC:98:B0 and a random tail, in a
 // block assigned to another company) is neither read nor written.
 
-// Where the two daemons keep their state, and why nothing here has to create
-// it. /var is part of the read-only squashfs on this firmware -- no remount in
-// inittab, no bind mount anywhere -- so /var/lib/bluetooth cannot work. The
-// firmware's bluetoothd is patched to store pairings, link keys and trusted
-// flags under /usr/data/bluetooth, on the writable ubifs partition, and its
-// bluealsa keeps per-device volume in /usr/data/bluealsa. Both daemons create
-// those directories themselves.
-//
-// The bluealsa built for this player is pointed at the same /usr/data/bluealsa
-// (see firmware/build/build-daemon.sh): upstream would compute
-// /usr/var/lib/bluealsa, which on a read-only rootfs cannot be created at all.
+// Where the two daemons keep their state. /var is part of the read-only
+// squashfs -- no remount in inittab, no bind mount anywhere -- so the
+// Buildroot-built bluetoothd and bluealsa, which use /var/lib/bluetooth and
+// /var/lib/bluealsa, would lose every pairing and volume at a reboot. Both
+// paths are links to the writable ubifs partition (board/hiby/post-build.sh),
+// and the directories behind them are made here, before the daemons start:
+// a link to nothing makes every write fail.
+#define BT_STATE_DIR "/usr/data/bluetooth"
+#define BLUEALSA_STATE_DIR "/usr/data/bluealsa"
+
+static void ensure_state_dirs(void) {
+	if (mkdir(BT_STATE_DIR, 0700) != 0 && errno != EEXIST) {
+		fprintf(stderr, "bluetooth: cannot create %s (%s): pairings will not survive a reboot\n", BT_STATE_DIR,
+				strerror(errno));
+	}
+	if (mkdir(BLUEALSA_STATE_DIR, 0755) != 0 && errno != EEXIST) {
+		fprintf(stderr, "bluetooth: cannot create %s (%s)\n", BLUEALSA_STATE_DIR, strerror(errno));
+	}
+}
 
 // The name the firmware announces, when it has been given one.
 #define BT_NAME_FILE RESOURCE_DIR "/bt_name"
@@ -437,7 +447,16 @@ static bool stop_process(const char *name) {
 // reach it, and it is the only place anybody ever reads them from on this
 // device. bluetoothd prints nothing there: it writes to syslog, which only the
 // Bluetooth log (btlog.h) listens to.
-static bool spawn_daemon(const char *path, char *const argv[]) {
+//
+// At normal priority, or at `nice` when that is not 0, whatever the thread
+// calling this runs at. Those threads are background ones (SCHED_IDLE), and a
+// child inherits its parent's policy: bluetoothd and bluealsa got the core only
+// when nothing else wanted it. bluealsa's main loop is what answers the ALSA
+// plugin's "Drop" and "Resume", within a deadline, and bluetoothd is what
+// answers Acquire and Release -- both late whenever the interface was busy,
+// a track switch failing on the timeout. runprog.c resets its children the
+// same way.
+static bool spawn_daemon_at(const char *path, char *const argv[], int nice) {
 	pid_t pid = fork();
 	if (pid < 0) {
 		fprintf(stderr, "bluetooth: fork for %s failed: %s\n", path, strerror(errno));
@@ -448,6 +467,12 @@ static bool spawn_daemon(const char *path, char *const argv[]) {
 			_exit(0); // the middle process leaves at once; init adopts the daemon
 		}
 		setsid();
+		struct sched_param normal;
+		memset(&normal, 0, sizeof(normal));
+		sched_setscheduler(0, SCHED_OTHER, &normal);
+		// Before the exec, so every thread the daemon starts inherits it. A
+		// negative value needs root, which the player is.
+		setpriority(PRIO_PROCESS, 0, nice);
 		int devnull = open("/dev/null", O_RDONLY);
 		if (devnull >= 0) {
 			dup2(devnull, STDIN_FILENO);
@@ -464,6 +489,14 @@ static bool spawn_daemon(const char *path, char *const argv[]) {
 	}
 	return true;
 }
+
+static bool spawn_daemon(const char *path, char *const argv[]) { return spawn_daemon_at(path, argv, 0); }
+
+// bluealsa ahead of the interface: its main loop's work is a few control
+// messages and D-Bus calls, but each is waited for by something with a
+// deadline (see spawn_daemon_at). Its encoder is real-time already
+// (--io-rt-priority).
+#define BLUEALSA_NICE (-10)
 
 // bluez reads SIGUSR2 as "turn every debug line on", for good: there is no
 // signal that turns them off again, so the next bluetoothd started without -d
@@ -768,12 +801,49 @@ static bool device_address(char *out, size_t size) {
 	return false;
 }
 
+// How long the Bluetooth UART is waited for after boot. The kernel registers
+// ttyS0 late -- 17.8 s after boot on an R1 (7.3.8), long after the player first
+// brings Bluetooth up -- and brcm_patchram_plus, run before the node exists,
+// fails to open it, exits, and the controller never comes: the first bring-up
+// after every boot failed, and only an off/on in the settings (by then the
+// node was there) brought the radio up.
+#define WAIT_UART_MS 30000
+
+static bool wait_for_uart(void) {
+	uint32_t began = now_ms();
+	for (int waited = 0; waited < WAIT_UART_MS; waited += 100) {
+		if (access(BT_TRANSPORT_TTY, F_OK) == 0) {
+			if (waited > 0) {
+				fprintf(stderr, "bluetooth: %s appeared after %u ms\n", BT_TRANSPORT_TTY, now_ms() - began);
+			}
+			return true;
+		}
+		if (waited == 0) {
+			fprintf(stderr, "bluetooth: %s is not there yet; waiting for the kernel to register it\n",
+					BT_TRANSPORT_TTY);
+		}
+		sleep_ms(100);
+	}
+	fprintf(stderr, "bluetooth: %s did not appear in %d ms\n", BT_TRANSPORT_TTY, WAIT_UART_MS);
+	return false;
+}
+
+// A transport that is no longer running is not going to bring hci0 up: no
+// point sitting out the whole wait. Given a moment first, since the double
+// fork in spawn_daemon_at() takes a little while to reach the exec.
+#define TRANSPORT_START_GRACE_MS 1000
+
 static bool wait_for_controller(void) {
 	uint32_t began = now_ms();
 	for (int waited = 0; waited < WAIT_TRANSPORT_MS; waited += 100) {
 		if (hci_up()) {
 			fprintf(stderr, "bluetooth: hci0 up after %u ms\n", now_ms() - began);
 			return true;
+		}
+		if (waited >= TRANSPORT_START_GRACE_MS && !process_running(transport_process()) && !hci_up()) {
+			fprintf(stderr, "bluetooth: %s exited after %u ms without bringing hci0 up\n", transport_process(),
+					now_ms() - began);
+			return false;
 		}
 		sleep_ms(100);
 	}
@@ -790,6 +860,10 @@ static bool ensure_transport_aic(void) {
 	wait_out_stock_bringup();
 	if (hci_up()) {
 		return true;
+	}
+
+	if (!wait_for_uart()) {
+		return false;
 	}
 
 	char *setup[] = {(char *)"bt_uart_setup", (char *)"-s", (char *)"uart", (char *)"115200", (char *)BT_TRANSPORT_TTY, NULL};
@@ -821,6 +895,9 @@ static bool ensure_transport(void) {
 	wait_out_stock_bringup();
 	if (hci_up()) {
 		return true;
+	}
+	if (!wait_for_uart()) {
+		return false;
 	}
 
 	char address[64];
@@ -864,6 +941,7 @@ static bool ensure_bluetoothd(void) {
 		stop_process("bt-agent");
 	}
 
+	ensure_state_dirs();
 	if (!process_running("bluetoothd")) {
 		// -E is the experimental interface and -C the SDP compatibility one. Both
 		// are what the firmware starts it with.
@@ -1272,7 +1350,7 @@ static bool ensure_bluealsa(void) {
 			fprintf(stderr, "bluetooth: offering %s on top of SBC and AAC\n", line);
 		}
 		fprintf(stderr, "bluetooth: the A2DP transport stays up %d s after the last client\n", keep_alive);
-		spawn_daemon(BLUEALSA_BIN, argv);
+		spawn_daemon_at(BLUEALSA_BIN, argv, BLUEALSA_NICE);
 	}
 	if (!btstack_wait_service("org.bluealsa", WAIT_BLUEALSA_MS)) {
 		fprintf(stderr, "bluetooth: bluealsa did not claim org.bluealsa\n");
@@ -1786,8 +1864,11 @@ static void forget_last_device(const char *mac) {
 #define A2DP_CONFIRM_MS 6000
 
 // And how long the headphones are given to come back by themselves, at the end
-// of the bring-up, before anything is asked of them.
-#define SELF_RECONNECT_GRACE_MS 8000
+// of the bring-up, before anything is asked of them. Headphones that do it page
+// the adapter within a second or two of it powering up; 8 s left the user
+// looking at a list with nothing happening, and tapping the headphones there
+// (a user job) is what ended the reconnect.
+#define SELF_RECONNECT_GRACE_MS 3000
 
 // Whether Bluetooth is still meant to be on: a wait that took seconds may have
 // been overtaken by the switch.

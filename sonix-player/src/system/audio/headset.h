@@ -20,6 +20,12 @@
 // emits KEY_FASTFORWARD and KEY_REWIND, which neither the stock firmware nor
 // this one acts on.
 //
+// The kernel's driver (hiby-earpods-adc, and the rebuilt sa_earpods_adc) can
+// instead report the centre button as pressed and released, switched by a
+// raw_events file beside the switch below. headset_init writes 1 there, and
+// the clicks and holds are told apart in the player (hookclicks.h and the
+// input loop in system.c); without the file the driver counts them itself.
+//
 // The module starts OFF: `gi_earpods_adc_sw` lives in .bss and is zero until
 // something writes "on" to its sysfs attribute. The stock binary does exactly
 // that from its "In-line remote" setting (key `line_control` in /data/menu_cfg):

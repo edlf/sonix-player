@@ -275,6 +275,19 @@ static void volume_toggle_cb(lv_event_t *e) {
 	bluetooth_set_volume_sync(lv_obj_has_state(volume_switch, LV_STATE_CHECKED));
 }
 
+// Takes effect from the next track (audio.c, bluetooth_resampler()).
+static lv_obj_t *resample_switch;
+
+static void resample_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(resample_switch, LV_STATE_CHECKED);
+	config_set_bool("bluetooth", "resample", on);
+	config_save();
+	if (!on) {
+		toast_plain(tr("btaudio_resample_off"));
+	}
+}
+
 static void refresh_name_row(void);
 
 static void refresh_page(void) {
@@ -553,6 +566,16 @@ void btaudio_init(gui_config_t *cfg) {
 	settingsrow_toggle(container, "btaudio_synchronised_volume", &volume_switch, volume_toggle_cb);
 	if (bluetooth_volume_sync()) {
 		lv_obj_add_state(volume_switch, LV_STATE_CHECKED);
+	}
+
+	// On by default. Every track then reaches the headphones at their own
+	// rate, converted here, and a switch between tracks of different rates
+	// keeps the link up. Off, the stream follows each track's rate through
+	// alsa's plug, and a change of rate reopens it: the headphones reconnect,
+	// with a gap -- which the toast says when it is turned off.
+	settingsrow_toggle(container, "btaudio_resample", &resample_switch, resample_toggle_cb);
+	if (config_get_bool("bluetooth", "resample", true)) {
+		lv_obj_add_state(resample_switch, LV_STATE_CHECKED);
 	}
 
 	// --- the codec list, on a page of its own ---
