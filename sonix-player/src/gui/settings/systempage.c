@@ -310,7 +310,7 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_set_style_radius(sd_bar, 0, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(sd_bar, theme()->accent, LV_PART_INDICATOR);
 
-	// --- the two versions ---
+	// --- the versions ---
 	// The system version carries the thank-you (see easteregg.c), so it stays
 	// clickable where the rows above it are not.
 	lv_obj_t *os_value = NULL;
@@ -318,6 +318,12 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	const char *os = sysinfo_os_version();
 	lv_label_set_text(os_value, os[0] ? os : "\xE2\x80\x94"); // em dash
 	easteregg_attach(os_row);
+
+	// The kernel's own release string, not translated: an identifier.
+	lv_obj_t *kernel_value = NULL;
+	info_row(container, "system_kernel_version", &kernel_value);
+	const char *kernel = sysinfo_kernel_version();
+	lv_label_set_text(kernel_value, kernel[0] ? kernel : "\xE2\x80\x94");
 
 	// Five taps reveal the developer options.
 	lv_obj_t *build_value = NULL;

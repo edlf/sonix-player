@@ -38,6 +38,11 @@ void sysinfo_load(void);
 const char *sysinfo_os_version(void);
 const char *sysinfo_build_version(void);
 
+// The running kernel's release, as uname -r gives it ("6.18.1-sonix"). Asked
+// of the kernel rather than written into system-info.json, so a kernel flashed
+// on its own still shows its own number. "" if uname() fails.
+const char *sysinfo_kernel_version(void);
+
 // The name of the player, verbatim from the file: "HiBy R3 Pro II", "HiBy R1".
 // "" when the file does not say.
 const char *sysinfo_device_name(void);

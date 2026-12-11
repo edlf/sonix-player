@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/statvfs.h>
+#include <sys/utsname.h>
 
 #define SYSINFO_FILE SONIX_RESOURCE_DIR "/components/system-info.json"
 
@@ -154,6 +155,16 @@ void sysinfo_load(void) {
 
 const char *sysinfo_os_version(void) { return os_version; }
 const char *sysinfo_build_version(void) { return build_version; }
+
+const char *sysinfo_kernel_version(void) {
+	static char release[sizeof(((struct utsname *)0)->release)];
+	if (!release[0]) {
+		struct utsname u;
+		if (uname(&u) == 0)
+			snprintf(release, sizeof(release), "%s", u.release);
+	}
+	return release;
+}
 const char *sysinfo_device_name(void) { return device_name; }
 const char *sysinfo_dac_info(void) { return dac_info; }
 
