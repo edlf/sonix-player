@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define ACCENT_COUNT 6
+#define ACCENT_COUNT 7
 
 #define CUSTOM_TMP_FILE BOOTLOGO_CUSTOM_FILE ".tmp"
 
@@ -43,7 +43,7 @@ void bootlogo_follow(bool dark, int accent) {
 }
 
 // The colour names in the theme logos' file names, in ACCENT_COLORS' order.
-static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink"};
+static const char *const ACCENT_NAMES[ACCENT_COUNT] = {"blue", "orange", "yellow", "green", "purple", "pink", "red"};
 
 static bool show_file(const char *path) {
 	if (access(path, R_OK) != 0) {

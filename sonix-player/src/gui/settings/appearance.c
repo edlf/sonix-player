@@ -100,7 +100,7 @@ static void accent_pick_cb(lv_event_t *e) {
 
 static lv_obj_t *make_accent_circle(lv_obj_t *parent, int index) {
 	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, 48, 48);
+	lv_obj_set_size(btn, 44, 44); // seven across the card's width
 	lv_obj_set_style_radius(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_bg_color(btn, theme_accent_preset(index), 0);
@@ -188,7 +188,7 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(accent_row, 0, 0);
 	lv_obj_set_style_border_width(accent_row, 0, 0);
 	lv_obj_set_style_pad_all(accent_row, 0, 0);
-	lv_obj_set_style_pad_gap(accent_row, 14, 0);
+	lv_obj_set_style_pad_gap(accent_row, 8, 0);
 	lv_obj_set_scrollable(accent_row, false);
 	lv_obj_set_flex_flow(accent_row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(accent_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

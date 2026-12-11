@@ -1245,6 +1245,38 @@ bool cover_blur_fill(const cover_image_t *src, int out_w, int out_h, cover_image
 	return ok;
 }
 
+// How bright the lyrics' darkened sleeve is kept, in percent. Lower than the
+// blurred backdrop's: the picture keeps all its detail, and the white words
+// still have to read over it.
+#define DIM_FILL_BRIGHTNESS_PCT 35
+
+bool cover_dim_fill(const cover_image_t *src, int out_w, int out_h, cover_image_t *out) {
+	if (!out) {
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+	if (out_w < 2 || out_h < 2) {
+		return false;
+	}
+	raw_image_t opened;
+	if (!raw_from_cover(src, &opened)) {
+		return false;
+	}
+	crop_t whole = crop_to_aspect(opened.w, opened.h, out_w, out_h);
+	uint8_t *big = resample_rgb(&opened, &whole, out_w, out_h, false);
+	free(opened.pixels);
+	if (!big) {
+		return false;
+	}
+	// Always darker, in either theme: the words over it are white.
+	for (int i = 0; i < out_w * out_h * 3; i++) {
+		big[i] = (uint8_t)((big[i] * DIM_FILL_BRIGHTNESS_PCT) / 100);
+	}
+	bool ok = pack_rgb565_dithered(big, out_w, out_h, out);
+	free(big);
+	return ok;
+}
+
 // ---------------------------------------------------------------------------
 // building the finished images
 //

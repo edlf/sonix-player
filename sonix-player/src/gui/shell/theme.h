@@ -84,9 +84,9 @@ bool theme_is_dark(void);
 void theme_toggle(void);
 
 // The accent colour, chosen from a fixed set of presets (Appearance > Accent
-// colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink.
+// colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink, 6 dark red.
 // Applies to both dark and light palettes, persists in the config.
-#define THEME_ACCENT_COUNT 6
+#define THEME_ACCENT_COUNT 7
 lv_color_t theme_accent_preset(int index);
 int theme_get_accent(void);
 void theme_set_accent(int index);

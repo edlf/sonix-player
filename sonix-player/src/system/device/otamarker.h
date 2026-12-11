@@ -10,7 +10,7 @@
 //     theme:T,aA,cC,lL,sS
 //
 //   T  1 light, 2 dark
-//   A  the accent, 0-5, the index into theme.c's ACCENT_COLORS
+//   A  the accent, 0-6, the index into theme.c's ACCENT_COLORS
 //   C  1 when BOOTLOGO_CUSTOM_FILE is the logo to show
 //   L  1 when the battery is charged to 4.20 V at most (the Power page's
 //      charge limit)

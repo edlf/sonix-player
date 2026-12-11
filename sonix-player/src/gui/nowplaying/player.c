@@ -838,11 +838,10 @@ static int studio_cover_size;
 // drawing the artwork from right to left pulls the words in as the sleeve
 // goes out, and drawing them back from left to right brings the sleeve back.
 // The bar and the buttons stay exactly where they are. Everything else turns
-// into Studio's look as the words come in: the blurred sleeve behind the whole
-// screen, and the title and artist at the top. That blur is made in the
-// background as soon as the artwork arrives, so it is there before the first
-// swipe; Studio already has it, and there the words only take the sleeve's
-// place.
+// as the words come in: the sleeve stays where it is but darkened, the words
+// over it, and the title and artist at the top. The darkened copy is made in
+// the background as soon as the artwork arrives, at the sleeve's own size, so
+// it is there before the first swipe.
 //
 // Timed lyrics follow the music, the line being sung lit in the accent colour
 // and held in the middle of the column, the words moving up under it one line
@@ -875,7 +874,7 @@ static lv_obj_t *lyrics_head; // the title and artist at the top while the words
 static lv_obj_t *lyrics_head_col;
 static lv_obj_t *lyrics_head_title;
 static lv_obj_t *lyrics_head_artist;
-static cover_image_t lyrics_screen_pic; // the blurred sleeve at the shape of the screen
+static cover_image_t lyrics_screen_pic; // the sleeve darkened, at its own size
 static unsigned lyrics_bg_generation;
 static int32_t lyrics_progress; // 0 the sleeve, LYRICS_FULL the words
 // A line tapped: where it plays from, and until when the column waits for the
@@ -1172,12 +1171,8 @@ static void lyrics_scroll_cb(lv_event_t *e) {
 	}
 }
 
-// The blurred sleeve the words sit on: Studio's own, or the one made for the
-// other two arrangements. NULL while there is none.
+// The darkened sleeve the words sit on. NULL while there is none.
 static const lv_image_dsc_t *lyrics_backdrop(void) {
-	if (layout_studio_now) {
-		return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
-	}
 	return lyrics_screen_pic.pixels ? &lyrics_screen_pic.dsc : NULL;
 }
 
@@ -1190,39 +1185,43 @@ static void lyrics_head_sync(void) {
 	scrolltext_set(lyrics_head_artist, lv_label_get_text(song_artist_label));
 }
 
-// Studio's look for the arrangements that are not Studio: its blurred
-// sleeve behind the whole screen, and the surfaces that would cover it --
-// the sleeve's panel and the controls' own blurred block -- made clear. Put on
-// in one step when the words start to come in, not faded with the finger: a
-// screen-sized blend redrawn on every frame of the swipe is what this
-// processor cannot keep up with. Only with a picture to show; without one the
-// page keeps its own background, whole, and the words take the theme's
-// colours.
+// The sleeve swapped for its darkened copy while the words are up, in place
+// and at the same size, and handed back to the plain one as they go. Put on
+// in one step when the words start to come in, not faded with the finger.
+// Without a picture the page keeps its own background and the words take the
+// theme's colours.
 static bool lyrics_look_on;
 
-static void lyrics_look(bool on) {
-	if (layout_studio_now) {
-		on = false; // Studio is the look already
+// What a sleeve image showing `plain` shows now.
+static const void *lyrics_sleeve_src(const void *plain) {
+	if (lyrics_look_on && plain == &current_cover.dsc && lyrics_screen_pic.pixels) {
+		return &lyrics_screen_pic.dsc;
 	}
-	const lv_image_dsc_t *backdrop = lyrics_backdrop();
-	if (on && !backdrop) {
+	return plain;
+}
+
+static void lyrics_sleeve_swap(lv_obj_t *img) {
+	if (!img) {
+		return;
+	}
+	const void *src = lv_image_get_src(img);
+	if (lyrics_look_on) {
+		if (src == &current_cover.dsc && lyrics_screen_pic.pixels) {
+			lv_image_set_src(img, &lyrics_screen_pic.dsc);
+		}
+	} else if (src == &lyrics_screen_pic.dsc) {
+		lv_image_set_src(img, current_cover.pixels ? &current_cover.dsc : NULL);
+	}
+}
+
+static void lyrics_look(bool on) {
+	if (on && !lyrics_backdrop()) {
 		on = false;
 	}
-	if (on) {
-		lv_image_set_src(studio_bg, backdrop);
-		lv_obj_set_hidden(studio_bg, false);
-		lv_obj_move_background(studio_bg);
-		lv_obj_set_style_bg_opa(cover_panel, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_bg_opa(player_menu, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_bg_image_opa(player_menu, LV_OPA_TRANSP, 0);
-	} else if (lyrics_look_on && !layout_studio_now) {
-		lv_obj_set_hidden(studio_bg, true);
-		lv_obj_remove_local_style_prop(cover_panel, LV_STYLE_BG_OPA, 0);
-		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_OPA, 0);
-		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
-	}
 	lyrics_look_on = on;
-	// The words are white over a blurred sleeve, and in the theme's own
+	lyrics_sleeve_swap(cover_img);
+	lyrics_sleeve_swap(studio_cover);
+	// The words are white over the darkened sleeve, and in the theme's own
 	// colour over the page's own background where there is no picture.
 	lv_color_t ink = lyrics_backdrop() ? lv_color_white() : theme()->text_primary;
 	lv_obj_set_style_text_color(lyrics_view, ink, 0);
@@ -1292,14 +1291,17 @@ static void lyrics_progress_apply(int32_t progress) {
 		lyrics_look(!rest);
 	}
 
+	// The sleeve itself stays put, darkened under the words; what has no
+	// picture to darken goes out to the left.
 	int32_t away = -(int32_t)cover_box_w * progress / LYRICS_FULL;
+	bool art = current_cover.pixels != NULL;
 	if (layout_studio_now) {
-		lyrics_shift(studio_cover, away);
+		lyrics_shift(studio_cover, 0);
 		lyrics_shift(studio_empty, away);
 		lyrics_shift(studio_quality, away);
 		return;
 	}
-	lyrics_shift(cover_img, away);
+	lyrics_shift(cover_img, art ? 0 : away);
 	lyrics_shift(cover_placeholder_icon, away);
 	if (!layout_alt_now) {
 		return; // the names stay in their row below the sleeve
@@ -1661,10 +1663,9 @@ static void lyrics_build(void) {
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t) true);
 }
 
-// Studio's background for the other two arrangements -- the sleeve blurred at
-// the shape of the screen, the right way up -- made off the interface thread
-// from a copy of the sleeve on screen: a few hundred milliseconds of this
-// processor, and it has to be ready before the words are first pulled in.
+// The darkened sleeve behind the words, at the sleeve's own size, made off the
+// interface thread from a copy of the sleeve on screen, so it is ready before
+// the words are first pulled in.
 typedef struct {
 	unsigned generation;
 	int w, h; // the screen
@@ -1689,7 +1690,7 @@ static void lyrics_bg_arrived(void *user) {
 
 static void *lyrics_bg_worker(void *arg) {
 	lyrics_bg_job_t *job = arg;
-	cover_blur_fill(&job->src, job->w, job->h, &job->out);
+	cover_dim_fill(&job->src, job->w, job->h, &job->out);
 	cover_free(&job->src);
 	if (!gui_post(lyrics_bg_arrived, job)) {
 		cover_free(&job->out);
@@ -1698,23 +1699,19 @@ static void *lyrics_bg_worker(void *arg) {
 	return NULL;
 }
 
-// Drops the blur that belongs to the sleeve going away, and Studio's look
-// with it while the words are up.
+// Drops the darkened copy that belongs to the sleeve going away, handing the
+// sleeve back first so nothing draws from the freed buffer.
 static void lyrics_bg_forget(void) {
 	lyrics_bg_generation++;
-	if (lyrics_look_on && !layout_studio_now) {
+	if (lyrics_look_on) {
 		lyrics_look(false);
-	}
-	if (!layout_studio_now && studio_bg && lv_image_get_src(studio_bg) == &lyrics_screen_pic.dsc) {
-		lv_image_set_src(studio_bg, NULL);
 	}
 	cover_free(&lyrics_screen_pic);
 }
 
-// Starts the blur of the sleeve just put up. Not in Studio, which has its own
-// blurred copy behind the whole screen already.
+// Starts the darkened copy of the sleeve just put up.
 static void lyrics_bg_prepare(void) {
-	if (layout_studio_now || !current_cover.pixels) {
+	if (!current_cover.pixels) {
 		return;
 	}
 	lyrics_bg_job_t *job = calloc(1, sizeof(*job));
@@ -1731,8 +1728,8 @@ static void lyrics_bg_prepare(void) {
 	memcpy(job->src.pixels, current_cover.pixels, size);
 	job->src.dsc.data = job->src.pixels;
 	job->generation = lyrics_bg_generation;
-	job->w = (int)lv_obj_get_width(player_screen);
-	job->h = (int)lv_obj_get_height(player_screen);
+	job->w = (int)current_cover.dsc.header.w;
+	job->h = (int)current_cover.dsc.header.h;
 
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_bg_worker, job) == 0) {
@@ -1843,7 +1840,7 @@ static void studio_refresh_cover(void) {
 		return;
 	}
 	bool have = current_cover.pixels != NULL;
-	lv_image_set_src(studio_cover, have ? &current_cover.dsc : NULL);
+	lv_image_set_src(studio_cover, have ? lyrics_sleeve_src(&current_cover.dsc) : NULL);
 	if (have) {
 		lv_obj_set_hidden(studio_cover, false);
 	} else {
@@ -2568,6 +2565,7 @@ static void apply_cover_result(void) {
 		lv_image_set_src(cover_img, &current_cover.dsc);
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
 		lv_obj_center(cover_img);
+		lyrics_shift(cover_img, 0); // stays put under the words, even if the last track had no art
 
 		cover_show(true);
 
@@ -2608,7 +2606,7 @@ static void apply_cover_result(void) {
 	}
 	bar_over_player_update();
 	if (lyrics_progress > 0) {
-		lyrics_look(true); // Studio's backdrop has arrived, or there is none
+		lyrics_look(true); // the darkened sleeve has arrived, or there is none
 	}
 	cover_incoming_id = 0;
 

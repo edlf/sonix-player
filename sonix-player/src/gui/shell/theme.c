@@ -68,7 +68,8 @@ static theme_palette_t tinted;
 static theme_palette_t *active = &palette_dark;
 
 // The accent presets, Adwaita's named accents, ordered as requested: blue
-// (the default), then warm to cool -- orange, yellow, green, purple, pink.
+// (the default), then warm to cool -- orange, yellow, green, purple, pink --
+// and a dark red after them (Adwaita's red 5).
 static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(53, 132, 228), // blue (#3584e4, the default)
 	LV_COLOR_MAKE(255, 120, 0),  // orange (#ff7800)
@@ -76,6 +77,7 @@ static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(46, 194, 126), // green (#2ec27e)
 	LV_COLOR_MAKE(145, 65, 172), // purple (#9141ac)
 	LV_COLOR_MAKE(213, 97, 153), // pink (#d56199)
+	LV_COLOR_MAKE(165, 29, 45),  // dark red (#a51d2d)
 };
 static int accent_index;
 
