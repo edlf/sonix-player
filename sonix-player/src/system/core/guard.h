@@ -21,6 +21,8 @@ void watchdog_start(void);
 void report_memory(const char *when);
 // Pins the code in RAM, up to etext in the player's own mapping.
 void lock_code_pages(void);
+// The same, on an idle thread of its own, then report_memory("code locked").
+void lock_code_pages_in_background(void);
 // Writes /proc/self/oom_score_adj.
 void set_oom_priority(const char *value);
 #endif

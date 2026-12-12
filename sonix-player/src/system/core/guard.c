@@ -417,21 +417,27 @@ void report_memory(const char *when) {
 void lock_code_pages(void) {
 	FILE *maps = fopen("/proc/self/maps", "r");
 	if (!maps) {
-		if (mlockall(MCL_CURRENT) != 0) {
-			perror("mlockall");
-		}
+		// Not mlockall(MCL_CURRENT): by the time this runs the fonts and the
+		// databases are mapped too, and pinning those runs the device out of
+		// memory.
+		perror("memory: /proc/self/maps");
 		return;
 	}
+
+	char exe[256];
+	ssize_t exe_len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	exe[exe_len > 0 ? exe_len : 0] = '\0';
 
 	long page_size = sysconf(_SC_PAGESIZE);
 	unsigned long page = page_size > 0 ? (unsigned long)page_size : 4096u;
 	unsigned long code_end = (unsigned long)etext;
 	unsigned long here = (unsigned long)&lock_code_pages;
 
-	char line[256];
+	char line[512];
 	unsigned long locked = 0;
 	unsigned long writable = 0;
 	unsigned long readonly = 0;
+	unsigned long not_code = 0;
 	int regions = 0;
 	int refused = 0;
 
@@ -439,10 +445,30 @@ void lock_code_pages(void) {
 		unsigned long start = 0;
 		unsigned long end = 0;
 		char perms[8] = "";
-		if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) != 3 || end <= start) {
+		int path_at = 0;
+		if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %n", &start, &end, perms, &path_at) != 3 || end <= start) {
 			continue;
 		}
 		if (perms[2] != 'x') {
+			continue;
+		}
+		// Only the player's own file and the shared libraries. Under
+		// READ_IMPLIES_EXEC every read-only file mapping wears the x as well:
+		// the fonts FreeType maps (megabytes of CJK glyphs), the databases.
+		// At start-up only code was mapped; by the time the background thread
+		// gets here everything else is, and pinning it all ran the player out
+		// of memory.
+		const char *path = path_at > 0 ? line + path_at : "";
+		char *nl = strchr(line, '\n');
+		if (nl) {
+			*nl = '\0';
+		}
+		const char *base = strrchr(path, '/');
+		base = base ? base + 1 : path;
+		bool is_exe = exe[0] && strcmp(path, exe) == 0;
+		bool is_lib = strstr(base, ".so") != NULL;
+		if (!is_exe && !is_lib) {
+			not_code += end - start;
 			continue;
 		}
 		// Executable and writable: data wearing the x this process gives to
@@ -476,8 +502,30 @@ void lock_code_pages(void) {
 
 	fprintf(stderr,
 			"memory: %d code regions locked in RAM (%lu kB), %d refused, "
-			"left %lu kB writable and %lu kB read-only\n",
-			regions, locked / 1024, refused, writable / 1024, readonly / 1024);
+			"left %lu kB writable, %lu kB read-only and %lu kB of other files\n",
+			regions, locked / 1024, refused, writable / 1024, readonly / 1024, not_code / 1024);
+}
+
+// Reading 16 MB of code off the squashfs takes a second at boot, and done
+// first thing it held the interface back by that second. On its own idle
+// thread it runs while the interface waits in poll(): mlock() pins pages for
+// the whole process, whichever thread asks. Until it has gone through, code
+// faults in on demand as it would with no locking at all.
+static void *code_lock_thread(void *arg) {
+	(void)arg;
+	thread_be_background("codelock");
+	lock_code_pages();
+	report_memory("code locked");
+	return NULL;
+}
+
+void lock_code_pages_in_background(void) {
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, code_lock_thread, NULL) == 0) {
+		pthread_detach(thread);
+	} else {
+		lock_code_pages();
+	}
 }
 
 // Tells the kernel who to kill when memory runs out. The player is the last

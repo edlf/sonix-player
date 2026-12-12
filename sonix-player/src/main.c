@@ -401,16 +401,13 @@ int main(void) {
 
 	printf("Starting sonix_player...\n");
 
-	// After logging_init and not before it: both of these say what they did,
-	// and anything printed before the log is holding output goes to whatever
-	// the launcher left on stdout, which on this device is nothing.
-	//
-	// Nothing between here and there maps executable pages, so the set this
-	// walks is the same one it would find a few lines earlier.
+	// After logging_init and not before it: it says what it did, and anything
+	// printed before the log is holding output goes to whatever the launcher
+	// left on stdout, which on this device is nothing. The code is pinned in
+	// RAM later, in the background, once the interface is up (see
+	// lock_code_pages_in_background() before the main loop).
 #ifndef HOST_BUILD
 	set_oom_priority("-500");
-
-	lock_code_pages();
 
 	// Before the first real-time thread starts.
 	limit_realtime_share();
@@ -418,8 +415,8 @@ int main(void) {
 
 #ifndef HOST_BUILD
 	// Straight away, before anything is opened: how much RAM the binary takes
-	// and how much is left for the rest of the device. Here and not up at
-	// lock_code_pages() because nothing collects stderr before logging_init().
+	// and how much is left for the rest of the device. VmLck is still 0 here;
+	// the code-lock thread prints the same lines again once it has pinned it.
 	//
 	// Printed every time, because the player sets oom_score_adj to -500: when
 	// RAM runs out the kernel kills something else, and if that is a system
@@ -861,6 +858,13 @@ int main(void) {
 	// not opened) poll() on a negative fd is exactly a timed sleep, and the
 	// bridge timer polls fast in that case.
 	watchdog_start();
+
+#ifndef HOST_BUILD
+	// The code is pinned now, not first thing: that takes a second of reading
+	// from squashfs, and on an idle thread it no longer holds the first frame
+	// back. Any library opened since start-up is pinned along with the rest.
+	lock_code_pages_in_background();
+#endif
 
 	printf("Entering main event loop...\n");
 	while (running) {
