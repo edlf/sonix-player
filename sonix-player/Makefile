@@ -45,10 +45,29 @@ endif
 # lv_event_private.h, lv_roller_private.h and others) from src/.
 LVGL_VER = 9.6.0
 
-# Self-bootstrap: clone LVGL if it doesn't exist yet before evaluating variables
+# Which LVGL: inside sonix-tree, the one its Buildroot package builds the
+# player with (SONIX_LVGL_VERSION, a commit or a tag), so the host build and the
+# device's are the same LVGL and the version is set in one place. On its own,
+# this repository takes the v$(LVGL_VER) tag.
+LVGL_TREE_MK = $(CURDIR)/../../buildroot/package/sonix-lvgl/sonix-lvgl.mk
+ifneq ($(wildcard $(LVGL_TREE_MK)),)
+LVGL_REF := $(strip $(shell sed -n 's/^SONIX_LVGL_VERSION *= *//p' $(LVGL_TREE_MK)))
+ifeq ($(LVGL_REF),)
+$(error no SONIX_LVGL_VERSION in $(LVGL_TREE_MK))
+endif
+else
+LVGL_REF := v$(LVGL_VER)
+endif
+LVGL_URL = https://github.com/lvgl/lvgl.git
+# A commit is fetched alone (it has no name to clone by); a tag is fetched
+# with its name, so the check below can find it.
+LVGL_REFSPEC := $(if $(shell echo '$(LVGL_REF)' | grep -Ex '[0-9a-f]{40}'),$(LVGL_REF),refs/tags/$(LVGL_REF):refs/tags/$(LVGL_REF))
+
+# Self-bootstrap: fetch LVGL if it doesn't exist yet before evaluating variables
 ifeq ($(wildcard $(LVGL_DIR)),)
-$(info Cloning LVGL v$(LVGL_VER)...)
-$(shell git clone --depth 1 -b v$(LVGL_VER) https://github.com/lvgl/lvgl.git)
+$(info Fetching LVGL $(LVGL_REF)...)
+$(shell git init -q $(LVGL_DIR) && git -C $(LVGL_DIR) fetch -q --depth 1 $(LVGL_URL) $(LVGL_REFSPEC) && \
+	git -C $(LVGL_DIR) checkout -q FETCH_HEAD >&2)
 endif
 
 # Read out of the headers, so a checkout with no git history still answers.
@@ -58,10 +77,23 @@ LVGL_VER_FOUND := $(shell sed -n 's/^\#define LVGL_VERSION_\(MAJOR\|MINOR\|PATCH
 					$(LVGL_DIR)/include/lvgl/lv_version.h $(LVGL_DIR)/lv_version.h $(LVGL_DIR)/lvgl.h \
 					2>/dev/null | head -3 | paste -sd. -)
 ifneq ($(LVGL_VER_FOUND),)
-ifneq ($(LVGL_VER_FOUND),$(LVGL_VER))
-$(warning lvgl/ holds $(LVGL_VER_FOUND) and this player needs $(LVGL_VER).)
+ifneq ($(firstword $(shell printf '%s\n' $(LVGL_VER) $(LVGL_VER_FOUND) | sort -V)),$(LVGL_VER))
+$(warning lvgl/ holds $(LVGL_VER_FOUND) and this player needs $(LVGL_VER) or later.)
 $(warning Remove the lvgl directory and run make again to fetch the right one.)
 $(error wrong LVGL version)
+endif
+endif
+
+# A git checkout also has to be LVGL_REF itself. Buildroot's copy (the target
+# build's lvgl/ link) has no .git and was checked by its hash instead.
+ifneq ($(wildcard $(LVGL_DIR)/.git),)
+LVGL_HAVE := $(shell git -C $(LVGL_DIR) rev-parse HEAD 2>/dev/null)
+LVGL_WANT := $(shell git -C $(LVGL_DIR) rev-parse -q --verify '$(LVGL_REF)^{commit}' 2>/dev/null)
+ifneq ($(LVGL_HAVE),$(LVGL_WANT))
+$(warning lvgl/ is at '$(LVGL_HAVE)' and this player needs $(LVGL_REF).)
+$(warning In lvgl/: git fetch --depth 1 $(LVGL_URL) $(LVGL_REFSPEC) && git checkout FETCH_HEAD)
+$(warning (or remove the lvgl directory and run make again).)
+$(error wrong LVGL commit)
 endif
 endif
 
