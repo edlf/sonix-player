@@ -122,7 +122,7 @@ usr/
         ├── components/
         │   ├── streaming-keys.bin       Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
         │   └── system-info.json         its device-name picks the player the simulator plays
-        ├── fonts/                       the interface faces, and ebook/ with Bookerly for the EPUB reader
+        ├── fonts/                       the interface faces
         └── gui/                         some of the .png assets the UI loads at runtime - the rest are inside the binary.
 ```
 
@@ -312,8 +312,8 @@ assets/R3PII/                           (and assets/R1/, the same shape)
             │   ├── streaming-keys.bin   Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
             │   ├── system-info.json     required: names the player, and the packer writes to it
             │   └── GB*-Database.dat     the Game Boy ROM databases
-            ├── fonts/               default.otf, bold.otf, then japanese, korean, thai, arabic and hebrew .otf, each with a -bold;
-            │                        ebook/ holds Bookerly for the EPUB reader
+            ├── fonts/               default.otf, bold.otf, then fallback (MiSans, common Chinese characters only), japanese,
+            │                        korean, thai, arabic and hebrew .otf, each with a -bold
             └── gui/                 some of the .png assets the UI loads at runtime (Flappy Bird, the remap pictures,
                                      the donation QR codes) - the rest are inside the binary.
 ```
@@ -465,6 +465,7 @@ build needs no Python at all. Re-run the script only when its input changes.
 | `ZAP_POINTS` in `src/system/device/chargescreen.c` | `assets/icons/zap-device-off.svg` | `tools/charge_zap.py` prints the table, to paste in |
 | `src/system/input/jpdict_data.c`, `jpdict_data.h` | the default dictionary of `lv_ime_jp_lite.c` | `tools/gen_jpdict.py` |
 | `../sonix-packer/assets/*/etc/boot-logo/accent.pgm`, `text.pgm` | `tools/bootlogo/hiby.png`, `wave.svg`, `fonts/` (Inter) | `tools/bootlogo/make_masks.py` (needs Pillow and cairosvg) |
+| `assets/fonts/fallback.otf`, `fallback-bold.otf` (and the copies in `../sonix-packer/assets/*/usr/resource/sonix/fonts/`) | MiSans Regular and Bold | `tools/subset_fallback.py` keeps the common Chinese and Japanese characters (needs fontTools) |
 
 ```bash
 pip install cairosvg pillow

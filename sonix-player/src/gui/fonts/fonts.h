@@ -10,9 +10,11 @@
 // There are no fonts inside the binary. Everything is rendered through
 // FreeType from the faces shipped in /usr/resource/sonix/fonts:
 //
-//   default.otf   MiSans Regular -- Latin, Greek, Cyrillic, kana, full CJK
+//   default.otf   Hanken Grotesk Regular -- Latin only
 //   bold.otf      optional bold weight for the headings; regular stands in
 //                 when it is not there
+//   fallback.otf  MiSans -- Greek, Cyrillic, kana, and the ~10,000 Chinese
+//                 characters in common use (tools/subset_fallback.py)
 //   korean.otf    Hangul, and the few Japanese marks MiSans lacks (the
 //                 middle dot, the wave dash): a subset of Pretendard
 //                 matched to MiSans
@@ -22,9 +24,9 @@
 //   japanese.otf  FOT-Rodin, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
 //
-// The last five each have a -bold file for the bold sizes, optional like
+// The last six each have a -bold file for the bold sizes, optional like
 // bold.otf. fonts_init() opens them once and builds one fallback chain per
-// size: default answers first, Korean, Thai, etc. fill in what it lacks.
+// size: default answers first, MiSans, Korean, Thai, etc. fill in what it lacks.
 // In Japanese, Rodin answers the CJK letters ahead of default (see fonts.c).
 // FreeType maps the files -- nothing is decoded up front -- and rendered
 // glyphs live in the shared FTC cache (LV_FREETYPE_CACHE_FT_GLYPH_CNT), so
