@@ -101,7 +101,7 @@ const char *ebook_author(const ebook_t *book);
 const char *ebook_path(const ebook_t *book);
 
 // A book whose dc:language is Japanese ("ja", "ja-JP"). It is set in the
-// Japanese face rather than Bookerly, which has no kana or kanji.
+// Japanese face rather than Literata, which has no kana or kanji.
 bool ebook_is_japanese(const ebook_t *book);
 
 // A Japanese book whose spine runs right to left: set in vertical columns, read

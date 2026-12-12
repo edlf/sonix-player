@@ -66,7 +66,7 @@ typedef struct {
 // deepest of the common letters ends where the line does.
 #define ARABIC_RAISE 105
 
-// Rodin, for Japanese. Chained right behind the main face and silent unless
+// Noto Sans JP, for Japanese. Chained right behind the main face and silent unless
 // the interface is in Japanese; see japanese_ui below.
 static script_face_t japanese = {"Japanese", FACE_FILES("japanese"), FACE_FILES("japanese-bold"), 0, NULL, NULL,
 								 false};
@@ -192,10 +192,10 @@ static bool raised_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, ui
 }
 
 // With the interface in Japanese, kana, kanji and the CJK punctuation and
-// full-width forms are drawn from Rodin rather than MiSans, whose kanji are
-// the Chinese shapes. The main face then passes on those letters, Rodin
+// full-width forms are drawn from Noto Sans JP rather than MiSans, whose kanji
+// are the Chinese shapes. The main face then passes on those letters, Noto
 // answers them, and a copy of the main face at the end of the chain covers the
-// kanji Rodin does not have. In any other language Rodin passes on everything
+// kanji Noto does not have. In any other language Noto passes on everything
 // and the chain behaves as if it were not there.
 static bool japanese_ui;
 
@@ -253,18 +253,18 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 	freetype_glyph_dsc = head->get_glyph_dsc;
 	lv_font_t *tail = head;
 
-	lv_font_t *rodin = NULL;
+	lv_font_t *jp = NULL;
 	if (ui->bold && japanese.bold) {
-		rodin = open_face(japanese.bold, size);
+		jp = open_face(japanese.bold, size);
 	}
-	if (!rodin && japanese.regular) {
-		rodin = open_face(japanese.regular, size);
+	if (!jp && japanese.regular) {
+		jp = open_face(japanese.regular, size);
 	}
-	if (rodin) {
+	if (jp) {
 		head->get_glyph_dsc = main_glyph_dsc;
-		rodin->get_glyph_dsc = japanese_glyph_dsc;
-		tail->fallback = rodin;
-		tail = rodin;
+		jp->get_glyph_dsc = japanese_glyph_dsc;
+		tail->fallback = jp;
+		tail = jp;
 		japanese.used = true;
 	}
 
@@ -287,8 +287,8 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 		}
 	}
 
-	// The main face again, answering everything: the kanji Rodin lacks.
-	if (rodin) {
+	// The main face again, answering everything: the kanji Noto Sans JP lacks.
+	if (jp) {
 		lv_font_t *again = NULL;
 		if (ui->bold && bold_file) {
 			again = open_face(bold_file, size);

@@ -874,18 +874,19 @@ static bool turns_sideways(uint32_t cp) {
 }
 
 // Moved to the top right of the cell, in thousandths of an em, from where the
-// horizontal glyph sits. The offsets are Rodin's own vertical forms.
+// horizontal glyph sits. The offsets are Noto Sans JP's own vertical forms
+// (its vert substitutions, measured on the regular weight).
 static bool corner_shift(uint32_t cp, int *dx, int *dy) {
 	switch (cp) {
 	case 0x3001: // 、
 	case 0x3002: // 。
-		*dx = 650;
-		*dy = -680;
+		*dx = 610;
+		*dy = -590;
 		return true;
 	case 0xFF0C: // ，
 	case 0xFF0E: // ．
-		*dx = 760;
-		*dy = -690;
+		*dx = 520;
+		*dy = -625;
 		return true;
 	case 0x3041: // the small kana
 	case 0x3043:
@@ -911,8 +912,8 @@ static bool corner_shift(uint32_t cp, int *dx, int *dy) {
 	case 0x30EE:
 	case 0x30F5:
 	case 0x30F6:
-		*dx = 70;
-		*dy = -70;
+		*dx = 130;
+		*dy = -85;
 		return true;
 	default:
 		return false;
@@ -2310,7 +2311,7 @@ static void build_font(void) {
 		lv_obj_set_width(note, lv_pct(100));
 		lv_obj_add_style(note, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(note, &font_ui_20, 0);
-		lv_label_set_text(note, tr("ebookreader_bookerly_missing"));
+		lv_label_set_text(note, tr("ebookreader_font_missing"));
 	}
 }
 

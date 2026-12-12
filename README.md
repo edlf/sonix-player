@@ -122,7 +122,7 @@ usr/
         ├── components/
         │   ├── streaming-keys.bin       Tidal / Qobuz / Podcast Index / Last.fm keys, sealed - see "Streaming keys" below.
         │   └── system-info.json         its device-name picks the player the simulator plays
-        ├── fonts/                       the interface faces, and ebook/ with Bookerly for the EPUB reader
+        ├── fonts/                       the interface faces, and ebook/ with Literata for the EPUB reader
         └── gui/                         some of the .png assets the UI loads at runtime - the rest are inside the binary.
 ```
 
@@ -313,7 +313,7 @@ assets/R3PII/                           (and assets/R1/, the same shape)
             │   ├── system-info.json     required: names the player, and the packer writes to it
             │   └── GB*-Database.dat     the Game Boy ROM databases
             ├── fonts/               default.otf, bold.otf, then japanese, korean, thai, arabic and hebrew .otf, each with a -bold;
-            │                        ebook/ holds Bookerly for the EPUB reader
+            │                        ebook/ holds Literata for the EPUB reader. japanese is Noto Sans JP; the OFL texts sit beside them
             └── gui/                 some of the .png assets the UI loads at runtime (Flappy Bird, the remap pictures,
                                      the donation QR codes) - the rest are inside the binary.
 ```

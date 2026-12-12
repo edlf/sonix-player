@@ -22,13 +22,13 @@ typedef enum {
 } face_t;
 
 static const char *const FACE_FILES[FACE_COUNT] = {
-	"Bookerly-Regular.ttf",
-	"Bookerly-Italic.ttf",
-	"Bookerly-Bold.ttf",
-	"Bookerly-BoldItalic.ttf",
+	"Literata-Regular.ttf",
+	"Literata-Italic.ttf",
+	"Literata-Bold.ttf",
+	"Literata-BoldItalic.ttf",
 };
 
-// Rodin has no italic: the slanted styles come back as missing and fall back
+// Noto Sans JP has no italic: the slanted styles come back as missing and fall back
 // to the upright ones.
 static const char *const JAPANESE_FILES[FACE_COUNT] = {
 	"japanese.otf",
@@ -60,15 +60,15 @@ static lv_font_t *open_face(face_t which, int size) {
 	}
 	// The style is NORMAL for every face on purpose: the slant and the weight
 	// are in the file, which is the whole point of shipping four of them. Asking
-	// FreeType to slant Bookerly Regular would produce a fifth thing that is
+	// FreeType to slant Literata Regular would produce a fifth thing that is
 	// neither the publisher's italic nor the designer's.
 	lv_font_t *font = lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
 											  LV_FREETYPE_FONT_STYLE_NORMAL);
-	// Rodin's line is two ems tall -- its hhea line gap is a whole em -- which
-	// sets a book double-spaced. A line of one and a half ems, the em box (0.12
+	// Noto Sans JP's line is set by its Latin ascent and descent (1.45 em), not
+	// by the ideographic em box. A line of one and a half ems, the em box (0.12
 	// below the baseline to 0.88 above) in the middle of it, is how Japanese
 	// prose is usually leaded; the spacing setting adds to it as it does to
-	// Bookerly's.
+	// Literata's.
 	if (font && face_files == JAPANESE_FILES) {
 		font->line_height = size * 3 / 2;
 		font->base_line = size * 37 / 100;
@@ -155,7 +155,7 @@ static lv_font_t *face_or_load(face_t which) {
 
 const lv_font_t *ebookfonts_face(bool bold, bool italic) {
 	if (!have_regular) {
-		// No Bookerly at all: the interface font, which has no italic of its
+		// No Literata at all: the interface font, which has no italic of its
 		// own either. A book is still readable; it is simply not set the way
 		// its publisher set it.
 		return &font_ui_20;
