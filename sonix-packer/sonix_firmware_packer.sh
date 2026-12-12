@@ -602,7 +602,8 @@ build_one() {
 
 	grep -q "\"$BUILD_STAMP\"" "$JSON" || die "$KEY was not rewritten."
 	say "    $KEY = $BUILD_STAMP"
-	RELEASE_TAG=${RELEASE_TAG:-} sh "$SCRIPT_DIR/../tools/check-release-version.sh" "$JSON"
+	RELEASE_TAG=${RELEASE_TAG:-} python3 "$SCRIPT_DIR/../tools/check-release-version.py" "$JSON" \
+		|| die "$SYSTEM_INFO failed the release version check."
 	say ""
 
 	# ==========================================================================
