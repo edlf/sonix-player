@@ -21,6 +21,11 @@ typedef struct {
 #define VOLUME_WARN_COLOR lv_color_make(224, 60, 50)
 
 void gui_init(gui_config_t *cfg);
+// Most pages are built after the first frame, one per main-loop pass (gui.c,
+// deferred pages). Whether some are still to come, and building all of them
+// now: before anything that may open one.
+bool gui_pages_pending(void);
+void gui_pages_build_all(void);
 
 // The bridge from any thread to the UI thread: `cb(user)` runs on the UI
 // thread within a few tens of milliseconds.

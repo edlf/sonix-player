@@ -97,6 +97,11 @@ static int screen_off_index(void) {
 	return 2; // the 30 second default
 }
 
+// The key step is the keys' business from the start; this page is built after
+// the first frame (gui.c, deferred pages).
+static int volume_step_setting(void);
+void settings_apply_at_boot(void) { input_set_volume_step(volume_step_setting()); }
+
 void settings_apply_screen_off(void) {
 	int seconds = SCREEN_OFF[screen_off_index()].seconds;
 	power_set_screen_off_timeout((uint32_t)seconds * 1000);
@@ -359,7 +364,6 @@ static void build_other_page(gui_config_t *cfg) {
 	int step = volume_step_setting();
 	lv_slider_set_value(volume_step_slider, step - VOLUME_STEP_MIN, LV_ANIM_OFF);
 	lv_label_set_text_fmt(volume_step_value, "%d", step);
-	input_set_volume_step(step);
 
 	// Screenshots: the option carries the key combination as a fixed subtitle.
 	// Without it the switch would enable something without saying how to use it.

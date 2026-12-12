@@ -19,6 +19,9 @@
 #include <sys/mman.h>
 #endif
 
+#ifndef HOST_BUILD
+#include "lvgl/src/indev/lv_indev_private.h"
+#endif
 #include "src/system/core/config.h"
 #include "src/system/core/panel.h"
 #include "src/system/device/power.h"
@@ -62,6 +65,12 @@
 // callback is not offered PRESSING, so the path in between is not seen.
 #define TAP_SLOP_PX 12
 
+// Called on every press before the pressed object hears of it (see
+// display_set_press_hook).
+static void (*press_hook)(void);
+
+void display_set_press_hook(void (*hook)(void)) { press_hook = hook; }
+
 static void tap_guard_cb(lv_event_t *e) {
 	lv_indev_t *indev = lv_indev_active();
 	if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
@@ -77,6 +86,9 @@ static void tap_guard_cb(lv_event_t *e) {
 	lv_event_code_t code = lv_event_get_code(e);
 	if (code == LV_EVENT_PRESSED) {
 		press_at = p;
+		if (press_hook) {
+			press_hook();
+		}
 		return;
 	}
 	if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_CLICKED) {
@@ -472,6 +484,109 @@ static char fb_touch_node[32];
 
 const char *panel_touch_device(void) { return fb_touch_node[0] ? fb_touch_node : NULL; }
 
+// ---------------------------------------------------------------------------
+// Taps that come and go between two reads
+//
+// LVGL's evdev driver drains the panel's queue on every read and keeps only
+// where it ended. A tap that starts and ends while the GUI thread is busy --
+// a page being built (gui.c, deferred pages), a long redraw -- ends "released"
+// and LVGL never sees the press: the tap is simply lost.
+//
+// So the same panel is opened a second time, and that copy is drained here,
+// on the GUI thread, just before LVGL drains its own: every event reaches
+// both. When this side saw a finger go down and LVGL is about to report
+// "released" without having reported the press, the press is handed to LVGL
+// first, where the finger went down, and the release on the read straight
+// after it (continue_reading), so the tap lands where it was made. Several
+// taps in one busy stretch become one: a second tap would land on whatever
+// the first one opened.
+//
+// Not while LVGL is waiting for a release (lv_indev_wait_release(): the
+// panel coming back on, a list being reset under the finger): what was
+// touched then is meant to be dropped.
+// ---------------------------------------------------------------------------
+
+static lv_indev_read_cb_t touch_evdev_read;
+static int touch_latch_fd = -1;
+static bool touch_reported_pressed;
+static bool touch_release_owed;
+static lv_point_t touch_owed_point;
+
+// The second copy's own view of the finger.
+static int32_t latch_x, latch_y;
+static bool latch_down;
+static bool latch_edge_open; // went down, position not complete until SYN_REPORT
+
+// Drains the second copy; true when a finger went down since the last read,
+// with where it went down in *press_at.
+static bool latch_drain(lv_point_t *press_at) {
+	bool pressed = false;
+	struct input_event in;
+	while (read(touch_latch_fd, &in, sizeof(in)) == (ssize_t)sizeof(in)) {
+		bool down = latch_down;
+		if (in.type == EV_ABS) {
+			if (in.code == ABS_X || in.code == ABS_MT_POSITION_X) {
+				latch_x = in.value;
+			} else if (in.code == ABS_Y || in.code == ABS_MT_POSITION_Y) {
+				latch_y = in.value;
+			} else if (in.code == ABS_MT_TRACKING_ID) {
+				down = in.value != -1;
+			}
+		} else if (in.type == EV_KEY && in.code == BTN_TOUCH) {
+			down = in.value != 0;
+		} else if (in.type == EV_SYN && in.code == SYN_REPORT && latch_edge_open) {
+			press_at->x = latch_x;
+			press_at->y = latch_y;
+			latch_edge_open = false;
+			pressed = true;
+		}
+		if (down && !latch_down) {
+			latch_edge_open = true;
+		}
+		latch_down = down;
+	}
+	return pressed;
+}
+
+static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+	if (touch_release_owed) {
+		// The second half of a tap that was over before LVGL could see it.
+		// The panel's queue is left for the next read.
+		touch_release_owed = false;
+		touch_reported_pressed = false;
+		data->point = touch_owed_point;
+		data->state = LV_INDEV_STATE_RELEASED;
+		return;
+	}
+
+	bool waiting = indev->wait_until_release;
+	lv_point_t press_at = {0, 0};
+	bool went_down = touch_latch_fd >= 0 && latch_drain(&press_at);
+
+	touch_evdev_read(indev, data);
+
+	if (went_down && !waiting && !touch_reported_pressed && data->state == LV_INDEV_STATE_RELEASED) {
+		data->point = press_at;
+		data->state = LV_INDEV_STATE_PRESSED;
+		data->continue_reading = true;
+		touch_owed_point = press_at;
+		touch_release_owed = true;
+		touch_reported_pressed = true;
+		return;
+	}
+	touch_reported_pressed = data->state == LV_INDEV_STATE_PRESSED;
+}
+
+static void keep_quick_taps(lv_indev_t *touch, const char *node) {
+	touch_latch_fd = open(node, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (touch_latch_fd < 0) {
+		perror("touch: second copy of the panel");
+		return;
+	}
+	touch_evdev_read = touch->read_cb;
+	lv_indev_set_read_cb(touch, touch_read_cb);
+}
+
 // The touch panel among /dev/input/event*.
 //
 // Its number is not fixed: it is the order the drivers probed in, and a touch
@@ -572,6 +687,7 @@ static lv_display_t *init_target_display(void) {
 	if (touch) {
 		lv_indev_set_display(touch, disp);
 		tune_pointer(touch);
+		keep_quick_taps(touch, fb_touch_node);
 		printf("Touch screen input driver successfully registered.\n");
 	} else {
 		fprintf(stderr, "Warning: No touch input device found.\n");

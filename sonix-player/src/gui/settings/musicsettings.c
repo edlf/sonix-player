@@ -1545,9 +1545,8 @@ static void build_dsd_page(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(dsd_screen, cfg, "musicsettings_dsd");
 
 	// The DAC is the only thing that plays DSD here, so this is the only place
-	// its level can be touched at all. Loaded before the row: the row paints
-	// itself from what the audio side holds.
-	alsa_set_dsd_gain_index((int)config_get_int("audio", "dsd_gain", 0));
+	// its level can be touched at all. The row paints itself from what the
+	// audio side holds, which musicsettings_apply_at_boot() loaded.
 	settingsrow_toggle_pills(container, "musicsettings_dsd_gain", dsd_gain_toggle_cb, &dsd_gain_switch,
 							 &dsd_gain_pills);
 	for (int i = 0; i < DSD_GAIN_MAX_DB; i++) {
@@ -1710,7 +1709,6 @@ void musicsettings_init(gui_config_t *cfg) {
 	if (bit_perfect_on) {
 		lv_obj_add_state(bit_perfect_switch, LV_STATE_CHECKED);
 	}
-	audio_set_bit_perfect(bit_perfect_on);
 
 	// ReplayGain: off, corrected per track, corrected per album or corrected
 	// per track when shuffled.
@@ -1777,23 +1775,33 @@ void musicsettings_init(gui_config_t *cfg) {
 	theme_register_refresh(dsd_gain_refresh);
 	lv_obj_add_event_cb(audiosettings_screen, musicsettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
-	// What was chosen last time becomes effective at boot. audio_init has
-	// already written a volume by this point, so the gain is re-applied here to
-	// keep the two consistent.
-	fade_apply_setting();
-
-	set_dac_filter((int)config_get_int("audio", "dac_filter", 0));
-	set_dac_dre((int)config_get_int("audio", "dac_dre", 1));
-	set_dac_nos((int)config_get_int("audio", "dac_nos", 0));
-	set_high_gain((int)config_get_int("audio", "high_gain", 0));
-
 	lv_obj_add_event_cb(audiosettings_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	// The parametric equaliser's chevron, which no setter on this page repaints,
 	// follows the control centre's button while the page is under it.
 	lv_obj_add_event_cb(audiosettings_screen, screen_loaded_cb, LV_EVENT_REFRESH, NULL);
 
+	bit_perfect_paint();
+}
+
+// What these pages hold that the audio side needs from the start, whether or
+// not the pages exist yet: they are built after the first frame (gui.c,
+// deferred pages), and a track may be playing by then. Every setter used here
+// leaves alone the widgets that have not been built.
+void musicsettings_apply_at_boot(void) {
+	bool bit_perfect_on = config_get_int("audio", "bit_perfect", 0) != 0;
+	audio_set_bit_perfect(bit_perfect_on);
+	alsa_set_dsd_gain_index((int)config_get_int("audio", "dsd_gain", 0));
+
+	// What was chosen last time becomes effective at boot. audio_init has
+	// already written a volume by this point, so the gain is re-applied here to
+	// keep the two consistent.
+	fade_apply_setting();
+	set_dac_filter((int)config_get_int("audio", "dac_filter", 0));
+	set_dac_dre((int)config_get_int("audio", "dac_dre", 1));
+	set_dac_nos((int)config_get_int("audio", "dac_nos", 0));
+	set_high_gain((int)config_get_int("audio", "high_gain", 0));
+
 	// The hold made to match the switch where the two disagree: a run cut
 	// short between switching and writing it down.
 	bit_perfect_hold(bit_perfect_on);
-	bit_perfect_paint();
 }

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/coverflow.h"
@@ -62,6 +63,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/device/system.h"
 #include "src/system/device/usb.h"
+#include "src/system/device/display.h"
 #include "src/system/device/power.h"
 
 #include "lvgl/lvgl.h"
@@ -473,6 +475,7 @@ static void modal_init(gui_config_t *cfg) {
 
 static void key_async_cb(void *user_data) {
 	gui_key_t key = (gui_key_t)(uintptr_t)user_data;
+	gui_pages_build_all();
 
 	// The side keys act on the local transport, and there are states in which
 	// that transport is not what the device is doing. Pressing them then does
@@ -536,11 +539,173 @@ void gui_notify_volume(int percent) { gui_post(volume_async_cb, (void *)(intptr_
 
 static void power_menu_async_cb(void *unused) {
 	(void)unused;
+	gui_pages_build_all();
 	powermenu_show();
 }
 
 void gui_notify_power_menu(void) { gui_post(power_menu_async_cb, NULL); }
 
+
+// ---------------------------------------------------------------------------
+// Deferred pages
+//
+// Building every page before the first frame took 2.6 s of the boot on the
+// R1, for pages nobody sees at boot. The pages in this list are built after
+// the first frame instead, one per pass of the main loop, in the order they
+// were always built in (several point at pages built before them).
+//
+// Nothing a tap or a key reaches may find a page missing, so the first touch
+// press (display_set_press_hook) and the first key or power-menu request
+// build whatever is left, all at once, before they are acted on. A tap made
+// while a page is being built never reaches LVGL as a tap: the touch driver
+// reads the panel's queue and keeps only its last state.
+//
+// What a page's init does beyond its own widgets has to happen at start-up,
+// so it does not live in the init: musicsettings_apply_at_boot() and
+// settings_apply_at_boot(). The code that reaches into a page from outside
+// (the player, the library scan, the control centre) leaves a page that has
+// not been built alone, as it already did for the window before gui_init
+// finished.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+	const char *name;
+	void (*init)(gui_config_t *cfg);
+} deferred_page_t;
+
+static const deferred_page_t deferred_pages[] = {
+	{"music", music_init},
+	// The wireless section's pages: btaudio and the AirPods page are built at
+	// start-up (btaudio's routing watch runs whether or not the page is open).
+	{"wifisettings", wifisettings_init},
+	{"btreceiverpage", btreceiverpage_init},
+	{"btsettings", btsettings_init},
+	{"wireless", wireless_init},
+	{"dacpage", dacpage_init},
+	// After dacpage: the More section points at its page.
+	{"textview", textview_init},   // before filespage: a text file tapped there opens here
+	{"imageview", imageview_init}, // likewise, for a picture
+	{"filespage", filespage_init},
+	// remap before settings: the key-remap row carries the pointer to its
+	// screen, which has to exist already. The control centre's order page is
+	// reached from the same page and has to exist for the same reason.
+	{"remap", remap_init},
+	{"ccsettings", ccsettings_init},
+	{"kblayoutpage", kblayoutpage_init}, // the keyboard-language row on the same page
+	{"settings", settings_init},
+	{"devoptions", devoptions_init},
+	{"processespage", processespage_init}, // the processes page the devoptions entry opens
+	// after devoptions: the system entry opens the page that can unlock it
+	{"systempage", systempage_init},
+	{"bootlogopage", bootlogopage_init}, // before appearance: its row carries the screen
+	{"appearance", appearance_init},
+	{"language", language_init},
+	{"eqsettings", eqsettings_init},   // before musicsettings: the equalizer page hangs its gear off it
+	{"peqsettings", peqsettings_init}, // the parametric page hangs its preset screen off the gear
+	{"peqautoeq", peqautoeq_init},	   // the waveform entry on that page searches AutoEq profiles
+	{"musicsettings", musicsettings_init},
+	{"search", search_init},
+	{"medialist", medialist_init},
+	{"playlistpage", playlistpage_init},
+	{"trackmenu", trackmenu_init},
+};
+
+#define DEFERRED_PAGE_COUNT (sizeof(deferred_pages) / sizeof(deferred_pages[0]))
+
+static gui_config_t *deferred_cfg;
+static size_t deferred_next = DEFERRED_PAGE_COUNT; // nothing pending until gui_init
+static lv_timer_t *deferred_timer;
+static bool deferred_first_frame_done;
+static bool deferred_building;
+static uint64_t deferred_started_ms;
+
+// Where on the top layer the deferred pages' own overlays go: under the
+// control centre, the popover, the power menu and the rest of the chrome
+// gui_init creates after them, where they sat when they were built first.
+static uint32_t deferred_top_index;
+
+static uint64_t deferred_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+bool gui_pages_pending(void) { return deferred_next < DEFERRED_PAGE_COUNT; }
+
+static void deferred_build_next(void) {
+	const deferred_page_t *page = &deferred_pages[deferred_next++];
+
+	lv_obj_t *top = lv_layer_top();
+	uint32_t before = lv_obj_get_child_count(top);
+	page->init(deferred_cfg);
+	uint32_t after = lv_obj_get_child_count(top);
+	for (uint32_t i = before; i < after; i++) {
+		// Each new child is appended at the end: take it from there.
+		lv_obj_t *child = lv_obj_get_child(top, (int32_t)i);
+		lv_obj_move_to_index(child, (int32_t)deferred_top_index++);
+	}
+
+	if (!gui_pages_pending()) {
+		if (deferred_timer) {
+			lv_timer_delete(deferred_timer);
+			deferred_timer = NULL;
+		}
+		printf("gui: %u pages built after the first frame, in %llu ms\n", (unsigned)DEFERRED_PAGE_COUNT,
+			   (unsigned long long)(deferred_now_ms() - deferred_started_ms));
+	}
+}
+
+void gui_pages_build_all(void) {
+	// A press that lands while a page is being built (its init can run a timer
+	// handler of its own) waits for the build already under way.
+	if (deferred_building || !gui_pages_pending()) {
+		return;
+	}
+	deferred_building = true;
+	size_t left = DEFERRED_PAGE_COUNT - deferred_next;
+	uint64_t t0 = deferred_now_ms();
+	while (gui_pages_pending()) {
+		deferred_build_next();
+	}
+	printf("gui: the last %u pages built at once for a press, in %llu ms\n", (unsigned)left,
+		   (unsigned long long)(deferred_now_ms() - t0));
+	deferred_building = false;
+}
+
+// One page per pass of the main loop. The first pass only lets the frame go
+// out: this timer is newer than the display's refresh timer, so it runs ahead
+// of it in the same pass.
+//
+// A page creates timers of its own, and a new timer makes lv_timer_handler()
+// start its list over within the same pass. This timer's last run is stamped
+// before its callback, so after a 300 ms build it would be due again at once
+// and the whole list would be built in one pass, with no redraw and no touch
+// read in between. Reset after the build, it waits out its period instead.
+#define DEFERRED_PERIOD_MS 20
+
+static void deferred_timer_cb(lv_timer_t *timer) {
+	if (!deferred_first_frame_done) {
+		deferred_first_frame_done = true;
+		return;
+	}
+	if (deferred_building || !gui_pages_pending()) {
+		return;
+	}
+	deferred_building = true;
+	deferred_build_next();
+	deferred_building = false;
+	if (gui_pages_pending()) {
+		lv_timer_reset(timer);
+	}
+}
+
+static void deferred_pages_start(gui_config_t *cfg) {
+	deferred_cfg = cfg;
+	deferred_next = 0;
+	deferred_started_ms = deferred_now_ms();
+	display_set_press_hook(gui_pages_build_all);
+	deferred_timer = lv_timer_create(deferred_timer_cb, DEFERRED_PERIOD_MS, NULL);
+}
 
 void gui_init(gui_config_t *cfg) {
 	// Colours first: every screen below styles itself from the active palette.
@@ -592,52 +757,22 @@ void gui_init(gui_config_t *cfg) {
 
 	main_menu_init(cfg);
 
-	music_init(cfg);
+	// Built now, before the first frame: what the main menu shows or slides in
+	// (the player sheet and its cover flow), the browser (it starts its reader
+	// thread), the library scan (its boot check is a timer), btaudio (its
+	// routing watch runs whether or not the page is open) and the AirPods page
+	// btaudio's row points at. Every other page is in deferred_pages, above.
 	coverflow_init(cfg);
-
-	// wireless section: the two radio pages first, so the section's tiles
-	// have somewhere to point and the control centre's round buttons have a
-	// page to open on a long press.
-	wifisettings_init(cfg);
-	airpodspage_init(cfg);		 // before btaudio: its AirPods row points at this page
-	btaudio_init(cfg);			 // before btsettings: its gear points at this page
-	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
-	btsettings_init(cfg);
-	wireless_init(cfg);
-
-	dacpage_init(cfg);
-	// After dacpage: the More section points at its page.
-	textview_init(cfg);	 // before filespage: a text file tapped there opens here
-	imageview_init(cfg); // likewise, for a picture
-	filespage_init(cfg);
-
+	airpodspage_init(cfg); // before btaudio: its AirPods row points at this page
+	btaudio_init(cfg);
 	player_init(cfg);
-
 	browser_init(cfg);
-
-	// remap_init before settings_init: the key-remap row carries the pointer to
-	// its screen, which has to exist already. The control centre's order page
-	// is reached from the same page and has to exist for the same reason.
-	remap_init(cfg);
-	ccsettings_init(cfg);
-	kblayoutpage_init(cfg); // the keyboard-language row on the same page
-	settings_init(cfg);
-	devoptions_init(cfg);
-	processespage_init(cfg); // the processes page the devoptions entry opens
-	// after devoptions: the system entry opens the page that can unlock it
-	systempage_init(cfg);
-	bootlogopage_init(cfg); // before appearance: its row carries the screen
-	appearance_init(cfg);
-	language_init(cfg);
 	libraryscan_init(cfg);
-	eqsettings_init(cfg);	// before musicsettings: the equalizer page hangs its gear off it
-	peqsettings_init(cfg); // the parametric page hangs its preset screen off the gear
-	peqautoeq_init(cfg);  // the waveform entry on that page searches AutoEq profiles
-	musicsettings_init(cfg);
-	search_init(cfg);
-	medialist_init(cfg);
-	playlistpage_init(cfg);
-	trackmenu_init(cfg);
+
+	// What the deferred pages hold for the audio side and the keys, applied
+	// now rather than when they are built.
+	musicsettings_apply_at_boot();
+	settings_apply_at_boot();
 
 	// The leftward swipe that pulls the player in works on the browsing pages
 	// -- menu, library lists, file browser -- but NOT on the settings pages
@@ -673,6 +808,7 @@ void gui_init(gui_config_t *cfg) {
 		switcher_attach_back_gesture(back_swipe_screens[i]);
 	}
 
+	deferred_top_index = lv_obj_get_child_count(lv_layer_top());
 	quickpanel_init(cfg); // above the pages, under the popover/power menu
 	popover_init(); // last: its veil must sit above the other top-layer chrome
 	powersettings_init(cfg);
@@ -756,12 +892,17 @@ void gui_init(gui_config_t *cfg) {
 	welcome_init(cfg);
 	setupwifi_init(cfg); // the step between the language and the clock
 
+	deferred_pages_start(cfg);
+
 	// Ahead of everything else, and only on a device that has never been booted:
 	// the greeting. Its button opens the language picker itself, which in turn
-	// opens the clock, so only the first door is entered from here.
+	// opens the clock, so only the first door is entered from here. Those pages
+	// have to exist first.
 	if (language_needed()) {
+		gui_pages_build_all();
 		welcome_show_first_boot();
 	} else if (timeset_needed()) {
+		gui_pages_build_all();
 		timeset_show();
 	}
 

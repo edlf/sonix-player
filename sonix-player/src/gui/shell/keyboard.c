@@ -203,6 +203,9 @@ struct keyboard_s {
 	// time the layout is Japanese (kb_japanese_ensure), so that a keyboard that never
 	// types Japanese does not carry their objects. What building them needs is kept.
 	bool jp_built;
+	// The default alphabet changed while this keyboard was out of sight; it
+	// takes the new one when it is next shown (kb_apply_pending).
+	bool layout_pending;
 	int jp_width, jp_height, jp_row_h, jp_key_w;
 	lv_obj_t *qwerty_row4;
 	const lv_image_dsc_t *accept_icon;
@@ -596,6 +599,39 @@ static void kb_apply_layout(keyboard_t *kb) {
 	kb_refresh_caps(kb);
 }
 
+// Whether the keyboard can be seen: on the screen in front, and neither it nor
+// anything around it hidden.
+static bool kb_in_view(keyboard_t *kb) {
+	lv_obj_t *screen = lv_obj_get_screen(kb->tray);
+	if (screen != lv_screen_active()) {
+		return false;
+	}
+	for (lv_obj_t *obj = kb->tray; obj; obj = lv_obj_get_parent(obj)) {
+		if (lv_obj_is_hidden(obj)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The default alphabet, for a keyboard that missed a change of it.
+static void kb_apply_pending(keyboard_t *kb) {
+	if (!kb->layout_pending) {
+		return;
+	}
+	kb->layout_pending = false;
+	kb->layout = kblayout_default();
+	kana_reset(&kb->kana);
+	kb_apply_layout(kb);
+}
+
+static void kb_screen_loading_cb(lv_event_t *e) {
+	keyboard_t *kb = lv_event_get_user_data(e);
+	if (kb && kb->layout_pending && kb_in_view(kb)) {
+		kb_apply_pending(kb);
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Choosing an alphabet from the "123" key
 //
@@ -634,6 +670,13 @@ static void kb_screen_left_cb(lv_event_t *e) {
 	kana_reset(&kb->kana); // the field is not in front of anyone any more
 	kb_cand_hide(kb);
 	kb->jp_mode = KB_JP_DEFAULT_MODE;
+	if (kb->layout_pending) {
+		// Still on an alphabet that is no longer the default: it changes,
+		// and is repainted, when it is next shown.
+		kb->symbols = false;
+		kb->symbols2 = false;
+		return;
+	}
 	if (kb->layout == kblayout_default()) {
 		kb_apply_layout(kb); // the mode key and the third row follow the mode it was put back to
 		return;
@@ -1850,7 +1893,14 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb_list = kb;
 	kb_register_refresh();
 
+	// The Japanese pad is built the first time a keyboard shows it, and that
+	// is about half a second for each one: with Japanese as the default, every
+	// keyboard starts on English and is put on Japanese when it is first shown.
 	kb->layout = kblayout_default();
+	if (kb->layout == KB_LAYOUT_JAPANESE) {
+		kb->layout = KB_LAYOUT_ENGLISH;
+		kb->layout_pending = true;
+	}
 	kb_apply_layout(kb);
 
 	// Leaving the page puts the alphabet back to the default. That is what
@@ -1860,6 +1910,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_t *screen = lv_obj_get_screen(kb->tray);
 	if (screen) {
 		lv_obj_add_event_cb(screen, kb_screen_left_cb, LV_EVENT_SCREEN_UNLOADED, kb);
+		lv_obj_add_event_cb(screen, kb_screen_loading_cb, LV_EVENT_SCREEN_LOAD_START, kb);
 	}
 	return kb;
 }
@@ -1871,6 +1922,7 @@ void keyboard_set_visible(keyboard_t *kb, bool visible) {
 		return;
 	}
 	if (visible) {
+		kb_apply_pending(kb);
 		lv_obj_set_hidden(kb->tray, false);
 		kb_cand_refresh(kb);
 	} else {
@@ -1885,6 +1937,7 @@ bool keyboard_is_visible(keyboard_t *kb) { return kb && kb->tray && !lv_obj_is_h
 
 void keyboard_set_field(keyboard_t *kb, lv_obj_t *field) {
 	if (kb) {
+		kb_apply_pending(kb);
 		kb->field = field;
 		kana_reset(&kb->kana); // the waiting letters were in the other field
 		kb_apply_layout(kb);   // a password is typed as Latin: no mode key, no "-" key
@@ -2039,6 +2092,7 @@ void keyboard_reset(keyboard_t *kb) {
 	}
 	// Back to the default alphabet as well: a layout picked from the "123" key
 	// is meant to last as long as the typing that asked for it.
+	kb->layout_pending = false;
 	kb->layout = kblayout_default();
 	kb_apply_layout(kb);
 }
@@ -2050,15 +2104,19 @@ void keyboard_reset(keyboard_t *kb) {
 // Every keyboard goes to the default, not only the ones whose layout has left
 // the list: the default is the first of the ones in use, so moving another
 // layout to the top is a change of default even though nothing left.
+//
+// Only a keyboard in view changes here. The others change when they are next
+// shown: switching the interface to Japanese would otherwise build the kana
+// pad of all of them at once, which took six seconds on the R1.
 void keyboard_refresh_layout(void) {
-	kblayout_t now = kblayout_default();
 	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
 		if (!kb->rows[0]) {
 			continue;
 		}
-		kb->layout = now;
-		kana_reset(&kb->kana);
-		kb_apply_layout(kb);
+		kb->layout_pending = true;
+		if (kb_in_view(kb)) {
+			kb_apply_pending(kb);
+		}
 	}
 }
 

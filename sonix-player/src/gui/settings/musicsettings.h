@@ -15,6 +15,9 @@ extern lv_obj_t *musicsettings_screen;
 extern lv_obj_t *audiosettings_screen;
 
 void musicsettings_init(gui_config_t *cfg);
+// The audio settings these pages hold, applied at start-up before the pages
+// are built.
+void musicsettings_apply_at_boot(void);
 
 // The EQ page, so the control centre's quick button can open it on a long
 // press. It is a settings page like any other -- switch_screen() takes it.

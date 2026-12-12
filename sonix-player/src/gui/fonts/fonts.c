@@ -235,6 +235,81 @@ static void raise_face(lv_font_t *face, int size, int per_mille) {
 	face->get_glyph_dsc = raised_glyph_dsc;
 }
 
+// ---------------------------------------------------------------------------
+// Faces opened on first use
+//
+// Opening a face is what costs: FreeType reads the whole table directory of
+// the file, and for the CJK faces that took 50 to 140 ms each on the R1, half
+// a second for the set, while every size after the first is nearly free. Most
+// of those faces draw nothing on a given day -- Rodin draws nothing at all
+// outside a Japanese interface -- so each one sits in the chain as a stand-in
+// that opens its face the first time a letter is asked of it. The stand-in
+// then becomes a copy of the opened font (the same copy the static objects
+// above are), keeping its place in the chain, and answers.
+//
+// Lookups only ever happen on the GUI thread, which is the only one drawing.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+	lv_font_t font; // first: the chain points here
+	const char *path;
+	const char *alt_path; // the regular file, when `path` is a bold one
+	int size;
+	int raise_per_mille;
+	bool japanese;
+	bool failed;
+} lazy_face_t;
+
+static bool lazy_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t letter_next) {
+	lazy_face_t *lazy = (lazy_face_t *)(uintptr_t)font;
+	if (lazy->failed || (lazy->japanese && !japanese_ui)) {
+		return false;
+	}
+
+	const char *path = lazy->path;
+	lv_font_t *opened = open_face(path, lazy->size);
+	if (!opened && lazy->alt_path) {
+		path = lazy->alt_path;
+		opened = open_face(path, lazy->size);
+	}
+	if (!opened) {
+		fprintf(stderr, "fonts: cannot open %s at %dpx\n", lazy->path, lazy->size);
+		lazy->failed = true;
+		return false;
+	}
+	fprintf(stderr, "fonts: %s at %dpx opened for U+%04X\n", basename_of(path), lazy->size, (unsigned)letter);
+
+	const lv_font_t *next = lazy->font.fallback;
+	lazy->font = *opened;
+	lazy->font.fallback = next;
+	if (lazy->raise_per_mille) {
+		raise_face(&lazy->font, lazy->size, lazy->raise_per_mille);
+	}
+	if (lazy->japanese) {
+		lazy->font.get_glyph_dsc = japanese_glyph_dsc;
+	}
+	return lazy->font.get_glyph_dsc(&lazy->font, dsc, letter, letter_next);
+}
+
+// A stand-in for `regular` (or `bold`, for a bold size, when there is one),
+// or NULL when neither file is there.
+static lv_font_t *lazy_face(const ui_font_t *ui, const char *regular, const char *bold, int size, int raise_per_mille,
+							bool for_japanese) {
+	const char *path = ui->bold && bold ? bold : regular;
+	if (!path) {
+		return NULL;
+	}
+	lazy_face_t *lazy = lv_malloc_zeroed(sizeof(*lazy));
+	LV_ASSERT_MALLOC(lazy);
+	lazy->path = path;
+	lazy->alt_path = path == bold ? regular : NULL;
+	lazy->size = size;
+	lazy->raise_per_mille = raise_per_mille;
+	lazy->japanese = for_japanese;
+	lazy->font.get_glyph_dsc = lazy_glyph_dsc;
+	return &lazy->font;
+}
+
 // One size as the interface draws it: the main face with the other scripts
 // chained behind. NULL when the main face cannot be opened.
 static lv_font_t *open_chain(const ui_font_t *ui, int size) {
@@ -256,16 +331,9 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 	freetype_glyph_dsc = head->get_glyph_dsc;
 	lv_font_t *tail = head;
 
-	lv_font_t *rodin = NULL;
-	if (ui->bold && japanese.bold) {
-		rodin = open_face(japanese.bold, size);
-	}
-	if (!rodin && japanese.regular) {
-		rodin = open_face(japanese.regular, size);
-	}
+	lv_font_t *rodin = lazy_face(ui, japanese.regular, japanese.bold, size, 0, true);
 	if (rodin) {
 		head->get_glyph_dsc = main_glyph_dsc;
-		rodin->get_glyph_dsc = japanese_glyph_dsc;
 		tail->fallback = rodin;
 		tail = rodin;
 		japanese.used = true;
@@ -273,17 +341,8 @@ static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 
 	for (size_t i = 0; i < SCRIPT_COUNT; i++) {
 		script_face_t *script = &scripts[i];
-		lv_font_t *face = NULL;
-		if (ui->bold && script->bold) {
-			face = open_face(script->bold, size);
-		}
-		if (!face && script->regular) {
-			face = open_face(script->regular, size);
-		}
+		lv_font_t *face = lazy_face(ui, script->regular, script->bold, size, script->raise_per_mille, false);
 		if (face) {
-			if (script->raise_per_mille) {
-				raise_face(face, size, script->raise_per_mille);
-			}
 			tail->fallback = face;
 			tail = face;
 			script->used = true;
@@ -478,6 +537,49 @@ bool fonts_set_large_text(bool large) {
 	return true;
 }
 
+// Whether the text has a letter that changes face with the language.
+static bool has_cjk(const char *text) {
+	const unsigned char *p = (const unsigned char *)text;
+	while (*p) {
+		uint32_t letter = *p;
+		int more = 0;
+		if (letter >= 0xF0) {
+			letter &= 0x07;
+			more = 3;
+		} else if (letter >= 0xE0) {
+			letter &= 0x0F;
+			more = 2;
+		} else if (letter >= 0xC0) {
+			letter &= 0x1F;
+			more = 1;
+		}
+		p++;
+		for (; more > 0 && (*p & 0xC0) == 0x80; more--, p++) {
+			letter = (letter << 6) | (*p & 0x3F);
+		}
+		if (is_cjk(letter)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Measures again every label whose text has kana or kanji in it: only those
+// change shape. lv_label_set_text_static() with NULL marks the label for that
+// and leaves its text, static or not, as it is.
+static void remeasure_cjk_labels(lv_obj_t *obj) {
+	if (lv_obj_check_type(obj, &lv_label_class)) {
+		const char *text = lv_label_get_text(obj);
+		if (text && has_cjk(text)) {
+			lv_label_set_text_static(obj, NULL);
+		}
+	}
+	uint32_t count = lv_obj_get_child_count(obj);
+	for (uint32_t i = 0; i < count; i++) {
+		remeasure_cjk_labels(lv_obj_get_child(obj, (int32_t)i));
+	}
+}
+
 void fonts_set_language(const char *name) {
 	bool japanese_now = name && strcmp(name, FONTS_JAPANESE_LANGUAGE) == 0;
 	if (japanese_now == japanese_ui) {
@@ -485,12 +587,16 @@ void fonts_set_language(const char *name) {
 	}
 	japanese_ui = japanese_now;
 
-	// The kanji and kana already on screen change face: every label is
-	// measured again.
+	// The kanji and kana already on screen change face, from MiSans to Rodin
+	// or back. Every other letter keeps its face, so a full style refresh of
+	// every object (a second on the R1) would be mostly wasted.
 	for (lv_display_t *disp = lv_display_get_next(NULL); disp; disp = lv_display_get_next(disp)) {
 		for (uint32_t i = 0; i < disp->screen_cnt; i++) {
-			lv_obj_refresh_style(disp->screens[i], LV_PART_ANY, LV_STYLE_PROP_ANY);
+			remeasure_cjk_labels(disp->screens[i]);
 		}
+		remeasure_cjk_labels(lv_display_get_layer_bottom(disp));
+		remeasure_cjk_labels(lv_display_get_layer_top(disp));
+		remeasure_cjk_labels(lv_display_get_layer_sys(disp));
 	}
 }
 

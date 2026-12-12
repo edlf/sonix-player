@@ -13,6 +13,8 @@ void settings_init(gui_config_t *cfg);
 // screen_off_seconds). Call once at startup, after power_init(); the Screen
 // page calls it again whenever the slider moves.
 void settings_apply_screen_off(void);
+// The key step, applied at start-up before this page is built.
+void settings_apply_at_boot(void);
 
 // Shows or hides the developer options entry according to whether it has been
 // unlocked. The page is built once at startup, so it has to be told when the

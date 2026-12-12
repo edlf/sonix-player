@@ -1456,6 +1456,25 @@ static void open_page(lv_obj_t *screen) {
 
 static void open_page_cb(lv_event_t *e) { open_page(lv_event_get_user_data(e)); }
 
+// The equalizer, crossfade and parametric pages live inside the music
+// settings, which are built after the first frame (gui.c, deferred pages):
+// looked up at the hold, like sleep_page_cb, since they do not exist yet when
+// this panel is built.
+static void eq_page_cb(lv_event_t *e) {
+	(void)e;
+	open_page(musicsettings_eq_screen());
+}
+
+static void fade_page_cb(lv_event_t *e) {
+	(void)e;
+	open_page(musicsettings_fade_screen());
+}
+
+static void peq_page_cb(lv_event_t *e) {
+	(void)e;
+	open_page(peqpage_screen());
+}
+
 // A bare glyph button for the transport row.
 static lv_obj_t *make_flat_button(lv_obj_t *parent, int size, lv_event_cb_t cb) {
 	lv_obj_t *btn = lv_btn_create(parent);
@@ -1614,12 +1633,12 @@ void quickpanel_init(gui_config_t *cfg) {
 	// The equalizer: tap to switch on or off, hold to open the page.
 	eq_btn = make_circle_button(row, &icon_equalizer);
 	lv_obj_add_event_cb(eq_btn, eq_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(eq_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_eq_screen());
+	lv_obj_add_event_cb(eq_btn, eq_page_cb, LV_EVENT_LONG_PRESSED, NULL);
 
 	// Crossfade, same contract: tap switches it, hold opens its page.
 	fade_btn = make_circle_button(row, &icon_fade_track);
 	lv_obj_add_event_cb(fade_btn, fade_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(fade_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_fade_screen());
+	lv_obj_add_event_cb(fade_btn, fade_page_cb, LV_EVENT_LONG_PRESSED, NULL);
 
 	// Gain is the odd control: two states rather than on and off, so the glyph
 	// itself changes and the accent marks only the loud one. Low gain is not
@@ -1638,7 +1657,7 @@ void quickpanel_init(gui_config_t *cfg) {
 
 	peq_btn = make_circle_button(row, &icon_peq_quick);
 	lv_obj_add_event_cb(peq_btn, peq_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(peq_btn, open_page_cb, LV_EVENT_LONG_PRESSED, peqpage_screen());
+	lv_obj_add_event_cb(peq_btn, peq_page_cb, LV_EVENT_LONG_PRESSED, NULL);
 
 	// A long press opens the page where its length is chosen.
 	sleep_music_btn = make_circle_button(row, &icon_sleep_music_quick);

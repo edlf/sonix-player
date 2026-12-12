@@ -12,6 +12,10 @@
 
 // NULL when there is no display to draw on.
 lv_display_t *display_init(void);
+// Runs `hook` on every touch press, on the GUI thread, before the object under
+// the finger gets the press: the interface uses it to finish building its pages
+// before the first tap reaches one (gui.c, deferred pages).
+void display_set_press_hook(void (*hook)(void));
 
 // The panel size the interface is laid out at, in this order: SONIX_PANEL
 // ("480x800"); the model named in system-info.json; the model whose panel
