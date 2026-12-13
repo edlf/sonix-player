@@ -26,8 +26,27 @@ fi
 # if flag is set, mount SD card, check for a file called sonix_player, copy it
 # out to the device storage, then launch that binary instead of the one that's
 # installed
+#
+# Mounts the microSD card on /mnt/sd_0. Its node is not fixed: the card's
+# block device takes its host's number, and on the R1 and R3 Pro II the SDIO
+# Wi-Fi host comes first, so on 6.x kernels the card is mmcblk1 (it was mmcblk0
+# on HiBy's 4.4). A card with a partition table is mmcblk*p1, one formatted
+# whole-disk the disk itself -- the same list the player tries (system.c). The
+# card may also not be detected yet this early in the boot, so this waits up to
+# 3 s for a node to show up.
+mount_sd() {
+    for try in 1 2 3 4; do
+        for dev in /dev/mmcblk1p1 /dev/mmcblk0p1 /dev/mmcblk1 /dev/mmcblk0; do
+            [ -b "$dev" ] && mount "$dev" /mnt/sd_0 2>/dev/null && return 0
+        done
+        [ "$try" -lt 4 ] && sleep 1
+    done
+    echo "sonix_player.sh: no microSD card to mount" >&2
+    return 1
+}
+
 if [ -f /usr/data/copy-from-sd0 ] &&
-   mount /dev/mmcblk0p1 /mnt/sd_0 &&
+   mount_sd &&
    [ -f /mnt/sd_0/sonix_player ] &&
    cp /mnt/sd_0/sonix_player /tmp/sonix_player &&
    umount /mnt/sd_0; then
