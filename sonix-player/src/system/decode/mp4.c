@@ -919,7 +919,11 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 			} else {
 				child += 4;
 			}
-			parse_boxes(m, child, box.content + box.body_size, current, depth + 1);
+			// No track passed down: a meta's hdlr ("mdir") names the kind of
+			// metadata, not the track. Some taggers put a meta in the track's
+			// own udta, and its hdlr used to overwrite the track's "soun", which
+			// left the file with no audio track at all. Its ilst is still read.
+			parse_boxes(m, child, box.content + box.body_size, NULL, depth + 1);
 			break;
 		}
 
