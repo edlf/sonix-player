@@ -29,8 +29,8 @@ fi
 #
 # Mounts the microSD card on /mnt/sd_0. Its node is not fixed: the card's
 # block device takes its host's number, and on the R1 and R3 Pro II the SDIO
-# Wi-Fi host comes first, so on 6.x kernels the card is mmcblk1 (it was mmcblk0
-# on HiBy's 4.4). A card with a partition table is mmcblk*p1, one formatted
+# Wi-Fi host comes first, so the card is mmcblk1 (it was mmcblk0 on
+# HiBy's stock kernel). A card with a partition table is mmcblk*p1, one formatted
 # whole-disk the disk itself -- the same list the player tries (system.c). The
 # card may also not be detected yet this early in the boot, so this waits up to
 # 3 s for a node to show up.
