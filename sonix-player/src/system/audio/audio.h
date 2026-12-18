@@ -76,6 +76,7 @@ void audio_park_output_before_suspend(void);
 // suspend -- the device comes back powered down and reconfigured, and what
 // was opened before it is no longer a stream anybody can write to.
 bool audio_device_is_open(void);
+bool audio_open_device_is(const char *name);
 
 // How long a play request has been waiting to be picked up, in milliseconds, or
 // 0 when nothing is pending. The playback thread clears it the moment it takes

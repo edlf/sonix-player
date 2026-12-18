@@ -9,6 +9,7 @@
 
 #include <alsa/asoundlib.h>
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -509,27 +510,92 @@ static void find_volume_control(int card) {
 	}
 }
 
+// The device control's value as it stands, LONG_MIN when not read yet.
+static long hw_now = LONG_MIN;
+// A level is waiting for the stream before it goes to the device.
+static bool hw_pending;
+// usbaudio_poll() rounds the USB stream has been open, capped.
+static int open_polls;
+
+// A write is only made once a stream to the device has been open for a moment
+// (two polls, about half a second). Before that a write can hang a device
+// outright: the Samsung USB-C adapter (04e8:a04c) times out on a SET to its
+// "Headset Playback Volume" before audio has run through it, and every request
+// after it fails too, the sample rate's included, so nothing plays until it is
+// unplugged. With a stream running the adapter does apply the write, but the
+// request still never completes on this host (see usbaudio_apply_volume()).
+#define HW_OPEN_POLLS 2
+
+static bool hw_writable(void) { return open_polls >= HW_OPEN_POLLS; }
+
+// Reads (harmless at any time) or writes the control's first channels. On a
+// write `value` is what to set, and on return what the device reads back.
+static int hw_access(long *value, bool write) {
+	snd_ctl_t *ctl;
+	char card[32];
+	snprintf(card, sizeof(card), "hw:%d", active_card);
+	if (snd_ctl_open(&ctl, card, 0) < 0) {
+		return -ENODEV;
+	}
+
+	snd_ctl_elem_id_t *id;
+	snd_ctl_elem_value_t *elem;
+	snd_ctl_elem_id_alloca(&id);
+	snd_ctl_elem_value_alloca(&elem);
+	snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+	snd_ctl_elem_id_set_name(id, volume_control);
+	snd_ctl_elem_value_set_id(elem, id);
+
+	// Read first, always: a write moves the left and right channels and leaves
+	// the rest as they are. A control can carry more channels than the device
+	// has outputs -- the Samsung adapter's has four, the last two at 0 -- and
+	// the kernel sends a request for each channel whose value changes.
+	int err = snd_ctl_elem_read(ctl, elem);
+	if (err >= 0 && write) {
+		unsigned int channels = volume_count < 2 ? volume_count : 2;
+		for (unsigned int c = 0; c < channels; c++) {
+			snd_ctl_elem_value_set_integer(elem, c, *value);
+		}
+		err = snd_ctl_elem_write(ctl, elem);
+		if (err >= 0) {
+			err = snd_ctl_elem_read(ctl, elem);
+		}
+	}
+	if (err >= 0) {
+		*value = snd_ctl_elem_value_get_integer(elem, 0);
+	}
+	snd_ctl_close(ctl);
+	return err;
+}
+
+// The level a control value stands for, in dB * 100.
+static long hw_db_of(long value) {
+	long db = 0;
+	if (!volume_has_db || snd_tlv_convert_to_dB(volume_tlv, volume_min, volume_max, value, &db) < 0) {
+		return 0; // no scale: the top is taken for 0 dB, as before
+	}
+	return db;
+}
+
 // The level on a device on the USB-C port.
 //
 // The index follows the jacks' own law (alsa_volume_gain_db100): the same
 // number is about as loud on a dongle as on the 3.5 mm socket, and 0 is
 // silence.
 //
-// How the level is split between the device and the samples:
+// By default the device's control is left alone and the whole level goes on
+// the samples. Writing it is not safe on this host: the Samsung USB-C adapter
+// (04e8:a04c) applies a SET to its "Headset Playback Volume" but the request
+// never completes here, even with a stream running, and after the 5 s timeout
+// every request fails and the adapter drops off the bus. With [usb]
+// hardware_volume = 1 and a dB scale, the control takes the nearest step at or
+// above the target and the samples the difference, so a coarse or shallow
+// control still moves smoothly all the way down.
 //
-//   * no volume control: all of it on the samples (swvolume.c);
-//   * by default, the device's control is held at its 0 dB step (at its top
-//     when it has no dB scale) and all of the level goes on the samples. It is
-//     what a phone does. A dongle's own control can be coarser than it
-//     declares -- a whole run of indices landing on one step -- or stop well
-//     above silence, and neither can be seen from here;
-//   * with [usb] hardware_volume = 1 and a dB scale, the control takes the
-//     nearest step at or above the target and the samples the difference, so
-//     a coarse or shallow control still moves smoothly all the way down.
-//
-// The value written is read back. A driver is allowed to round it; sitting at
-// the top of its range after being asked for well below is a control that does
-// nothing, and then it is given up and the samples take the whole level.
+// The samples are always worked out against the value the device holds right
+// now, read from it, and not the one asked for: until the write has gone in
+// (see hw_writable()) the level is never louder than asked, only quieter at the
+// top while the device sits below it.
 void usbaudio_apply_volume(int percent) {
 	if (active_card < 0) {
 		swvolume_clear_usb_gain();
@@ -544,19 +610,15 @@ void usbaudio_apply_volume(int percent) {
 	bool mute = percent == 0;
 	long target = mute ? 0 : alsa_volume_gain_db100(percent);
 
-	if (!volume_control[0] || volume_max <= volume_min) {
+	if (!volume_control[0] || volume_max <= volume_min || !volume_has_db ||
+		!config_get_int("usb", "hardware_volume", 0)) {
 		swvolume_set_usb_gain(target, mute);
 		return;
 	}
 
-	bool hardware = volume_has_db && config_get_int("usb", "hardware_volume", 0);
-	long value = volume_max;
-	long hw_db = 0;
-	if (mute) {
-		value = volume_min;
-	} else if (volume_has_db) {
-		long want = hardware ? target : 0;
-		if (snd_tlv_convert_from_dB(volume_tlv, volume_min, volume_max, want, &value, hardware ? 1 : -1) < 0) {
+	long value = volume_min;
+	if (!mute) {
+		if (snd_tlv_convert_from_dB(volume_tlv, volume_min, volume_max, target, &value, 1) < 0) {
 			value = volume_max;
 		}
 		if (value < volume_min) {
@@ -565,64 +627,36 @@ void usbaudio_apply_volume(int percent) {
 		if (value > volume_max) {
 			value = volume_max;
 		}
-		if (snd_tlv_convert_to_dB(volume_tlv, volume_min, volume_max, value, &hw_db) < 0 ||
-			hw_db <= SND_CTL_TLV_DB_GAIN_MUTE) {
-			hw_db = 0;
-		}
 	}
-	long rest = target - hw_db;
+
+	if (hw_now == LONG_MIN) {
+		long now = volume_max;
+		hw_now = hw_access(&now, false) >= 0 ? now : volume_max;
+	}
+
+	if (value != hw_now) {
+		if (hw_writable()) {
+			long back = value;
+			int err = hw_access(&back, true);
+			if (err < 0) {
+				fprintf(stderr, "usbaudio: '%s' did not take %d%% (%s); the level goes to the samples instead\n",
+						volume_control, percent, snd_strerror(err));
+				volume_control[0] = '\0';
+				hw_pending = false;
+				swvolume_set_usb_gain(target, mute);
+				return;
+			}
+			hw_now = back;
+			hw_pending = false;
+		} else {
+			hw_pending = true;
+		}
+	} else {
+		hw_pending = false;
+	}
+
+	long rest = target - hw_db_of(hw_now);
 	swvolume_set_usb_gain(rest < 0 ? rest : 0, mute);
-
-	snd_ctl_t *ctl;
-	char card[32];
-	snprintf(card, sizeof(card), "hw:%d", active_card);
-	if (snd_ctl_open(&ctl, card, 0) < 0) {
-		return;
-	}
-
-	snd_ctl_elem_id_t *id;
-	snd_ctl_elem_value_t *elem;
-	snd_ctl_elem_id_alloca(&id);
-	snd_ctl_elem_value_alloca(&elem);
-
-	snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
-	snd_ctl_elem_id_set_name(id, volume_control);
-	snd_ctl_elem_value_set_id(elem, id);
-	// Every channel the control carries, and no more: writing two values to a
-	// mono control is harmless but writing one to a stereo control leaves the
-	// right ear where it was.
-	for (unsigned int c = 0; c < volume_count; c++) {
-		snd_ctl_elem_value_set_integer(elem, c, value);
-	}
-
-	int wrote = snd_ctl_elem_write(ctl, elem);
-	long back = value;
-	if (wrote >= 0) {
-		snd_ctl_elem_value_t *check;
-		snd_ctl_elem_value_alloca(&check);
-		snd_ctl_elem_value_set_id(check, id);
-		if (snd_ctl_elem_read(ctl, check) >= 0) {
-			back = snd_ctl_elem_value_get_integer(check, 0);
-		}
-	}
-	snd_ctl_close(ctl);
-
-	// Asked for something below the top and still sitting at the top. The slack
-	// is never zero: on a control with only a few steps, max - 0 would read as
-	// "stuck" the moment the level really is the maximum.
-	long slack = (volume_max - volume_min) / 20;
-	if (slack < 1) {
-		slack = 1;
-	}
-	bool stuck = value <= volume_max - slack && back >= volume_max - slack;
-	if (wrote < 0 || stuck) {
-		fprintf(stderr,
-				"usbaudio: '%s' did not take %d%% (asked %ld, reads %ld); the level goes to the samples "
-				"instead\n",
-				volume_control, percent, value, back);
-		volume_control[0] = '\0';
-		swvolume_set_usb_gain(target, mute);
-	}
 }
 
 // Who the port belongs to.
@@ -731,11 +765,29 @@ void usbaudio_poll(void) {
 		return;
 	}
 
+	// A level held back from the device goes in once a stream to it has been
+	// open for a moment (see hw_writable()).
+	char usb_pcm[32];
+	snprintf(usb_pcm, sizeof(usb_pcm), "plughw:%d,0", active_card);
+	if (card >= 0 && card == active_card && audio_open_device_is(usb_pcm)) {
+		if (open_polls < HW_OPEN_POLLS) {
+			open_polls++;
+		}
+	} else {
+		open_polls = 0;
+	}
+	if (hw_pending && hw_writable()) {
+		usbaudio_apply_volume(get_volume_percent());
+	}
+
 	if (card == active_card) {
 		return;
 	}
 
 	active_card = card;
+	hw_now = LONG_MIN; // a new device: its control is read afresh
+	hw_pending = false;
+	open_polls = 0;
 	if (card >= 0) {
 		char pcm[64];
 		// plughw and not hw: what comes out of the decoder is whatever the file
