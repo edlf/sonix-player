@@ -794,7 +794,16 @@ static bool check_dirty_card(const char *device) {
 			check_cb(false);
 		}
 		set_repair_running(false);
-		if (fsck->fat) {
+		// The exit status alone does not say whether the flag was cleared:
+		// fsck.fat exits 1 both when it repaired the card and when it died
+		// on an error it could not get past, and dying throws away every
+		// change it had queued, the cleared flag included. The boot sector
+		// says. A card still dirty is mounted as it is and asked about again
+		// at the next mount.
+		if (card_dirty(device)) {
+			fprintf(stderr, "storage: %s ended with status %d and %s is still marked dirty; mounting it as it is\n",
+					fsck->name, status, device);
+		} else if (fsck->fat) {
 			// fsck.fat: 0 nothing changed, 1 repaired -- clearing the dirty
 			// bit is a change, so a dirty card nearly always gets 1 -- or
 			// stopped by an error it could not get past (its output says
