@@ -397,6 +397,8 @@ void audio_park_output_before_suspend(void) {
 // True while the playback thread holds an open PCM handle. The suspend path
 // waits on this: no ALSA object may be alive when the SoC stops.
 static volatile bool pcm_device_open = false;
+// The device name the PCM was last opened on, for audio_open_device_is().
+static char open_pcm_name[sizeof(output_pcm)];
 
 // How long a paused stream may keep the device -- and with it the CS43198 and
 // the amplifier -- powered before it is handed back. The usual way to leave the
@@ -1854,6 +1856,7 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 	log_pcm_chain(pcm_handle);
 
 	*period_size_out = period_size;
+	snprintf(open_pcm_name, sizeof(open_pcm_name), "%s", device);
 	pcm_device_open = true;
 	return pcm_handle;
 }
@@ -4187,6 +4190,10 @@ int audio_play_paused(const char *filepath, double start_secs) {
 // then. The playback thread does the recovery itself rather than having ALSA
 // poked from the interface thread.
 bool audio_device_is_open(void) { return pcm_device_open; }
+
+// Whether the PCM is open, and on `name`: which output a stream is going to,
+// for usbaudio.c, which must not take the jack's stream for its own.
+bool audio_open_device_is(const char *name) { return pcm_device_open && strcmp(open_pcm_name, name) == 0; }
 
 // Lock-free for the same reason as the function below: the reader is a
 // background thread that must never wait on the playback thread.
