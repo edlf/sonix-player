@@ -422,8 +422,20 @@ static void find_volume_control(int card) {
 	snd_ctl_elem_id_alloca(&id);
 	snd_ctl_elem_info_alloca(&info);
 
+	// Not the first such control, but the best of them. A headset adapter
+	// carries a "Sidetone Playback Volume" too -- how much of its own mic goes
+	// back into the earpiece, a two-step control at -62..-60 dB -- and on the
+	// Samsung USB-C adapter it is listed before "Headset Playback Volume".
+	// Taken for the volume, its top step was counted as 60 dB already off, so
+	// the samples were only turned down below that and the volume worked on
+	// the last few steps alone. Anything that mixes an input back in is out;
+	// of the rest, the names that are the output itself come first.
 	static const char SUFFIX[] = "Playback Volume";
-	for (unsigned int i = 0; i < count && !volume_control[0]; i++) {
+	static const char *const SKIP[] = {"Sidetone", "Monitor", "Mic", "Line", "Capture"};
+	static const char *const PREFER[] = {"PCM", "Master", "Headphone", "Headset", "Speaker"};
+	int best_rank = -1;
+	unsigned int best = 0;
+	for (unsigned int i = 0; i < count; i++) {
 		snd_ctl_elem_info_clear(info);
 		snd_ctl_elem_list_get_id(list, i, id);
 		snd_ctl_elem_info_set_id(info, id);
@@ -439,6 +451,34 @@ static void find_volume_control(int card) {
 		if (elen < slen || strcmp(elem + elen - slen, SUFFIX) != 0) {
 			continue;
 		}
+
+		bool skip = false;
+		for (size_t s = 0; s < sizeof(SKIP) / sizeof(SKIP[0]) && !skip; s++) {
+			skip = strstr(elem, SKIP[s]) != NULL;
+		}
+		if (skip) {
+			continue;
+		}
+
+		int rank = 0;
+		for (size_t p = 0; p < sizeof(PREFER) / sizeof(PREFER[0]); p++) {
+			if (strncmp(elem, PREFER[p], strlen(PREFER[p])) == 0) {
+				rank = 1;
+				break;
+			}
+		}
+		if (rank > best_rank) {
+			best_rank = rank;
+			best = i;
+		}
+	}
+
+	if (best_rank >= 0) {
+		snd_ctl_elem_info_clear(info);
+		snd_ctl_elem_list_get_id(list, best, id);
+		snd_ctl_elem_info_set_id(info, id);
+		snd_ctl_elem_info(ctl, info);
+		const char *elem = snd_ctl_elem_info_get_name(info);
 
 		snprintf(volume_control, sizeof(volume_control), "%.*s", (int)sizeof(volume_control) - 1, elem);
 		volume_min = snd_ctl_elem_info_get_min(info);
