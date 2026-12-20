@@ -857,6 +857,17 @@ void usbaudio_poll(void) {
 
 bool usbaudio_active(void) { return active_card >= 0; }
 
+bool usbaudio_owns_output(void) {
+	int card = active_card;
+	if (card < 0) {
+		return false;
+	}
+	char want[32], now[64];
+	snprintf(want, sizeof(want), "plughw:%d,0", card);
+	audio_get_output_device(now, sizeof(now));
+	return strcmp(now, want) == 0;
+}
+
 void usbaudio_set_otg_enabled(bool on) {
 	otg_enabled = on ? 1 : 0;
 	config_set_bool("system", "usb_otg", on);

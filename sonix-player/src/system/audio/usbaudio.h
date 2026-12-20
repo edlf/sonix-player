@@ -53,6 +53,11 @@ void usbaudio_poll(void);
 // Whether the sound is going out over the port right now.
 bool usbaudio_active(void);
 
+// Whether playback is pointed at the USB card right now: attached, and the
+// output device installed (not Bluetooth, which wins over it). Takes the
+// output lock: not to be called with it held.
+bool usbaudio_owns_output(void);
+
 // The card's name ("Headset", "USB Audio DAC"...), empty when there is none.
 void usbaudio_card_name(char *out, size_t out_size);
 

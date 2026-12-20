@@ -24,6 +24,12 @@ bool alsa_board_is_cs43131(void);
 // would mute nothing.
 int output_reinit_partner(int route);
 
+// Puts the built-in route back when it was turned off for a USB DAC (see
+// detect_output()) and the USB device would not open, so that the fallback to
+// the jack is not silent. No-op on the R1 and whenever the route is not 0.
+// Only with the PCM closed.
+void alsa_unpark_internal_output(void);
+
 // The whole output configuration as one number: the route above plus the
 // balanced line-out flag. Two configurations that differ only in the flag share
 // route 3, so anything watching for a change of output has to compare this and
