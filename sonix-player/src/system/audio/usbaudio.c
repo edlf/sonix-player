@@ -51,6 +51,20 @@
 // mean what this file thinks it means.
 #define ID_SETTLE_SECS 3
 
+// The "USB OTG" switch in Settings > System, off by default. Off, the port is
+// held as a sink and never offered dual role: it only ever charges and is a
+// device to whatever is on the other end, and a DAC or a pair of USB-C
+// headphones is never powered or enumerated. Written by the interface thread,
+// read by the poll; a stale read costs at most one poll.
+static volatile int otg_enabled = -1; // -1: not read from the config yet
+
+bool usbaudio_otg_enabled(void) {
+	if (otg_enabled < 0) {
+		otg_enabled = config_get_bool("system", "usb_otg", false) ? 1 : 0;
+	}
+	return otg_enabled > 0;
+}
+
 static int active_card = -1;			// the USB card in use, -1 when none
 static char active_name[64];			// its id, for the interface
 static char volume_control[64];			// the control the level is written to
@@ -263,6 +277,9 @@ static void port_become_sink(void) {
 // unbound as the cable comes and goes. Checking and rewriting costs one read a
 // second and a write only when the answer is wrong.
 bool usbaudio_ensure_dual(void) {
+	if (!usbaudio_otg_enabled()) {
+		return false;
+	}
 	if (port_is_dual()) {
 		return true;
 	}
@@ -287,7 +304,22 @@ bool usbaudio_ensure_dual(void) {
 // a phone or a PC already on the cable and grabbing the host role from it is
 // the same failure as doing it later, and here there is no reason to: whatever
 // is on the port arrived before this player did.
+// With OTG switched off the port is held as a sink instead. Only written when
+// it is dual: the R1's TCS1421 starts in NormalDRP, and a write while a
+// computer is already on the cable would make it negotiate afresh for nothing.
+static void port_hold_sink(void) {
+	if (port_kind() == PORT_NONE || !port_is_dual()) {
+		return;
+	}
+	bool ok = write_port_type("sink");
+	fprintf(stderr, "usbaudio: USB OTG is off; sink %s\n", ok ? "written" : "REFUSED");
+}
+
 bool usbaudio_init(void) {
+	if (!usbaudio_otg_enabled()) {
+		port_hold_sink();
+		return false;
+	}
 	if (partner_present()) {
 		fprintf(stderr, "usbaudio: something is already on the port at startup; leaving the role alone\n");
 		return false;
@@ -718,6 +750,13 @@ static void arbitrate_port(bool audio_present) {
 		tcs1421_trace();
 	}
 
+	if (!usbaudio_otg_enabled()) {
+		attached_at = 0;
+		empty_at = 0;
+		port_hold_sink();
+		return;
+	}
+
 	if (audio_present) {
 		attached_at = 0;
 		empty_at = 0;
@@ -817,6 +856,22 @@ void usbaudio_poll(void) {
 }
 
 bool usbaudio_active(void) { return active_card >= 0; }
+
+void usbaudio_set_otg_enabled(bool on) {
+	otg_enabled = on ? 1 : 0;
+	config_set_bool("system", "usb_otg", on);
+	config_save();
+	fprintf(stderr, "usbaudio: USB OTG switched %s\n", on ? "on" : "off");
+	// Switched off: the port goes sink now, which also drops a DAC that is
+	// playing; the next poll sees the card go and takes playback back. Switched
+	// on: offered dual straight away if the port is empty; otherwise the poll
+	// does it once the cable is pulled.
+	if (!on) {
+		port_hold_sink();
+	} else if (!partner_present()) {
+		usbaudio_ensure_dual();
+	}
+}
 
 bool usbaudio_has_volume_control(void) { return active_card >= 0 && volume_control[0] && volume_max > volume_min; }
 
