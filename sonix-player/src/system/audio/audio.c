@@ -1538,6 +1538,11 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 	if (err < 0 && strcmp(device, AUDIO_DEFAULT_PCM) != 0) {
 		fprintf(stderr, "audio: '%s' would not open (%s); falling back to " AUDIO_DEFAULT_PCM "\n", device,
 				snd_strerror(err));
+		// A USB DAC that would not open had the built-in route turned off for
+		// it (see detect_output()); without power back on the jack is silent.
+		if (!bluetooth) {
+			alsa_unpark_internal_output();
+		}
 		err = snd_pcm_open(&pcm_handle, AUDIO_DEFAULT_PCM, SND_PCM_STREAM_PLAYBACK, 0);
 
 		// And stop asking for it, so the dead name does not stay installed and

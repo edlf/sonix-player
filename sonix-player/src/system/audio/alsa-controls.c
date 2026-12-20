@@ -369,9 +369,30 @@ int alsa_set_control(const char *name, long value) {
 	return err;
 }
 
+static int internal_route(void);
+
 // Returns a valid value for ALSA "Output Port Switch" based on what is plugged
-// in.
+// in -- or 0 on the R3 Pro II while the sound is going to a USB DAC.
+//
+// There the route is what powers the built-in side: any of 1-3 keeps both
+// CS43198s (DAC_PWR_EN) and the HBC3000 on, closed stream or not, and only 0
+// turns them off. Nothing else would ever write 0, so a USB DAC used to leave
+// the internal DACs idling, muted, for as long as it stayed plugged in. As a
+// route it also changes alsa_output_key(), and the playback loop reroutes on
+// that the way it does for a jack, writing it with the PCM closed. When the
+// USB DAC goes, the real route comes back the same way.
+//
+// The R1 needs none of this: its CS43131 switches itself off a few seconds
+// after its last stream (runtime PM in the machine driver).
 int detect_output(void) {
+	if (!alsa_board_is_cs43131() && usbaudio_owns_output()) {
+		return 0;
+	}
+	return internal_route();
+}
+
+// The route for the built-in outputs alone, from what is plugged in.
+static int internal_route(void) {
 	const char *const sysfs_hs_switch = "/sys/class/switch/headset/state";
 	const char *const sysfs_bal_switch = "/sys/class/switch/balance/state";
 
@@ -709,6 +730,13 @@ void alsa_controls_reapply(void) {
 // (routing happens before opening, and a reroute closes first). Writing the
 // route on a live stream stalls the DMA.
 static int write_output_route(int route) {
+	// From off, or to off, the driver runs everything anyway: route 0 is never
+	// "the same" as anything else, and passing through another route on the
+	// way would power the DACs up only to turn them off again.
+	if (route == 0 || current_output == 0) {
+		return alsa_set_control("Output Port Switch", route);
+	}
+
 	// A different valid route, to break the "X == X" shortcut -- but one from
 	// the same socket as the target wherever there is a choice. Routes 1 and 2
 	// are the two faces of the 3.5 mm jack and the driver runs nothing when it
@@ -780,6 +808,20 @@ void auto_set_output(void) {
 	}
 
 	printf("set output to %d\n", output);
+}
+
+// See alsa-controls.h. Called with the PCM closed: the open that has just
+// failed is what calls it.
+void alsa_unpark_internal_output(void) {
+	if (alsa_board_is_cs43131() || current_output != 0) {
+		return;
+	}
+	alsa_wait_output_reinit();
+	int route = internal_route();
+	if (alsa_set_control("Output Port Switch", route) >= 0) {
+		current_output = route;
+	}
+	fprintf(stderr, "alsa: the built-in output powered back up on %d for the fallback\n", route);
 }
 
 // Realigns the route cache after something else wrote "Output Port Switch"
