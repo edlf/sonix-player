@@ -26,6 +26,13 @@
 // "NormalDRP" and "Sink" through /sys/devices/platform/tcs1421/tcs1421_cfg.
 // The same rules apply to it, through that attribute (see the .c).
 
+// The "USB OTG" setting ([system] usb_otg), off by default. Off, the port is
+// held as a sink: no DAC or headphones on it, and every function below that
+// would offer dual role does nothing. Switching it on or off takes effect at
+// once and is saved.
+bool usbaudio_otg_enabled(void);
+void usbaudio_set_otg_enabled(bool on);
+
 // Allows the port to take a peripheral. Returns whether the write was accepted.
 // Safe when the port is already dual, and harmless where the attribute does not
 // exist. Charging and the USB DAC mode are unaffected: a charger and a PC both

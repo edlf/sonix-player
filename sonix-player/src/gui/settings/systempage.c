@@ -17,6 +17,7 @@
 #include "src/system/core/config.h"
 #include "src/system/device/factoryreset.h"
 #include "src/system/audio/headset.h"
+#include "src/system/audio/usbaudio.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
@@ -90,6 +91,31 @@ static void factory_clicked_cb(lv_event_t *e) {
 	(void)e;
 	confirm_show("system_factory_reset", "system_reset_confirm",
 				 "system_continue", factory_first_confirmed, NULL);
+}
+
+// ---------------------------------------------------------------------------
+// USB OTG
+//
+// Off (the default): the port is only ever a device and a charging input. On:
+// a USB DAC or USB-C headphones on the port are powered and played to. See
+// usbaudio_set_otg_enabled().
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *usb_otg_switch;
+
+static void usb_otg_toggled_cb(lv_event_t *e) {
+	(void)e;
+	usbaudio_set_otg_enabled(lv_obj_has_state(usb_otg_switch, LV_STATE_CHECKED));
+}
+
+// The dim explanatory line under a switch.
+static void note_add(lv_obj_t *container, const char *key) {
+	lv_obj_t *note = lv_label_create(container);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_label_set_text(note, tr(key));
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +350,13 @@ void systempage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(systempage_screen, cfg, "system");
 
 	settingsrow_add(container, "system_about", NULL, switch_screen_cb, sysinfo_screen);
+
+	settingsrow_toggle(container, "system_usb_otg", &usb_otg_switch, usb_otg_toggled_cb);
+	if (usbaudio_otg_enabled()) {
+		lv_obj_add_state(usb_otg_switch, LV_STATE_CHECKED);
+	}
+	note_add(container, "system_usb_otg_note");
+
 	// Actions, not pages: settingsrow_action leaves off the chevron.
 	settingsrow_action(container, "system_update_firmware", firmware_clicked_cb, NULL);
 	settingsrow_action(container, "system_factory_reset", factory_clicked_cb, NULL);
