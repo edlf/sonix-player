@@ -20,7 +20,7 @@
 // emits KEY_FASTFORWARD and KEY_REWIND, which neither the stock firmware nor
 // this one acts on.
 //
-// The kernel's driver (hiby-earpods-adc, and the rebuilt sa_earpods_adc) can
+// The kernel's driver (hiby-headphone-remote, and the rebuilt sa_earpods_adc) can
 // instead report the centre button as pressed and released, switched by a
 // raw_events file beside the switch below. headset_init writes 1 there, and
 // the clicks and holds are told apart in the player (hookclicks.h and the
